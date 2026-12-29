@@ -1,0 +1,25 @@
+[package]
+name = "awp-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "awp"
+path = "src/main.rs"
+
+[dependencies]
+awp-core.workspace = true
+awp-workspace.workspace = true
+awp-cli.workspace = true
+awp-ui.workspace = true
+anyhow.workspace = true
+dirs.workspace = true
+eframe.workspace = true
+egui.workspace = true
+
+[dev-dependencies]
+awp-lang.workspace = true

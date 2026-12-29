@@ -1,0 +1,262 @@
+use super::*;
+
+fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]) {
+    use SymbolKind::*;
+    match kind {
+        Module => unreachable!(),
+        Premise => (&["statement"], &["when_false", "status", "owner"]),
+        Principle => (&["rule"], &["prefers", "over", "frame", "ref"]),
+        Outcome => (&["check", "evidence"], &[]),
+        Bundle => (&[], &["use", "prove"]),
+        Term => (&["definition"], &["label", "avoid"]),
+        Guard => (
+            &["prevents", "mode", "runs_at"],
+            &["check", "serves", "tensions"],
+        ),
+        Skill => (
+            &[],
+            &[
+                "trigger",
+                "title",
+                "description",
+                "goal",
+                "use",
+                "drop",
+                "prove",
+                "phase",
+                "route",
+                "escalate",
+                "attach",
+                "note",
+                "body",
+            ],
+        ),
+        Workflow => (&["step"], &["title", "goal", "use", "from"]),
+        Loadout => (&["include"], &["use"]),
+        Profile => (&["harness", "include"], &["always_on_budget"]),
+        Overlay => (
+            &["upstream", "pin", "path", "mode", "compiles_to"],
+            &["drops"],
+        ),
+    }
+}
+
+impl Parser {
+    pub(super) fn names(&mut self, stops: &[&str]) -> Parse<Vec<Token>> {
+        let mut names = vec![self.symbol(true)?];
+        while self.at(Kind::Word) && !stops.contains(&self.current().text.as_str()) {
+            names.push(self.symbol(true)?);
+        }
+        Ok(names)
+    }
+
+    fn literals(&mut self) -> Parse<Vec<Token>> {
+        let mut strings = vec![self.literal()?];
+        while self.at(Kind::Text) {
+            strings.push(self.literal()?);
+        }
+        Ok(strings)
+    }
+
+    pub(super) fn fields(&mut self, kind: SymbolKind, fields: &mut Fields) -> Parse<()> {
+        let (required, optional) = schema(kind);
+        let stops = [required, optional].concat();
+        while !self.at(Kind::Close) {
+            if self.at(Kind::End) {
+                return self.fail("Expected '}'");
+            }
+            let key = self.current().text.as_str();
+            if !self.at(Kind::Word) || !stops.contains(&key) {
+                return self.fail(format!("Unexpected field {key:?} in {kind}"));
+            }
+            if fields.values.contains_key(key)
+                && !matches!(
+                    key,
+                    "use"
+                        | "drop"
+                        | "prove"
+                        | "from"
+                        | "serves"
+                        | "tensions"
+                        | "include"
+                        | "avoid"
+                        | "harness"
+                        | "escalate"
+                        | "attach"
+                        | "phase"
+                        | "route"
+                        | "note"
+                        | "step"
+                        | "drops"
+                )
+            {
+                return self.fail(format!("Repeated field {key}"));
+            }
+            let key = self.bump();
+            let mut values = Vec::new();
+            match key.text.as_str() {
+                "use" | "drop" | "prove" | "from" | "serves" | "tensions" | "include" => {
+                    values = self.names(&stops)?;
+                }
+                "compiles_to" => values.push(self.symbol(true)?),
+                "harness" | "avoid" | "attach" | "escalate" => values = self.literals()?,
+                "always_on_budget" => fields.budget = Some(self.number()?),
+                "status" => {
+                    fields.status = Some(self.enumeration("accepted, proposed or deprecated")?)
+                }
+                "frame" => {
+                    fields.frame = Some(if self.eat("positive") {
+                        FramingMode::PositiveOnly
+                    } else if self.eat("balanced") {
+                        FramingMode::Balanced
+                    } else {
+                        return self.fail("Expected positive or balanced");
+                    });
+                }
+                "evidence" => fields.evidence = Some(self.enumeration("an evidence kind")?),
+                "mode" if kind == SymbolKind::Guard => {
+                    fields.guard_mode = Some(self.enumeration("block, warn or audit")?);
+                }
+                "mode" => {
+                    fields.overlay_mode = Some(self.enumeration("as_is, patched or tenet_overlay")?)
+                }
+                "phase" => fields
+                    .phases
+                    .push(self.phase(&key.span, &mut fields.prose)?),
+                "route" => fields
+                    .routes
+                    .push(self.route(&key.span, &mut fields.prose)?),
+                "note" => fields.notes.push(self.note(&key.span, &mut fields.prose)?),
+                "step" => fields.steps.push(self.step(&key.span, &mut fields.prose)?),
+                "drops" => {
+                    let item = self.literal()?.text;
+                    if !self.eat("because") {
+                        return self.fail("Expected because before the reason for the drop");
+                    }
+                    let reason = self.literal()?.text;
+                    fields.drops.push(IntentionalDrop {
+                        item,
+                        reason,
+                        span: through(&key.span, &self.previous),
+                    });
+                }
+                _ => values.push(self.literal()?),
+            }
+            if matches!(
+                key.text.as_str(),
+                "rule"
+                    | "prefers"
+                    | "title"
+                    | "description"
+                    | "goal"
+                    | "trigger"
+                    | "body"
+                    | "escalate"
+            ) {
+                fields
+                    .prose
+                    .extend(values.iter().map(|token| token.span.clone()));
+            }
+            fields.values.entry(key.text).or_default().extend(values);
+        }
+        if fields.frame != Some(FramingMode::PositiveOnly)
+            && let Some(over) = fields.list("over").first()
+        {
+            fields.prose.push(over.span.clone());
+        }
+        for &key in required {
+            if !fields.values.contains_key(key) {
+                return self.fail(format!("Missing {key} in {kind}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn prose(&mut self, spans: &mut Vec<Span>) -> Parse<String> {
+        let token = self.literal()?;
+        spans.push(token.span);
+        Ok(token.text)
+    }
+
+    fn phase(&mut self, start: &Span, spans: &mut Vec<Span>) -> Parse<Phase> {
+        let order = self.number()?;
+        let symbol = self.symbol(false)?.text;
+        self.take(Kind::Open, "'{'")?;
+        let instruction = self.prose(spans)?;
+        let exit_gate = self.eat("exit").then(|| self.prose(spans)).transpose()?;
+        let end = self.take(Kind::Close, "'}'")?;
+        Ok(Phase {
+            order,
+            symbol,
+            instruction,
+            exit_gate,
+            span: through(start, &end.span),
+        })
+    }
+
+    fn route(&mut self, start: &Span, spans: &mut Vec<Span>) -> Parse<PendingRoute> {
+        let when = self.prose(spans)?;
+        self.take(Kind::Arrow, "'->'")?;
+        let action = self.enumeration("invoke, consult or tell_user")?;
+        let target = self.symbol(true)?;
+        let span = through(start, &target.span);
+        Ok(PendingRoute {
+            when,
+            action,
+            target,
+            span,
+        })
+    }
+
+    fn note(&mut self, start: &Span, spans: &mut Vec<Span>) -> Parse<SkillNote> {
+        let title = self.prose(spans)?;
+        self.take(Kind::Open, "'{'")?;
+        let mut lines = vec![self.prose(spans)?];
+        while self.at(Kind::Text) {
+            lines.push(self.prose(spans)?);
+        }
+        let end = self.take(Kind::Close, "'}'")?;
+        Ok(SkillNote {
+            title,
+            lines,
+            span: through(start, &end.span),
+        })
+    }
+
+    fn step(&mut self, start: &Span, spans: &mut Vec<Span>) -> Parse<PendingStep> {
+        let order = self.number()?;
+        let symbol = self.symbol(false)?.text;
+        self.take(Kind::Open, "'{'")?;
+        let mut title = None;
+        let mut skill = None;
+        let mut manual_gate = false;
+        let mut next = Vec::new();
+        while !self.at(Kind::Close) {
+            if title.is_none() && self.eat("title") {
+                title = Some(self.prose(spans)?);
+            } else if skill.is_none() && self.eat("skill") {
+                skill = Some(self.symbol(true)?);
+            } else if !manual_gate && self.eat("manual") {
+                manual_gate = true;
+            } else if self.eat("next") {
+                next.extend(self.names(&["title", "skill", "manual", "next"])?);
+            } else {
+                return self.fail("Expected title, skill, manual, next or '}'");
+            }
+        }
+        let Some(title) = title else {
+            return self.fail("Missing step title");
+        };
+        let end = self.bump();
+        let step = WorkflowStep {
+            order,
+            symbol,
+            title,
+            skill: None,
+            manual_gate,
+            next: next.iter().map(|name| name.text.clone()).collect(),
+            span: through(start, &end.span),
+        };
+        Ok(PendingStep { step, skill, next })
+    }
+}

@@ -1,0 +1,37 @@
+module workflows
+
+workflow ShipRelease {
+  title "Ship a release"
+  goal "Move a release from draft to published with one approval."
+  use base.VerifyBeforeSharing
+  from base.StaleInstructions
+  step 1 Review {
+    title "Review the draft"
+    skill skills.ReviewDraft
+    next Approve
+  }
+  step 2 Approve {
+    title "Approve the release"
+    manual
+    next Publish
+  }
+  step 3 Publish {
+    title "Publish the release"
+    skill skills.PublishRelease
+  }
+}
+
+loadout Writing {
+  use base.ClearWriting
+  include skills.ReviewDraft, skills.PublishRelease, skills.SummarizeChange, skills.ChooseTask
+}
+
+loadout Reference {
+  include skills.SeverityMatrix, skills.ReviewReport
+}
+
+profile EveryDay {
+  harness "command-line", "editor"
+  always_on_budget 120
+  include Writing, Reference
+}

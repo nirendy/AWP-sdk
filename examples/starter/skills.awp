@@ -1,0 +1,74 @@
+module skills
+
+skill ReviewDraft : rule {
+  title "Review a draft"
+  trigger "Use when a draft needs a review before other people read it."
+  goal "Give the author a verdict that they can act on."
+  use base.ClearWriting
+  escalate "Ask the author when two instructions conflict."
+  note "Verdict" {
+    "Start with accept or change."
+    "Name the line that each change affects."
+  }
+}
+
+skill PublishRelease : workflow {
+  title "Publish a release"
+  trigger "Use when a finished release is ready for its readers."
+  goal "Publish a release that matches its instructions."
+  use base.CheckedWork
+  phase 1 Prepare {
+    "Collect the changes since the last release and write the release note."
+    exit "Each change has one line in the release note."
+  }
+  phase 2 Verify {
+    "Run every example in the release note."
+    exit "Each example has a recorded result."
+  }
+  phase 3 Announce {
+    "Publish the release note and tell the readers where it is."
+    exit "The published page opens for a reader."
+  }
+}
+
+skill SummarizeChange : prompt {
+  trigger "Use when someone asks for a short summary of a change."
+  body """
+    Summarize the change in three sentences or fewer.
+    Say what changed, who it affects and what they must do.
+    """
+}
+
+skill ChooseTask : router {
+  title "Choose a writing task"
+  trigger "Use when a writing request does not name a task."
+  route "A draft needs a verdict" -> invoke ReviewDraft
+  route "The severity of a finding is unclear" -> consult SeverityMatrix
+  route "A release is ready" -> tell_user PublishRelease
+  escalate "Ask what the reader must do next when no route fits."
+}
+
+skill SeverityMatrix : reference {
+  trigger "Use to set the severity of a review finding."
+  body """
+    | Severity | Meaning | Action |
+    | --- | --- | --- |
+    | High | The reader gets a wrong result | Fix before publishing |
+    | Low | The reader slows down | Fix when convenient |
+    """
+  attach "data/matrix.md"
+}
+
+skill ReviewReport : template {
+  trigger "Use to write the result of a review."
+  body """
+    ## Verdict
+
+    {{accept or change}}
+
+    ## Findings
+
+    - {{severity}}: {{finding}} at {{location}}
+    """
+  attach "docs/review-guide.md"
+}

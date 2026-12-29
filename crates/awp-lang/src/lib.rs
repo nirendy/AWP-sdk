@@ -1,0 +1,46 @@
+mod analyze;
+mod check;
+mod compile;
+mod diagnostics;
+mod glossary;
+mod graph;
+mod lexer;
+mod parser;
+mod rating;
+mod resolve;
+
+use awp_core::*;
+
+pub use analyze::analyze;
+pub use compile::compile_skill;
+pub use diagnostics::diagnostic_message;
+pub use graph::{compile_graph_json, what_if_false};
+pub use parser::keywords;
+pub use rating::rate_skill;
+
+pub trait AttachmentResolver {
+    fn resolve(&self, owner: &SourceFile, path: &str) -> Option<String>;
+}
+
+pub struct NoAttachments;
+
+impl AttachmentResolver for NoAttachments {
+    fn resolve(&self, _owner: &SourceFile, _path: &str) -> Option<String> {
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedFile {
+    pub file: FileId,
+    pub module: Option<ModuleId>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn parse(source: &SourceFile) -> ParsedFile {
+    parser::parse_file(source).0
+}
+
+pub fn estimate_tokens(text: &str) -> usize {
+    text.chars().count().div_ceil(4)
+}

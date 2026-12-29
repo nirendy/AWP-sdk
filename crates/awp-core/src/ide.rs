@@ -1,0 +1,52 @@
+use crate::{AnyEntityId, FileId, ModuleId, Span, SymbolKind};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SymbolInfo {
+    pub id: AnyEntityId,
+    pub symbol: String,
+    pub module: ModuleId,
+    pub kind: SymbolKind,
+    pub summary: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SymbolReference {
+    pub symbol_id: AnyEntityId,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameEdit {
+    pub file: FileId,
+    pub span: Span,
+    pub new_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompletionCandidate {
+    pub label: String,
+    pub kind: SymbolKind,
+    pub detail: String,
+    pub insert_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoverInfo {
+    pub id: AnyEntityId,
+    pub symbol: String,
+    pub kind: SymbolKind,
+    pub summary: String,
+    pub details: Vec<(String, String)>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceStats {
+    pub file_count: usize,
+    pub error_count: usize,
+    pub warning_count: usize,
+    pub total_trigger_tokens: usize,
+    pub total_body_tokens: usize,
+}

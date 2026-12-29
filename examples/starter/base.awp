@@ -1,0 +1,52 @@
+module base
+
+premise StaleInstructions "Written instructions can fall behind the thing they describe." {
+  when_false "Each instruction runs against the current release in every build."
+  status accepted
+  owner "Maintainers"
+}
+
+premise LimitedAttention "A reader acts on a few clear points and skips the rest." {
+  when_false "Readers follow long instructions as reliably as short ones."
+}
+
+premise HiddenContext "The author knows facts that the reader cannot see." {
+  when_false "The reader already has every fact that the author used."
+  status proposed
+}
+
+principle VerifyBeforeSharing from all StaleInstructions {
+  rule "Run each example before you share it."
+  prefers "a fresh result" over "a remembered result"
+  frame positive
+  ref "docs/review-guide.md"
+}
+
+principle KeepItShort from all LimitedAttention {
+  rule "Keep only the points that change what the reader does."
+  prefers "one clear point" over "a complete list"
+}
+
+principle StateTheContext from any HiddenContext, LimitedAttention {
+  rule "State the facts that the reader needs before the request."
+}
+
+outcome ExamplesRun {
+  check "Every example ran and its result is recorded."
+  evidence command_output
+}
+
+outcome ReaderCanAct {
+  check "A reader outside the work can name the next action."
+  evidence verdict
+}
+
+bundle CheckedWork {
+  use VerifyBeforeSharing
+  prove ExamplesRun
+}
+
+bundle ClearWriting {
+  use CheckedWork, KeepItShort, StateTheContext
+  prove ReaderCanAct
+}

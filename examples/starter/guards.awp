@@ -1,0 +1,18 @@
+module guards
+
+guard ExamplesStayCurrent {
+  prevents "A published example that no longer runs."
+  mode block
+  runs_at "before publishing"
+  check "Run every example and compare it with the recorded result."
+  serves base.VerifyBeforeSharing
+  tensions base.KeepItShort
+}
+
+guard LengthStaysReadable {
+  prevents "Instructions that grow past what a reader uses."
+  mode warn
+  runs_at "review"
+  serves base.KeepItShort
+  tensions base.StateTheContext
+}

@@ -1,0 +1,22 @@
+format: projections.rules
+version: 0
+tables:
+  crates:
+    description: Direct workspace dependencies permitted for each AWP crate, including tests and build targets.
+    key: data.name
+    columns: [imports]
+    rows:
+      - {key: awp-core, imports: []}
+      - {key: awp-lang, imports: [awp-core]}
+      - {key: awp-workspace, imports: [awp-core, awp-lang]}
+      - {key: awp-cli, imports: [awp-core, awp-lang, awp-workspace]}
+      - {key: awp-ui, imports: [awp-core]}
+      - {key: awp-app, imports: [awp-core, awp-lang, awp-workspace, awp-cli, awp-ui]}
+rules:
+  - id: respect-crate-boundaries
+    description: Use the shared domain types and respect each crate's permitted imports.
+    enforcement: required
+    only:
+      scope: {from: {kind: crate}}
+      allow:
+        - to: {table: crates, columns: [imports], missing: violation}

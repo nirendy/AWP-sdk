@@ -1,0 +1,17 @@
+module glossary
+
+term Draft {
+  definition "A document that is open for changes and has no approval yet."
+  avoid "work in progress", "rough copy"
+}
+
+term Reviewer {
+  definition "The person or agent that checks a draft and gives a verdict."
+  avoid "approver", "proofreader"
+}
+
+term ReleaseNote {
+  label "release note"
+  definition "A short record of what changed for the people who use a release."
+  avoid "changelog blurb"
+}

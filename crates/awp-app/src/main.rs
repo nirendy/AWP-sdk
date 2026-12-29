@@ -1,0 +1,59 @@
+use std::path::PathBuf;
+
+mod app;
+mod session;
+mod settings;
+mod state;
+mod views;
+
+#[cfg(test)]
+mod tests;
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<_> = std::env::args_os()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    if let Some(result) = awp_cli::try_run_cli_from_args(&args) {
+        return result;
+    }
+    let settings_path = settings::default_path();
+    let settings = settings_path
+        .as_deref()
+        .map(settings::Settings::load)
+        .unwrap_or_default();
+    let root = initial_root(args.get(1), settings.workspace.clone());
+    let options = eframe::NativeOptions {
+        multisampling: 4,
+        viewport: egui::ViewportBuilder::default()
+            .with_title(awp_ui::tr!(app_title))
+            .with_inner_size([1360.0, 860.0])
+            .with_min_inner_size([920.0, 620.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        awp_ui::tr!(app_title),
+        options,
+        Box::new(move |cc| {
+            Ok(Box::new(app::StudioApp::new(
+                &cc.egui_ctx,
+                root,
+                settings,
+                settings_path,
+            )))
+        }),
+    )?;
+    Ok(())
+}
+
+fn initial_root(argument: Option<&String>, recent: Option<PathBuf>) -> PathBuf {
+    let starter = PathBuf::from("examples/starter");
+    argument
+        .map(PathBuf::from)
+        .or_else(|| {
+            [Some(starter), recent]
+                .into_iter()
+                .flatten()
+                .find(|path| path.is_dir())
+        })
+        .unwrap_or_else(|| PathBuf::from("."))
+}

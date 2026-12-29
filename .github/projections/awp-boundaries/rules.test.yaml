@@ -1,0 +1,27 @@
+format: projections.rule-tests
+version: 0
+cases:
+  - name: lang must not depend on the UI
+    extraction:
+      protocolVersion: 0
+      schema: architecture/v0
+      entities:
+        - {id: lang, kind: crate, label: awp-lang, data: {name: awp-lang}}
+        - {id: ui, kind: crate, label: awp-ui, data: {name: awp-ui}}
+      relationships:
+        - {id: display, kind: depends-on, from: lang, to: ui}
+    expect:
+      respect-crate-boundaries:
+        outcome: violation
+        violations: [{from: lang, to: ui}]
+  - name: lang depends on shared types
+    extraction:
+      protocolVersion: 0
+      schema: architecture/v0
+      entities:
+        - {id: lang, kind: crate, label: awp-lang, data: {name: awp-lang}}
+        - {id: core, kind: crate, label: awp-core, data: {name: awp-core}}
+      relationships:
+        - {id: model, kind: depends-on, from: lang, to: core}
+    expect:
+      respect-crate-boundaries: {outcome: pass}

@@ -1,0 +1,19 @@
+module overlays
+
+skill CommitMessage : rule {
+  title "Write a commit message"
+  trigger "Use when a change is ready to commit."
+  goal "Explain why the change exists."
+  use base.KeepItShort
+  prove base.ReaderCanAct
+}
+
+overlay CommitMessageSource {
+  upstream "https://example.com/community/commit-message"
+  pin "v1.2.0"
+  path "skills/commit-message/SKILL.md"
+  mode tenet_overlay
+  drops "Emoji prefixes" because "They do not change what the reader does."
+  drops "Ticket number rule" because "This workspace has no ticket system."
+  compiles_to CommitMessage
+}

@@ -5,6 +5,12 @@ use std::collections::{HashSet, VecDeque};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSnapshot {
     #[serde(default)]
+    pub surfaces: Vec<InstructionSurface>,
+    #[serde(default)]
+    pub overlap_rulings: Vec<OverlapRuling>,
+    #[serde(default)]
+    pub software_patches: Vec<SoftwarePatch>,
+    #[serde(default)]
     pub harnesses: Vec<HarnessRecord>,
     #[serde(default)]
     pub delivery_observations: Vec<DeliveryObservation>,
@@ -66,6 +72,12 @@ macro_rules! lookup {
 }
 
 impl WorkspaceSnapshot {
+    lookup!(
+        software_patch,
+        software_patches,
+        SoftwarePatchId,
+        SoftwarePatch
+    );
     lookup!(harness, harnesses, str, HarnessRecord);
     lookup!(vision, visions, VisionId, Vision);
     lookup!(decision, decisions, DecisionId, Decision);

@@ -207,3 +207,113 @@ fn a_receipt_for_older_text_loses_its_word_on_the_new_text() {
     assert_eq!(edited[0].on_demand_tokens, None);
     assert_eq!(edited[1].status, DeliveryStatus::Current);
 }
+
+#[test]
+fn missing_and_unknown_statuses_never_approve_decisions_and_dates_survive_reanalysis() {
+    let s = load(&[
+        (
+            "projects/plot/decisions/first.md",
+            "---\nnode_id: first\nreview_by: 2028-02-29\npriority: 4\nconfidence: 88\nreview_trigger: Rain\n---\n# First",
+        ),
+        (
+            "projects/plot/decisions/next.md",
+            "---\nnode_id: next\nstatus: unrecognized\n---\n# Next",
+        ),
+        (
+            "projects/plot/tenets.yaml",
+            "tenets:\n  premise:loss: {text: Lost pages, status: superseded, review_by: 2028-01-01}\n  vision:print: {text: Print, status: experimental, review_by: 2028-02-28}",
+        ),
+        (
+            "projects/plot/guards.yaml",
+            "guards: [{id: check, prevents: Loss, priority: 3, review_by: 2028-02-29, status: proposed}]",
+        ),
+        (
+            "projects/plot/software-patches.yaml",
+            "software_patches:\n  - id: fix\n    target_software: Printer\n    why: Lost pages\n    bug_premise: premise:loss\n    status: accepted",
+        ),
+    ]);
+    assert_eq!(s.decisions.len(), 2);
+    assert!(
+        s.decisions
+            .iter()
+            .all(|d| d.status.approval_group() == ApprovalGroup::NoStatus)
+    );
+    let first = &s.decisions[0];
+    assert_eq!(
+        (
+            first.priority,
+            first.confidence,
+            first.review_trigger.as_deref()
+        ),
+        (Some(4), Some(88), Some("Rain"))
+    );
+    assert_eq!(s.guards[0].priority, Some(3));
+    assert!(!is_review_overdue("2027-02-29", "2028-02-29"));
+    assert_eq!(collect_review_reminders(&s, "2028-02-29").len(), 1);
+    assert_eq!(collect_review_reminders(&s, "2028-03-01").len(), 3);
+    assert_eq!(s.software_patches.len(), 1, "{:?}", s.diagnostics);
+    assert!(matches!(
+        s.software_patches[0].scope,
+        SoftwarePatchScope::Project { .. }
+    ));
+    let rebuilt = reanalyze(&s);
+    assert_eq!(rebuilt.software_patches, s.software_patches);
+    assert_eq!(
+        software_patch_findings(&rebuilt, "2028-03-01", None)[0].reason,
+        RetirementReason::BugRetired
+    );
+}
+
+#[test]
+fn a_confidence_above_the_scale_is_reported_and_never_shown() {
+    let s = load(&[
+        (
+            "projects/plot/decisions/first.md",
+            "---\nnode_id: first\nconfidence: 101\n---\n# First",
+        ),
+        (
+            "projects/plot/tenets.yaml",
+            "tenets:\n  premise:loss: {text: Lost pages, confidence: 255}\n  premise:gain: {text: More pages, confidence: 100}",
+        ),
+        (
+            "projects/plot/guards.yaml",
+            "guards: [{id: check, prevents: Loss, confidence: 300}]",
+        ),
+        (
+            "projects/plot/software-patches.yaml",
+            "software_patches: [{id: fix, target_software: Printer, why: Lost pages, confidence: 101}]",
+        ),
+    ]);
+    let known: Vec<_> = s.premises.iter().map(|item| item.confidence).collect();
+    assert_eq!(known.iter().flatten().collect::<Vec<_>>(), [&100]);
+    assert_eq!(s.decisions[0].confidence, None);
+    assert_eq!(s.guards[0].confidence, None);
+    assert_eq!(s.software_patches[0].confidence, None);
+    let warned = s.diagnostics.iter().filter(|item| {
+        matches!(&item.code, DiagnosticCode::SyntaxError { detail } if detail.contains("0 to 100"))
+    });
+    assert_eq!(warned.count(), 4, "{:?}", s.diagnostics);
+}
+
+#[test]
+fn a_repository_patch_belongs_to_one_owner_in_every_place() {
+    let entity = |repo: &str| format!("---\ntitle: Plot\nrepositories: [{repo}]\n---");
+    let patch = "software_patches: [{id: fix, scope: {repo: press}, target_software: Printer, why: Lost pages}]";
+    let owner = |repo: &str| {
+        let s = load(&[
+            ("projects/plot/overview.md", "# Plot"),
+            ("entities/plot.md", &entity(repo)),
+            ("shared/software-patches.yaml", patch),
+        ]);
+        let patch = &s.software_patches[0];
+        let id = AnyEntityId::from(patch.id.clone());
+        let scope = s.symbol(&id).unwrap().scope.clone();
+        assert_eq!(scope, s.patch_owner(patch));
+        let project = AnyEntityId::from(s.projects[0].id.clone());
+        let relations = awp_workspace::relation_index(&s);
+        let is_linked = relations.uses(&id).iter().any(|edge| edge.to == project);
+        (scope == s.projects[0].scope, is_linked)
+    };
+    assert_eq!(owner("press"), (true, true));
+    assert_eq!(owner("other"), (false, false));
+}

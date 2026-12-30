@@ -3,8 +3,10 @@ use super::tree::{Expansion, Item, groups, listed_count, owned_scope, page_label
 use crate::scope::Filter;
 use crate::session::Session;
 use crate::state::{Place, Section, Studio};
-use awp_core::{AnyEntityId, FileId, Scope, SymbolInfo, TermId, WorkspaceSnapshot};
-use awp_ui::{IconKind, Stop, labels, tr_delivery};
+use awp_core::{
+    AnyEntityId, FileId, Scope, SymbolInfo, TermId, WorkspaceSnapshot, software_patch_findings,
+};
+use awp_ui::{IconKind, Retiring, Standing, Stop, labels, tr_delivery, tr_relations};
 use std::collections::{HashMap, HashSet};
 
 const LONG_SECTION: usize = 60;
@@ -82,13 +84,27 @@ pub fn places(studio: &Studio) -> Vec<Row> {
     rows.collect()
 }
 
-fn status_note(status: awp_core::PremiseStatus) -> Option<String> {
-    use awp_core::PremiseStatus::{Accepted, Unspecified};
-    let is_notable = !matches!(status, Accepted | Unspecified);
-    is_notable.then(|| labels::tenet_status(status).to_owned())
+fn status_note(standing: &Standing<'_>) -> Option<String> {
+    use awp_core::ApprovalGroup::{InForce, NoStatus};
+    let is_notable = !matches!(standing.group, InForce | NoStatus);
+    is_notable.then(|| standing.status.to_owned())
 }
 
-fn trailing(snapshot: &WorkspaceSnapshot, hits: &Hits, id: &AnyEntityId) -> Option<String> {
+fn trailing(
+    (snapshot, retiring): (&WorkspaceSnapshot, Retiring<'_>),
+    hits: &Hits,
+    id: &AnyEntityId,
+) -> Option<String> {
+    let standing = Standing::of(snapshot, id);
+    if let AnyEntityId::SoftwarePatch(id) = id {
+        let patches = software_patch_findings(snapshot, retiring.today, retiring.falsified);
+        if patches.iter().any(|patch| patch.id == *id) {
+            return Some(tr_relations!(ready_to_retire).to_owned());
+        }
+    }
+    if standing.is_some_and(|standing| standing.is_overdue(retiring.today)) {
+        return Some(tr_relations!(review_overdue).to_owned());
+    }
     let count = match id {
         AnyEntityId::Skill(id) => snapshot.compiled_skill(id)?.budget.total_tokens,
         AnyEntityId::Term(id) => hits.get(id).copied().unwrap_or_default(),
@@ -102,10 +118,12 @@ fn trailing(snapshot: &WorkspaceSnapshot, hits: &Hits, id: &AnyEntityId) -> Opti
         }
         AnyEntityId::Vision(id) => {
             let vision = snapshot.vision(id)?;
-            return status_note(vision.status).or_else(|| vision.review_when.clone());
+            return status_note(&standing?).or_else(|| vision.review_when.clone());
         }
-        AnyEntityId::Premise(id) => return status_note(snapshot.premise(id)?.status),
-        AnyEntityId::Principle(id) => return status_note(snapshot.principle(id)?.status),
+        AnyEntityId::Premise(_)
+        | AnyEntityId::Principle(_)
+        | AnyEntityId::Decision(_)
+        | AnyEntityId::SoftwarePatch(_) => return status_note(&standing?),
         _ => return None,
     };
     Some(count.to_string())
@@ -119,6 +137,7 @@ struct Builder<'a> {
     is_global: bool,
     owners: HashSet<&'a Scope>,
     open: Option<Scope>,
+    today: String,
 }
 
 pub fn tree_lines(studio: &Studio, session: &Session, hits: &Hits) -> Vec<Line> {
@@ -141,6 +160,7 @@ pub fn tree_lines(studio: &Studio, session: &Session, hits: &Hits) -> Vec<Line> 
             .chain(documents)
             .collect(),
         open: session.open_scope(),
+        today: studio.today(),
     };
     let place = studio.section.place();
     if place.is_page() {
@@ -183,10 +203,9 @@ impl Builder<'_> {
     }
 
     fn section(&self, studio: &Studio, section: Section, lines: &mut Vec<Line>) -> usize {
-        let snapshot = &self.session.snapshot;
         let key = section_key(section);
-        let (shown, total) = listed_count(snapshot, section, self.filter);
-        let is_leaf = total == 0;
+        let (shown, total) = listed_count(self.session, section, self.filter);
+        let is_leaf = total == 0 || section == Section::Surfaces;
         let is_first = section.place().sections().first() == Some(&section);
         let is_open = self.session.folders.get(&key).copied();
         let is_open = is_open.unwrap_or(is_first || total <= LONG_SECTION);
@@ -223,7 +242,7 @@ impl Builder<'_> {
         };
         lines.insert(start, Line::Row(row));
         match section {
-            Section::Global => 0,
+            Section::Global | Section::Surfaces => 0,
             _ => total - shown,
         }
     }
@@ -297,6 +316,10 @@ impl Builder<'_> {
 
     fn symbol(&self, section: Section, symbol: &SymbolInfo, depth: u8) -> Row {
         let snapshot = &self.session.snapshot;
+        let retiring = Retiring {
+            today: &self.today,
+            falsified: self.session.falsified.as_ref(),
+        };
         let owned = owned_scope(&symbol.id);
         let owned = owned.filter(|scope| {
             depth == 1 && Section::owning(scope) == Some(section) && self.owners.contains(scope)
@@ -313,7 +336,7 @@ impl Builder<'_> {
             },
             icon: IconKind::for_symbol(symbol.kind),
             label: symbol.label().to_owned(),
-            trailing: trailing(snapshot, self.hits, &symbol.id),
+            trailing: trailing((snapshot, retiring), self.hits, &symbol.id),
             hint: symbol.summary.clone(),
             is_active: self.is_here(section) && self.active == Some(symbol.id.as_str()),
             target: Target::Symbol(symbol.id.clone()),

@@ -2,94 +2,92 @@ use awp_core::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct Edge {
-    from: AnyEntityId,
-    kind: &'static str,
-    to: AnyEntityId,
-}
-
-fn edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<Edge> {
+pub fn dependency_edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<RelationEdge> {
     let mut edges = BTreeSet::new();
     macro_rules! link {
-        ($source:expr, $kind:literal, $target:expr) => {
-            edges.insert(Edge {
+        ($source:expr, $kind:ident, $target:expr) => {
+            edges.insert(RelationEdge {
                 from: $source.id.clone().into(),
-                kind: $kind,
+                kind: RelationKind::$kind,
                 to: $target.clone().into(),
             });
         };
     }
     macro_rules! links {
-        ($source:expr, $kind:literal, $targets:expr) => {
+        ($source:expr, $kind:ident, $targets:expr) => {
             for target in &$targets {
                 link!($source, $kind, target);
             }
         };
     }
+    for patch in &snapshot.software_patches {
+        if let Some(premise) = &patch.bug_premise {
+            link!(patch, BugPremise, premise);
+        }
+    }
     for vision in &snapshot.visions {
         if let Some(parents) = snapshot.vision_parents.get(&vision.id) {
             for parent in parents {
-                link!(vision, "from", parent);
+                link!(vision, From, parent);
             }
         }
     }
     for decision in &snapshot.decisions {
-        links!(decision, "decision_serves", decision.serves);
-        links!(decision, "decision_tensions", decision.tensions);
+        links!(decision, DecisionServes, decision.serves);
+        links!(decision, DecisionTensions, decision.tensions);
         for upstream in &decision.upstream {
             if let Some(target) = snapshot.decision_named(&decision.module, upstream) {
-                link!(decision, "decision_upstream", target.id);
+                link!(decision, DecisionUpstream, target.id);
             }
         }
     }
     for principle in &snapshot.principles {
-        links!(principle, "from_vision", principle.from_visions);
-        links!(principle, "from_principle", principle.from_principles);
+        links!(principle, FromVision, principle.from_visions);
+        links!(principle, FromPrinciple, principle.from_principles);
         for premise in snapshot
             .direct_premises
             .get(&principle.id)
             .unwrap_or(&principle.from)
         {
-            link!(principle, "from", premise);
+            link!(principle, From, premise);
         }
     }
     for bundle in &snapshot.bundles {
-        links!(bundle, "includes", bundle.principles);
-        links!(bundle, "includes", bundle.bundles);
-        links!(bundle, "proves", bundle.outcomes);
+        links!(bundle, Includes, bundle.principles);
+        links!(bundle, Includes, bundle.bundles);
+        links!(bundle, Proves, bundle.outcomes);
     }
     for guard in &snapshot.guards {
-        links!(guard, "serves", guard.serves);
-        links!(guard, "serves", guard.serves_tenets);
-        links!(guard, "tensions", guard.tensions_tenets);
-        links!(guard, "tensions", guard.tensions);
+        links!(guard, Serves, guard.serves);
+        links!(guard, Serves, guard.serves_tenets);
+        links!(guard, Tensions, guard.tensions_tenets);
+        links!(guard, Tensions, guard.tensions);
     }
     for skill in &snapshot.skills {
-        links!(skill, "uses", skill.use_principles);
-        links!(skill, "uses", skill.use_bundles);
-        links!(skill, "drops", skill.drop_principles);
-        links!(skill, "proves", skill.outcomes);
+        links!(skill, Uses, skill.use_principles);
+        links!(skill, Uses, skill.use_bundles);
+        links!(skill, Drops, skill.drop_principles);
+        links!(skill, Proves, skill.outcomes);
         for route in &skill.routes {
-            link!(skill, "routes", route.target);
+            link!(skill, Routes, route.target);
         }
     }
     for flow in &snapshot.workflows {
-        links!(flow, "from", flow.premises);
-        links!(flow, "uses", flow.principles);
+        links!(flow, From, flow.premises);
+        links!(flow, Uses, flow.principles);
         for step in &flow.steps {
             if let Some(target) = step.invocation() {
-                link!(flow, "includes", target);
+                link!(flow, Includes, target);
             }
         }
     }
     for loadout in &snapshot.loadouts {
-        links!(loadout, "uses", loadout.use_principles);
-        links!(loadout, "uses", loadout.use_bundles);
-        links!(loadout, "includes", loadout.skills);
+        links!(loadout, Uses, loadout.use_principles);
+        links!(loadout, Uses, loadout.use_bundles);
+        links!(loadout, Includes, loadout.skills);
     }
     for profile in &snapshot.profiles {
-        links!(profile, "includes", profile.loadouts);
+        links!(profile, Includes, profile.loadouts);
     }
     for overlay in &snapshot.overlays {
         if snapshot.skill(&overlay.target).is_some()
@@ -98,7 +96,7 @@ fn edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<Edge> {
                 .iter()
                 .any(|asset| asset.span == overlay.span)
         {
-            link!(overlay, "compiles_to", overlay.target);
+            link!(overlay, CompilesTo, overlay.target);
         }
     }
     edges
@@ -107,13 +105,15 @@ fn edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<Edge> {
 pub(crate) fn dependencies(
     snapshot: &WorkspaceSnapshot,
 ) -> impl Iterator<Item = (AnyEntityId, AnyEntityId)> + use<> {
-    edges(snapshot).into_iter().map(|edge| (edge.from, edge.to))
+    dependency_edges(snapshot)
+        .into_iter()
+        .map(|edge| (edge.from, edge.to))
 }
 
-fn reachable(roots: Vec<AnyEntityId>, edges: &BTreeSet<Edge>) -> BTreeSet<AnyEntityId> {
+fn reachable(roots: Vec<AnyEntityId>, edges: &BTreeSet<RelationEdge>) -> BTreeSet<AnyEntityId> {
     let mut next = BTreeMap::<_, Vec<_>>::new();
     for edge in edges {
-        if edge.kind != "drops" {
+        if edge.kind != RelationKind::Drops {
             next.entry(&edge.from).or_default().push(&edge.to);
         }
     }
@@ -135,11 +135,21 @@ pub fn compile_graph_json(snapshot: &WorkspaceSnapshot) -> Value {
         .filter(|file| file.path.ends_with(".awp"))
         .map(|file| &file.id)
         .collect();
-    let edges = edges(snapshot);
+    let edges = dependency_edges(snapshot);
     let mut nodes = BTreeMap::new();
+    let mut roots = Vec::new();
+    for patch in &snapshot.software_patches {
+        if !local.is_empty() && !patch.file.as_ref().is_some_and(|file| local.contains(file)) {
+            continue;
+        }
+        let id = AnyEntityId::from(patch.id.clone());
+        roots.push(id.clone());
+        let mut node = json!(patch);
+        node["kind"] = json!(SymbolKind::SoftwarePatch);
+        nodes.insert(id, node);
+    }
     macro_rules! add {
         ($($items:ident),+) => {
-            let mut roots = Vec::new();
             $(for item in &snapshot.$items {
                 if local.contains(&item.span.file) {
                     roots.push(AnyEntityId::from(item.id.clone()));
@@ -206,13 +216,20 @@ impl Lineage {
                 .labels
                 .insert(decision.id.clone().into(), decision.title.clone());
         }
+        for patch in &snapshot.software_patches {
+            if patch.status.approval_group() != ApprovalGroup::Retired {
+                graph
+                    .labels
+                    .insert(patch.id.clone().into(), patch.name.clone());
+            }
+        }
         for principle in &snapshot.principles {
             if principle.grounding == GroundingMode::Any {
                 graph.alternatives.insert(principle.id.clone(), Vec::new());
             }
         }
-        for edge in edges(snapshot) {
-            if edge.kind == "drops" {
+        for edge in dependency_edges(snapshot) {
+            if edge.kind == RelationKind::Drops {
                 if let (AnyEntityId::Skill(skill), AnyEntityId::Principle(principle)) =
                     (edge.from, edge.to)
                 {
@@ -304,7 +321,15 @@ impl Lineage {
             .iter()
             .filter(|item| item.severity == ImpactSeverity::Falls)
             .count();
+        let ready_to_retire = items
+            .iter()
+            .filter_map(|item| match &item.id {
+                AnyEntityId::SoftwarePatch(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
         FalsificationReport {
+            ready_to_retire,
             premise_id: premise.clone(),
             falls_count,
             weakened_count: items.len() - falls_count,

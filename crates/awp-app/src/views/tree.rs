@@ -1,11 +1,13 @@
+use super::finding_groups::SurfaceFilter;
 use crate::scope::Filter;
+use crate::session::Session;
 use crate::state::Section;
 use awp_core::{
-    AnyEntityId, DocumentKind, FileId, RuleDocument, Scope, SkillKind, SymbolInfo, SymbolKind,
-    WorkspaceSnapshot, upstream_repo_key, upstream_repo_titles,
+    AnyEntityId, DocumentKind, FileId, PatchKind, RuleDocument, Scope, SkillKind, SymbolInfo,
+    SymbolKind, WorkspaceSnapshot, upstream_repo_key, upstream_repo_titles,
 };
-use awp_ui::{AdviserGroup, labels, patch_series_title, tr, tr_remote, tr_views};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use awp_ui::{AdviserGroup, labels, patch_series_title, tr, tr_relations, tr_remote, tr_views};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const SMALL_OWNER: usize = 12;
 
@@ -50,7 +52,7 @@ const SHELVED: [Section; 5] = [
     Section::Guards,
 ];
 
-const DEFINITIONS: [Section; 8] = [
+const DEFINITIONS: [Section; 9] = [
     Section::Tenets,
     Section::Decisions,
     Section::Glossary,
@@ -59,6 +61,7 @@ const DEFINITIONS: [Section; 8] = [
     Section::Skills,
     Section::Loadouts,
     Section::Overlays,
+    Section::SoftwarePatches,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +149,7 @@ impl Category {
             SymbolKind::Skill | SymbolKind::Loadout | SymbolKind::Profile | SymbolKind::Overlay => {
                 Self::Skills
             }
+            SymbolKind::SoftwarePatch => Self::Patches,
             SymbolKind::Module | SymbolKind::Project | SymbolKind::Adviser => Self::Files,
         }
     }
@@ -369,6 +373,7 @@ fn externals<'a>(
             Some((item.id.as_str(), (key, title)))
         })
         .collect();
+    let mut software: HashSet<&str> = HashSet::new();
     let mut series: HashMap<&str, String> = HashMap::new();
     for item in &snapshot.patch_series {
         let entries = item.patches.iter();
@@ -376,6 +381,9 @@ fn externals<'a>(
         let files = files.chain(&item.checks_file).chain([&item.index_file]);
         let title = patch_series_title(snapshot, item);
         for file in files {
+            if item.patch_kind() == PatchKind::Software {
+                software.insert(file.as_str());
+            }
             series.entry(file.as_str()).or_insert_with(|| title.clone());
         }
     }
@@ -391,12 +399,18 @@ fn externals<'a>(
         }
         !is_moved
     });
-    if !patches.is_empty() {
-        let place = groups
-            .iter()
-            .position(|(_, items)| matches!(items.first(), Some(Item::Document(_))));
-        let group = (tr_views!(patch_series).to_owned(), patches);
-        groups.insert(place.unwrap_or(groups.len()), group);
+    let is_software = |item: &Item<'_>| software.contains(name_of(item));
+    let (runtime, patches): (Vec<_>, Vec<_>) = patches.into_iter().partition(is_software);
+    let mut documents = groups.iter();
+    let place = documents.position(|(_, items)| matches!(items.first(), Some(Item::Document(_))));
+    let place = place.unwrap_or(groups.len());
+    for (title, items) in [
+        (tr_relations!(software_patches), runtime),
+        (tr_views!(patch_series), patches),
+    ] {
+        if !items.is_empty() {
+            groups.insert(place, (title.to_owned(), items));
+        }
     }
     for group in groups {
         match group.1.first() {
@@ -582,11 +596,14 @@ fn open_owners(items: &[Item<'_>], section: Section, expansion: Expansion<'_>) -
     owners.filter(is_open).collect()
 }
 
-pub fn listed_count(
-    snapshot: &WorkspaceSnapshot,
-    section: Section,
-    filter: &Filter,
-) -> (usize, usize) {
+pub fn listed_count(session: &Session, section: Section, filter: &Filter) -> (usize, usize) {
+    let snapshot = &session.snapshot;
+    if section == Section::Surfaces {
+        let surfaces = &session.surfaces().surfaces;
+        let filter = SurfaceFilter::new(snapshot, filter);
+        let shown = surfaces.iter().filter(|item| filter.holds(item));
+        return (shown.count(), surfaces.len());
+    }
     if section == Section::Harnesses {
         let harnesses = snapshot.harnesses.iter();
         let kept = harnesses.filter(|item| filter.holds(&item.id, &Scope::Workspace));

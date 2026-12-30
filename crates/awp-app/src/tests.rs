@@ -179,12 +179,10 @@ fn a_selection_follows_its_symbol_through_a_rename_and_a_broken_draft() {
     assert_eq!(studio.section, Section::Tenets);
     let session = session(&mut studio);
     assert_eq!(session.active_source().unwrap().id, base());
-    assert_eq!(session.references().len(), 2);
-    assert!(
-        !session
-            .references()
-            .contains(&session.selected_symbol().unwrap().span)
-    );
+    let references = session.references(&premise.clone().into());
+    assert_eq!(references.len(), 2);
+    let declared = session.selected_symbol().unwrap().span.clone();
+    assert!(!references.contains(&declared.unwrap()));
     let original = session.active_source().unwrap().content.clone();
     session.edit(&base(), String::new());
     assert_eq!(session.selected(), Some(&premise.clone().into()));

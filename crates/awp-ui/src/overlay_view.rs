@@ -4,7 +4,7 @@ use crate::facts::{Link, fact, lazily, links, masonry};
 use crate::grouping::{Fold, Folds, MANY_ITEMS, fold_all};
 use crate::icons::IconKind;
 use crate::overlay_records::{External, Records};
-use crate::page_views::source_button;
+use crate::page_views::{document_page, source_button};
 use crate::patch_view::{series_view, unified_diff};
 use crate::remote::short_revision;
 use crate::theme::Theme;
@@ -12,7 +12,7 @@ use crate::view_filter::ViewFilter;
 use crate::widgets::{badge, card, empty_state, meta, pill_button, search_field, section_header};
 use crate::{UiEvent, labels, tr, tr_remote, tr_views};
 use awp_core::{
-    FileId, LoadoutId, OverlayId, PatchEntry, PatchSeriesRecord, WorkspaceSnapshot,
+    FileId, LoadoutId, OverlayId, PatchEntry, PatchKind, PatchSeriesRecord, WorkspaceSnapshot,
     upstream_repo_key, upstream_repo_titles,
 };
 use egui::{RichText, Ui};
@@ -410,6 +410,9 @@ pub fn patch_series_view(
         badge(ui, tr_views!(no_upstream), theme.neutral, theme);
         return unified_diff(ui, (file, &source.content), theme);
     };
+    if series.patch_kind() == PatchKind::Software {
+        return document_page(ui, snapshot, file, theme);
+    }
     if state.opened.as_ref() != Some(file) {
         state.opened = Some(file.clone());
         if let Some(entry) = series.patches.iter().find(|entry| owns(entry, file)) {

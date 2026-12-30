@@ -86,7 +86,7 @@ fn rename_replaces_only_the_name_after_a_unicode_module_and_preserves_source_off
     let id = AnyEntityId::from(PremiseId::new("tést#premise:résumé"));
     let declaration = &snapshot.symbol(&id).unwrap().span;
     let reference = &snapshot.references_for(&id).next().unwrap().span;
-    assert_eq!(slice(&snapshot, declaration), "Résumé");
+    assert_eq!(slice(&snapshot, declaration.as_ref().unwrap()), "Résumé");
     assert_eq!(slice(&snapshot, reference), "Résumé");
     assert_eq!(
         (reference.start_line, reference.start_col, reference.end_col),
@@ -111,6 +111,7 @@ fn imported_entities_bind_before_awp_declarations_and_keep_yaml_available_for_na
     let premise = Premise {
         priority: Default::default(),
         confidence: Default::default(),
+        review_by: None,
         review_when: None,
         id: PremiseId::new("base#premise:existing"),
         module: ModuleId::new("base"),
@@ -151,7 +152,12 @@ fn imported_entities_bind_before_awp_declarations_and_keep_yaml_available_for_na
     assert_eq!(
         slice(
             &snapshot,
-            &snapshot.symbol(&premise.id.into()).unwrap().span
+            snapshot
+                .symbol(&premise.id.into())
+                .unwrap()
+                .span
+                .as_ref()
+                .unwrap()
         ),
         "Existing"
     );
@@ -357,8 +363,10 @@ skill Bad : rule { trigger "Pick" route "Choose" -> invoke Absent }
 fn imported_links_can_target_local_declarations_but_dangling_imports_are_reported() {
     let imported = source("checks.yaml", "guard: Check");
     let guard = Guard {
+        priority: None,
         status: PremiseStatus::Unspecified,
         confidence: None,
+        review_by: None,
         review_when: None,
         baseline: None,
         serves_tenets: Default::default(),

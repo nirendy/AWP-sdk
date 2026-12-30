@@ -319,3 +319,33 @@ fn a_huge_cumulative_change_says_that_it_is_approximate() {
     page.press(tr_views!(cumulative));
     assert!(has(&page.texts(), tr_views!(approximate_comparison)));
 }
+
+#[test]
+fn a_runtime_patch_opens_as_a_document_and_never_joins_the_skill_patches() {
+    let mut page = Page::new("polish", loaded());
+    let file = page.file.clone();
+    page.snapshot.documents.push(RuleDocument {
+        id: file.clone(),
+        title: "Polish".into(),
+        scope: Scope::Global,
+        kind: DocumentKind::PatchDiff,
+        relative_path: file.to_string(),
+        token_count: 0,
+    });
+    let listed = |snapshot: &WorkspaceSnapshot, count: usize| {
+        let label = [tr_views!(patch_series), &count.to_string()].join(" · ");
+        let texts = Stage::new().texts(|ui, theme| {
+            let state = (&mut OverlayState::default(), &mut UpstreamBases::default());
+            overlay_overview(ui, snapshot, ViewFilter::everything(), state, theme)
+        });
+        assert!(has(&texts, &label), "{label}{texts:?}");
+    };
+    listed(&page.snapshot, 1);
+    assert!(has(&page.texts(), tr_views!(cumulative)));
+
+    page.snapshot.patch_series[0].artifact = "runtime".into();
+    listed(&page.snapshot, 0);
+    let texts = page.texts();
+    assert!(has(&texts, "Polish"), "{texts:?}");
+    assert!(!has(&texts, tr_views!(cumulative)));
+}

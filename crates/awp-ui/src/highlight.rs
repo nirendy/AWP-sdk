@@ -7,7 +7,10 @@ mod markup;
 
 const FONT_SIZE: f32 = 13.0;
 
-const DECLARATIONS: [&str; 12] = [
+const DECLARATIONS: [&str; 15] = [
+    "vision",
+    "decision",
+    "software_patch",
     "module",
     "premise",
     "principle",
@@ -22,7 +25,19 @@ const DECLARATIONS: [&str; 12] = [
     "overlay",
 ];
 
-const FIELDS: [&str; 50] = [
+const FIELDS: [&str; 62] = [
+    "target_software",
+    "why",
+    "until",
+    "scope",
+    "bug_premise",
+    "summary",
+    "review_trigger",
+    "review_by",
+    "area",
+    "related",
+    "imports",
+    "terms",
     "statement",
     "when_false",
     "priority",
@@ -75,7 +90,12 @@ const FIELDS: [&str; 50] = [
     "compiles_to",
 ];
 
-const VALUES: [&str; 28] = [
+const VALUES: [&str; 33] = [
+    "global",
+    "project",
+    "repo",
+    "superseded",
+    "falsified",
     "all",
     "any",
     "accepted",

@@ -1,11 +1,12 @@
 use crate::lineage_select::LaneKey;
 use crate::view_filter::slug;
-use crate::{tr, tr_remote, tr_views};
+use crate::{tr, tr_relations, tr_remote, tr_views};
 use awp_core::{
-    AddOnKind, DecisionStatus, Diagnostic, DiagnosticCode, DiagnosticSeverity, DocumentKind,
-    EvidenceKind, GuardMode, ImpactSeverity, OverlayMode, PremiseStatus, PrincipleCoverage,
-    PublishBlockReason, PublishMode, PublishWarning, QuickFixKind, RatingGrade, RatingReason,
-    RemoteKind, RouteAction, Scope, SkillKind, SymbolKind, SyncState, WorkspaceSnapshot,
+    AddOnKind, ApprovalGroup, DecisionStatus, Diagnostic, DiagnosticCode, DiagnosticSeverity,
+    DocumentKind, EvidenceKind, GuardMode, ImpactSeverity, LoadTrigger, OverlapDecision,
+    OverlayMode, PremiseStatus, PrincipleCoverage, PublishBlockReason, PublishMode, PublishWarning,
+    QuickFixKind, RatingGrade, RatingReason, RelationKind, RemoteKind, RouteAction, Scope,
+    SkillKind, SurfaceFindingKind, SurfaceOrigin, SymbolKind, SyncState, WorkspaceSnapshot,
 };
 
 pub fn symbol_kind(kind: SymbolKind) -> &'static str {
@@ -25,6 +26,7 @@ pub fn symbol_kind(kind: SymbolKind) -> &'static str {
         SymbolKind::Profile => tr!(kind_profile),
         SymbolKind::Overlay => tr!(kind_overlay),
         SymbolKind::Project => tr!(kind_project),
+        SymbolKind::SoftwarePatch => tr_relations!(software_patch),
         SymbolKind::Adviser => tr!(kind_adviser),
     }
 }
@@ -46,6 +48,7 @@ pub fn symbol_kinds(kind: SymbolKind) -> &'static str {
         SymbolKind::Profile => tr!(profiles),
         SymbolKind::Overlay => tr!(overlays),
         SymbolKind::Project => tr_remote!(scope_projects),
+        SymbolKind::SoftwarePatch => tr_relations!(software_patches),
         SymbolKind::Adviser => tr_remote!(scope_advisers),
     }
 }
@@ -56,12 +59,16 @@ pub fn tenet_status(status: PremiseStatus) -> &'static str {
         PremiseStatus::Experimental => tr_views!(status_experimental),
         PremiseStatus::Unspecified => tr_views!(status_unspecified),
         PremiseStatus::Proposed => tr_views!(status_proposed),
+        PremiseStatus::Superseded => tr_views!(status_superseded),
+        PremiseStatus::Falsified => tr_relations!(status_falsified),
         PremiseStatus::Deprecated => tr_views!(status_deprecated),
     }
 }
 
 pub fn decision_status(status: DecisionStatus) -> &'static str {
     match status {
+        DecisionStatus::Unspecified => tr_views!(status_unspecified),
+        DecisionStatus::Experimental => tr_views!(status_experimental),
         DecisionStatus::Accepted => tr_views!(status_accepted),
         DecisionStatus::Proposed => tr_views!(status_proposed),
         DecisionStatus::Deprecated => tr_views!(status_deprecated),
@@ -417,5 +424,77 @@ pub fn rating_reason(reason: &RatingReason) -> String {
         RatingReason::HighBodyTokens { tokens } => {
             format!(tr!(reason_high_body_fmt), tokens = tokens)
         }
+    }
+}
+
+pub fn approval_group(group: ApprovalGroup) -> &'static str {
+    match group {
+        ApprovalGroup::InForce => tr_relations!(group_in_force),
+        ApprovalGroup::WaitingForRuling => tr_relations!(group_waiting),
+        ApprovalGroup::NoStatus => tr_relations!(group_no_status),
+        ApprovalGroup::Retired => tr_relations!(group_retired),
+    }
+}
+
+pub fn relation_kind(kind: RelationKind) -> &'static str {
+    match kind {
+        RelationKind::CompilesTo => tr_relations!(relation_compiles),
+        RelationKind::DecisionUpstream => tr_relations!(relation_upstream),
+        RelationKind::Drops => tr_relations!(relation_drops),
+        RelationKind::From | RelationKind::FromPrinciple | RelationKind::FromVision => {
+            tr_relations!(relation_grounded)
+        }
+        RelationKind::Includes => tr_relations!(relation_includes),
+        RelationKind::Proves => tr_relations!(relation_proves),
+        RelationKind::Routes => tr_relations!(relation_routes),
+        RelationKind::Serves | RelationKind::DecisionServes => tr_relations!(relation_serves),
+        RelationKind::Tensions | RelationKind::DecisionTensions => {
+            tr_relations!(relation_strains)
+        }
+        RelationKind::Uses => tr_relations!(relation_uses),
+        RelationKind::BugPremise => tr_relations!(relation_bug),
+        RelationKind::Binds => tr_relations!(relation_binds),
+        RelationKind::Related => tr_relations!(relation_related),
+        RelationKind::Imports => tr_relations!(relation_imports),
+        RelationKind::Glossary => tr_relations!(relation_term),
+        RelationKind::BelongsTo => tr_relations!(relation_belongs),
+    }
+}
+
+pub fn surface_origin(origin: SurfaceOrigin) -> &'static str {
+    match origin {
+        SurfaceOrigin::Authored => tr_relations!(origin_authored),
+        SurfaceOrigin::Built => tr_relations!(origin_built),
+        SurfaceOrigin::Runtime => tr_relations!(origin_runtime),
+    }
+}
+
+pub fn load_trigger(trigger: LoadTrigger) -> &'static str {
+    match trigger {
+        LoadTrigger::AlwaysOn => tr_relations!(trigger_always),
+        LoadTrigger::OnDemand => tr_relations!(trigger_demand),
+        LoadTrigger::Hook => tr_relations!(trigger_hook),
+        LoadTrigger::Manual => tr_relations!(trigger_manual),
+    }
+}
+
+pub fn surface_finding(kind: SurfaceFindingKind) -> &'static str {
+    match kind {
+        SurfaceFindingKind::MultiWriterCollision => tr_relations!(finding_collision),
+        SurfaceFindingKind::ExactCopyWithoutSharedOrigin => tr_relations!(finding_copy),
+        SurfaceFindingKind::BuiltVsSourceDrift => tr_relations!(finding_drift),
+        SurfaceFindingKind::UnreachedSurface => tr_relations!(finding_unreached),
+        SurfaceFindingKind::OverlapCandidate => tr_relations!(finding_overlap),
+    }
+}
+
+pub fn overlap_decision(decision: &OverlapDecision) -> String {
+    match decision {
+        OverlapDecision::KeepOneOwner { owner } => {
+            format!(tr_relations!(kept_fmt), owner = owner)
+        }
+        OverlapDecision::IntendedCopy => tr_relations!(intended_copy).to_owned(),
+        OverlapDecision::NotTheSame => tr_relations!(not_same).to_owned(),
+        OverlapDecision::Later => tr_relations!(later).to_owned(),
     }
 }

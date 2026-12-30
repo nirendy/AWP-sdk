@@ -1,5 +1,10 @@
 mod fields;
 
+pub fn declaration_fields(kind: SymbolKind) -> Vec<&'static str> {
+    let (required, optional) = fields::schema(kind);
+    [required, optional].concat()
+}
+
 use crate::{
     ParsedFile,
     diagnostics::syntax,
@@ -12,6 +17,26 @@ use std::{collections::BTreeMap, vec::IntoIter};
 pub fn keywords() -> &'static [&'static str] {
     &[
         "module",
+        "vision",
+        "decision",
+        "software_patch",
+        "target_software",
+        "why",
+        "until",
+        "scope",
+        "global",
+        "project",
+        "repo",
+        "bug_premise",
+        "summary",
+        "review_trigger",
+        "review_by",
+        "superseded",
+        "falsified",
+        "area",
+        "related",
+        "imports",
+        "terms",
         "premise",
         "statement",
         "when_false",
@@ -115,6 +140,7 @@ pub(crate) struct Declaration {
 #[derive(Default)]
 pub(crate) struct Fields {
     pub values: BTreeMap<String, Vec<Token>>,
+    pub patch_scope: Option<SoftwarePatchScope>,
     pub grounding: Option<GroundingMode>,
     pub status: Option<PremiseStatus>,
     pub priority: Option<u8>,
@@ -309,10 +335,10 @@ impl Parser {
         let mut fields = Fields::default();
         let id: AnyEntityId = match kind {
             SymbolKind::Module => return self.fail("Only one module header is allowed"),
-            SymbolKind::Vision
-            | SymbolKind::Decision
-            | SymbolKind::Project
-            | SymbolKind::Adviser => {
+            SymbolKind::Vision => VisionId::canonical(module, &name.text).into(),
+            SymbolKind::Decision => DecisionId::canonical(module, &name.text).into(),
+            SymbolKind::SoftwarePatch => SoftwarePatchId::canonical(module, &name.text).into(),
+            SymbolKind::Project | SymbolKind::Adviser => {
                 return self.fail(format!("{kind} declarations must be imported"));
             }
             SymbolKind::Premise => {

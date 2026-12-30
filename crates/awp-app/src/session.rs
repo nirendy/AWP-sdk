@@ -7,7 +7,7 @@ use awp_core::{
 use awp_remote::WorkspaceManifest;
 use awp_ui::{
     DecisionState, DeliveryState, GlossaryState, LineageState, OverlayState, OverviewState,
-    UpstreamBases, WorkflowState, tr_remote,
+    ReasonsState, SurfacesState, UpstreamBases, WorkflowState, tr_remote,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,12 +16,17 @@ use std::{
 };
 
 mod delivery;
+mod insight;
 mod live;
 mod proposal;
 mod refresh;
+mod ruling;
 
 use delivery::Deliveries;
-pub use delivery::{Finding, FindingKind, delivery_findings, harness_choices};
+#[cfg(test)]
+pub use delivery::delivery_findings;
+pub use delivery::{Finding, FindingKind, harness_choices};
+pub use insight::{Compared, Insights};
 use live::Live;
 pub use proposal::PendingProposal;
 pub use refresh::Refreshed;
@@ -60,6 +65,8 @@ pub struct Panes {
     pub advisers: OverviewState,
     pub projects: OverviewState,
     pub upstream: UpstreamBases,
+    pub reasons: ReasonsState,
+    pub surfaces: SurfacesState,
 }
 
 pub struct Session {
@@ -72,8 +79,10 @@ pub struct Session {
     pub scroll_to_line: Option<usize>,
     pub follow_selection: bool,
     pub compiled_loadout: Option<LoadoutId>,
+    pub compared: Option<Compared>,
     location: PathBuf,
     manifest: Option<WorkspaceManifest>,
+    manifest_text: Option<String>,
     session_id: u64,
     selected: Option<AnyEntityId>,
     document: Option<FileId>,
@@ -87,6 +96,7 @@ pub struct Session {
     live: Live,
     replaced: BTreeMap<FileId, usize>,
     deliveries: Deliveries,
+    insights: Insights,
     revision: u64,
 }
 
@@ -95,12 +105,14 @@ impl Session {
         let Loaded {
             location,
             manifest,
+            manifest_text,
             snapshot,
-            findings,
+            insights,
         } = loaded;
         let mut session = Self {
             location,
             manifest,
+            manifest_text,
             falsified: None,
             lineage: LineageState::default(),
             panes: Panes::default(),
@@ -126,10 +138,12 @@ impl Session {
             live: Live::default(),
             replaced: BTreeMap::new(),
             deliveries: Deliveries::default(),
+            insights: Insights::default(),
+            compared: None,
             revision: 0,
             snapshot,
         };
-        session.keep_findings(findings);
+        session.keep_insights(insights);
         session
     }
 
@@ -159,10 +173,9 @@ impl Session {
         session.folders = previous.folders;
         session.proposals = previous.proposals;
         session.delivery = previous.delivery;
-        let findings = session.findings().to_vec();
         session.deliveries = previous.deliveries;
         session.revision = previous.revision + 1;
-        session.keep_findings(findings);
+        session.trust_insights();
         session
     }
 
@@ -244,7 +257,8 @@ impl Session {
     }
 
     pub fn select(&mut self, id: AnyEntityId) {
-        if let Some(span) = self.snapshot.symbol(&id).map(|symbol| symbol.span.clone()) {
+        let symbol = self.snapshot.symbol(&id);
+        if let Some(span) = symbol.and_then(|symbol| symbol.span.clone()) {
             self.reveal(&span);
         }
         let traced = matches!(id, AnyEntityId::Premise(_) | AnyEntityId::Outcome(_));
@@ -320,13 +334,14 @@ impl Session {
         if next.symbol(&old.id).is_some() {
             return None;
         }
+        let place = |symbol: &SymbolInfo| {
+            let span = symbol.span.as_ref()?;
+            Some((span.file.clone(), span.start_byte))
+        };
+        let before = place(old)?;
         next.symbols
             .iter()
-            .find(|symbol| {
-                symbol.kind == old.kind
-                    && symbol.span.file == old.span.file
-                    && symbol.span.start_byte == old.span.start_byte
-            })
+            .find(|symbol| symbol.kind == old.kind && place(symbol).as_ref() == Some(&before))
             .map(|symbol| symbol.id.clone())
     }
 
@@ -341,20 +356,16 @@ impl Session {
         self.diverged.retain(|id| self.dirty.contains(id));
     }
 
-    pub fn references(&self) -> Vec<Span> {
-        self.selected.as_ref().map_or_else(Vec::new, |id| {
-            awp_workspace::find_references(&self.snapshot, id, false)
-        })
-    }
-
     pub fn enclosing(&self, span: &Span) -> Option<&SymbolInfo> {
         let symbols = self.snapshot.symbols.iter();
-        let before = symbols.filter(|symbol| {
-            symbol.kind != SymbolKind::Module
-                && symbol.span.file == span.file
-                && symbol.span.start_byte <= span.start_byte
+        let declared = symbols.filter(|symbol| symbol.kind != SymbolKind::Module);
+        let starts = declared.filter_map(|symbol| {
+            let start = symbol.span.as_ref()?;
+            let is_before = start.file == span.file && start.start_byte <= span.start_byte;
+            is_before.then_some((symbol, start.start_byte))
         });
-        before.max_by_key(|symbol| symbol.span.start_byte)
+        let nearest = starts.max_by_key(|(_, start)| *start);
+        nearest.map(|(symbol, _)| symbol)
     }
 
     pub fn show_file(&mut self, file: Option<FileId>) {

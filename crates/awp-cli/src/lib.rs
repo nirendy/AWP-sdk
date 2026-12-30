@@ -4,6 +4,7 @@ mod delivery;
 mod import;
 mod input;
 mod lsp;
+mod reports;
 mod scope;
 
 pub use cli::try_run_cli_from_args;

@@ -19,7 +19,21 @@ pub fn load_federated_with_delivery(
     harnesses: &[HarnessRecord],
     observations: &[DeliveryObservation],
 ) -> Result<WorkspaceSnapshot> {
+    load_configured(sources, harnesses, observations, &[], &[], &[])
+}
+
+pub fn load_configured(
+    sources: &[SyncedSource],
+    harnesses: &[HarnessRecord],
+    observations: &[DeliveryObservation],
+    surfaces: &[InstructionSurface],
+    rulings: &[OverlapRuling],
+    patches: &[SoftwarePatch],
+) -> Result<WorkspaceSnapshot> {
     let mut seed = WorkspaceSnapshot {
+        surfaces: surfaces.to_vec(),
+        overlap_rulings: rulings.to_vec(),
+        software_patches: patches.to_vec(),
         harnesses: harnesses.to_vec(),
         delivery_observations: observations.to_vec(),
         ..WorkspaceSnapshot::default()
@@ -93,7 +107,11 @@ impl Intake<'_> {
                 let declared = seed
                     .harnesses
                     .iter()
-                    .any(|h| h.instruction_files.contains(&id));
+                    .any(|h| h.instruction_files.contains(&id))
+                    || seed.surfaces.iter().any(|s| {
+                        s.file.as_ref().is_some_and(|f| f.as_str() == id)
+                            || s.source_path.as_deref() == Some(&id)
+                    });
                 (declared && !relative.ends_with(".awp")).then_some(Place {
                     owner: Owner::Workspace,
                     document: Some(DocumentKind::StandingRule),

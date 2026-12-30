@@ -19,7 +19,8 @@ use crate::{
 use awp_core::*;
 use catalog::Catalog;
 use loadouts::Composer;
-pub(crate) use read::yaml;
+pub(crate) use markdown_skill::Markdown;
+pub(crate) use read::{confidence, yaml};
 use seats::Folder;
 use shelf::Shelf;
 use std::{collections::BTreeMap, mem::take};
@@ -206,7 +207,8 @@ pub(crate) fn settle(snapshot: &mut WorkspaceSnapshot) {
         if let Some(&scope) = scopes.get(&symbol.id) {
             symbol.scope = scope.clone();
         } else if let AnyEntityId::Loadout(id) = &symbol.id
-            && is_imported(&symbol.span.file)
+            && let Some(span) = &symbol.span
+            && is_imported(&span.file)
         {
             symbol.scope = Scope::Loadout(id.clone());
         }

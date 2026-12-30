@@ -3,6 +3,7 @@ mod hierarchy;
 mod journey;
 mod lifecycle;
 mod pages;
+mod surfaces;
 
 use super::*;
 use crate::state::Place;

@@ -1,7 +1,4 @@
-use super::{
-    Session,
-    delivery::{Finding, delivery_findings},
-};
+use super::{Insights, Session};
 use crate::task::Task;
 use awp_core::{FileId, WorkspaceSnapshot};
 use std::time::{Duration, Instant};
@@ -10,7 +7,7 @@ const PAUSE: Duration = Duration::from_millis(120);
 
 struct Analysis {
     version: u64,
-    task: Task<(WorkspaceSnapshot, Vec<Finding>)>,
+    task: Task<(WorkspaceSnapshot, Insights)>,
 }
 
 #[derive(Default)]
@@ -63,14 +60,14 @@ impl Session {
         let running = self.live.running.as_ref();
         if let Some(result) = running.and_then(|analysis| analysis.task.poll()) {
             let version = self.live.running.take().map(|analysis| analysis.version);
-            if let Ok((snapshot, findings)) = result
+            if let Ok((snapshot, insights)) = result
                 && version == Some(self.live.version)
             {
                 self.replace(snapshot);
-                self.keep_findings(findings);
+                self.keep_insights(insights);
             }
         }
-        self.poll_findings(ctx);
+        self.poll_insights(ctx);
         let Some(due) = self.live.due.filter(|_| self.live.running.is_none()) else {
             return;
         };
@@ -85,8 +82,8 @@ impl Session {
             version: self.live.version,
             task: Task::spawn(ctx, move || {
                 let next = awp_workspace::reanalyze(&snapshot);
-                let findings = delivery_findings(&next);
-                (next, findings)
+                let insights = Insights::of(&next);
+                (next, insights)
             }),
         });
     }

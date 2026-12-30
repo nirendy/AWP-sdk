@@ -105,7 +105,7 @@ fn a_rule_page_shows_its_front_matter_as_facts_and_its_outline() {
         scope: Scope::Global,
         display_name: None,
         summary: String::new(),
-        span: span(0, 1),
+        span: Some(span(0, 1)),
     });
     let show = |ui: &mut Ui, theme: &Theme| document_page(ui, &snapshot, &id, theme);
     let shown = Stage::new().texts(show);

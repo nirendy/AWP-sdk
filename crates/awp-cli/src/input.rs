@@ -3,7 +3,7 @@ use awp_core::{RemoteKind, SyncState, SyncedSource, WorkspaceSnapshot};
 #[cfg(not(test))]
 pub(crate) use awp_remote::sync_manifest;
 use awp_remote::{is_manifest_path, load_cached_sources, load_manifest};
-use awp_workspace::{LoadOptions, load_federated_with_delivery, load_workspace};
+use awp_workspace::{LoadOptions, load_workspace};
 use std::path::PathBuf;
 
 #[cfg(test)]
@@ -30,11 +30,7 @@ impl Input {
                 self.root.display()
             );
             let manifest = load_manifest(&self.root)?;
-            return load_federated_with_delivery(
-                &sources(&manifest, self.sync)?,
-                &manifest.harnesses,
-                &manifest.delivery_observations,
-            );
+            return manifest.snapshot(&sources(&manifest, self.sync)?);
         }
         ensure!(!self.sync, "--sync needs a .yaml manifest");
         load_workspace(&LoadOptions {

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn bound_profile<'a>(
+pub(crate) fn bound_profile<'a>(
     s: &'a WorkspaceSnapshot,
     project: &ProjectId,
     name: &str,
@@ -65,7 +65,7 @@ impl Resolver<'_> {
                 continue;
             }
             let id = guard.id.as_str();
-            if guard.status != PremiseStatus::Accepted {
+            if guard.status.approval_group() != ApprovalGroup::InForce {
                 self.omit(id, "Guard is not approved", Some(&guard.span), path);
                 continue;
             }
@@ -197,7 +197,7 @@ impl Resolver<'_> {
     }
 }
 
-pub(super) fn mounted_skill<'a>(
+pub(crate) fn mounted_skill<'a>(
     s: &'a WorkspaceSnapshot,
     id: &str,
     asset: Option<&CatalogAddOn>,

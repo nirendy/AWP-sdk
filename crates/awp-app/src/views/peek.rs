@@ -1,7 +1,10 @@
+use super::inspector::relations;
 use crate::session::Session;
 use crate::state::Studio;
 use awp_core::AnyEntityId;
-use awp_ui::{Theme, cr, entity_facts, tr_delivery, why_here};
+use awp_ui::{
+    Cursor, Theme, UiEvent, cr, entity_facts, surface_facts, tr_delivery, tr_relations, why_here,
+};
 use egui::{
     Align2, Area, Context, Frame, Id, Label, Margin, Order, Rect, RichText, ScrollArea, Stroke, Ui,
     Vec2,
@@ -15,6 +18,8 @@ pub enum Subject {
     Delivery,
     Entity(AnyEntityId),
     Note(String, Vec<String>),
+    Surface(String),
+    Relations(AnyEntityId),
 }
 
 pub struct Peeked {
@@ -36,14 +41,21 @@ fn shown_key<'a>(session: &'a Session, subject: &'a Subject) -> &'a str {
     match subject {
         Subject::Delivery => session.delivery.cursor.key().unwrap_or_default(),
         Subject::Entity(id) => id.as_str(),
-        Subject::Note(title, _) => title,
+        Subject::Note(title, _) | Subject::Surface(title) => title,
+        Subject::Relations(id) => id.as_str(),
     }
 }
 
-pub fn peek(ctx: &Context, studio: &Studio, peeked: &Peeked, space: Rect, theme: &Theme) {
-    let Some(session) = &studio.session else {
-        return;
-    };
+pub fn peek(
+    ctx: &Context,
+    studio: &Studio,
+    peeked: &Peeked,
+    space: Rect,
+    theme: &Theme,
+) -> Option<UiEvent> {
+    let session = studio.session.as_ref()?;
+    let today = studio.today();
+    let shown = (&session.snapshot, today.as_str());
     let is_high = peeked.row.center().y < space.center().y;
     let (pivot, place) = match (peeked.is_beside, is_high) {
         (true, true) => (
@@ -74,25 +86,49 @@ pub fn peek(ctx: &Context, studio: &Studio, peeked: &Peeked, space: Rect, theme:
         .fixed_pos(place)
         .constrain_to(space.shrink(4.0))
         .show(ctx, |ui| {
-            frame.show(ui, |ui| {
-                ui.set_width(WIDTH.min(space.width() - 60.0));
-                let height = HEIGHT.min(space.height() - CHROME);
-                ScrollArea::vertical()
-                    .id_salt(("peek", shown_key(session, &peeked.subject)))
-                    .max_height(height)
-                    .min_scrolled_height(height)
-                    .show(ui, |ui| match &peeked.subject {
+            frame
+                .show(ui, |ui| {
+                    ui.set_width(WIDTH.min(space.width() - 60.0));
+                    let height = HEIGHT.min(space.height() - CHROME);
+                    let page = ScrollArea::vertical()
+                        .id_salt(("peek", shown_key(session, &peeked.subject)))
+                        .max_height(height)
+                        .min_scrolled_height(height);
+                    let page = page.show(ui, |ui| match &peeked.subject {
                         Subject::Delivery => {
-                            if let Some(Ok(report)) = session.delivered() {
-                                let shown = (&session.snapshot, report);
-                                why_here(ui, shown, &session.delivery, theme);
-                            }
+                            let report = session.delivered()?.as_ref().ok()?;
+                            let shown = (&session.snapshot, report);
+                            why_here(ui, shown, &session.delivery, theme).event
                         }
-                        Subject::Entity(id) => entity_facts(ui, &session.snapshot, id, theme),
-                        Subject::Note(title, lines) => note(ui, (title, lines), theme),
+                        Subject::Entity(id) => {
+                            entity_facts(ui, shown, id, theme);
+                            None
+                        }
+                        Subject::Note(title, lines) => {
+                            note(ui, (title, lines), theme);
+                            None
+                        }
+                        Subject::Surface(id) => {
+                            let report = session.surfaces();
+                            let surface = report.surfaces.iter().find(|item| item.id == *id)?;
+                            surface_facts(ui, (&session.snapshot, report), surface, theme);
+                            None
+                        }
+                        Subject::Relations(id) => {
+                            entity_facts(ui, shown, id, theme);
+                            let walk = (&[][..], false, &mut Cursor::default());
+                            relations(ui, session, id, walk, theme)
+                        }
                     });
-                let keys = RichText::new(tr_delivery!(peek_keys)).size(11.0);
-                ui.label(keys.color(theme.text_dim));
-            });
-        });
+                    let keys = match peeked.subject {
+                        Subject::Relations(_) => tr_relations!(peek_uses_keys),
+                        _ => tr_delivery!(peek_keys),
+                    };
+                    let keys = RichText::new(keys).size(11.0);
+                    ui.label(keys.color(theme.text_dim));
+                    page.inner
+                })
+                .inner
+        })
+        .inner
 }

@@ -43,7 +43,7 @@ pub fn goto_definition(
     col: usize,
 ) -> Option<Span> {
     let (id, _) = occurrence(snapshot, file, line, col)?;
-    snapshot.symbol(id).map(|info| info.span.clone())
+    snapshot.symbol(id)?.span.clone()
 }
 
 pub fn hover(
@@ -71,7 +71,7 @@ pub fn find_references(
 ) -> Vec<Span> {
     let declaration = snapshot.symbol(id).filter(|_| include_declaration);
     let mut spans: Vec<Span> = declaration
-        .map(|info| info.span.clone())
+        .and_then(|info| info.span.clone())
         .into_iter()
         .collect();
     for reference in snapshot.references_for(id) {
@@ -92,7 +92,8 @@ fn occurrence<'a>(
         .references
         .iter()
         .map(|reference| (&reference.symbol_id, &reference.span));
-    let declarations = snapshot.symbols.iter().map(|info| (&info.id, &info.span));
+    let declarations = snapshot.symbols.iter();
+    let declarations = declarations.filter_map(|info| Some((&info.id, info.span.as_ref()?)));
     let nearby: Vec<_> = references
         .chain(declarations)
         .filter(|(_, span)| &span.file == file)
@@ -144,17 +145,33 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
     out.add("id", id);
     match id {
         AnyEntityId::Module(_) | AnyEntityId::Project(_) | AnyEntityId::Adviser(_) => {}
+        AnyEntityId::SoftwarePatch(id) => {
+            let patch = snapshot.software_patch(id)?;
+            out.add("target_software", &patch.target_software);
+            out.add("why", &patch.why);
+            out.maybe("until", patch.until.as_ref());
+            out.maybe("bug_premise", patch.bug_premise.as_ref());
+            out.tag("status", patch.status);
+            out.maybe("priority", patch.priority);
+            out.maybe("confidence", patch.confidence);
+            out.maybe("review_by", patch.review_by.as_ref());
+        }
         AnyEntityId::Vision(id) => {
             let vision = snapshot.vision(id)?;
             out.tag("status", vision.status);
             out.maybe("priority", vision.priority);
             out.maybe("confidence", vision.confidence);
+            out.maybe("review_by", vision.review_by.as_ref());
             out.maybe("review_when", vision.review_when.as_ref());
             out.maybe("owner", vision.owner.as_ref());
         }
         AnyEntityId::Decision(id) => {
             let decision = snapshot.decision(id)?;
             out.tag("status", decision.status);
+            out.maybe("priority", decision.priority);
+            out.maybe("confidence", decision.confidence);
+            out.maybe("review_by", decision.review_by.as_ref());
+            out.maybe("review_trigger", decision.review_trigger.as_ref());
             out.list("serves", &decision.serves);
             out.list("tensions", &decision.tensions);
             out.list("upstream", &decision.upstream);
@@ -164,6 +181,7 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
             out.tag("status", premise.status);
             out.maybe("priority", premise.priority);
             out.maybe("confidence", premise.confidence);
+            out.maybe("review_by", premise.review_by.as_ref());
             out.maybe("review_when", premise.review_when.as_ref());
             out.maybe("when_false", premise.when_false.as_ref());
             out.maybe("owner", premise.owner.as_ref());
@@ -176,6 +194,7 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
             out.tag("status", principle.status);
             out.maybe("priority", principle.priority);
             out.maybe("confidence", principle.confidence);
+            out.maybe("review_by", principle.review_by.as_ref());
             out.maybe("review_when", principle.review_when.as_ref());
             out.tag("grounding", principle.grounding);
             out.list("from", &principle.from);
@@ -195,11 +214,15 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
             let guard = snapshot.guard(id)?;
             out.tag("mode", &guard.mode);
             out.tag("status", guard.status);
+            out.maybe("priority", guard.priority);
+            out.maybe("confidence", guard.confidence);
+            out.maybe("review_by", guard.review_by.as_ref());
+            out.maybe("review_when", guard.review_when.as_ref());
             out.maybe("baseline", guard.baseline.as_ref());
             out.add("runs_at", &guard.runs_at);
             out.maybe("check", guard.check.as_ref());
-            out.list("serves", &guard.serves);
-            out.list("tensions", &guard.tensions);
+            out.list("serves", &guard.serves_tenets);
+            out.list("tensions", &guard.tensions_tenets);
         }
         AnyEntityId::Skill(id) => {
             let skill = snapshot.skill(id)?;

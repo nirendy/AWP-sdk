@@ -1,0 +1,10 @@
+software_patches:
+  - id: preserve-citations
+    name: Preserve citations
+    scope: global
+    target_software: Draft exporter
+    why: Citations disappear from exported drafts.
+    until: The exporter retains citations without the fix.
+    bug_premise: writing#premise:lost-citations
+    review_by: 2027-03-01
+    status: accepted

@@ -36,11 +36,21 @@ pub(crate) fn check(
         .collect();
     let omitted_guards: Vec<_> = guards
         .iter()
-        .filter(|g| g.status != PremiseStatus::Accepted)
+        .filter(|g| g.status.approval_group() != ApprovalGroup::InForce)
         .collect();
     if !guards.is_empty() {
         tracked.insert("approved_guards", guards.len() - omitted_guards.len());
     }
+    let today = today_utc();
+    let selected = |id: &AnyEntityId| {
+        selection
+            .as_ref()
+            .is_none_or(|selection| snapshot.symbol(id).is_some_and(|s| selection.holds(s)))
+    };
+    let mut reminders = collect_review_reminders(&snapshot, &today);
+    reminders.retain(|r| selected(&r.id));
+    let mut retirements = software_patch_findings(&snapshot, &today, None);
+    retirements.retain(|r| selected(&r.id.clone().into()));
     let omissions = omissions(&snapshot, selection.as_ref());
     if json {
         let mut omitted: BTreeMap<&str, Vec<&str>> = omissions
@@ -80,10 +90,17 @@ pub(crate) fn check(
                 "counts": tracked,
                 "diagnostics": diagnostics,
                 "omitted_not_approved": omitted,
+                "review_reminders":reminders, "software_patch_findings":retirements,
             }),
         )?;
     } else {
         print_diagnostics(&snapshot, out)?;
+        for r in reminders {
+            writeln!(out, "Review overdue  {}  {}", r.id, r.review_by)?;
+        }
+        for r in retirements {
+            writeln!(out, "Ready to retire  {}  {:?}", r.id, r.reason)?;
+        }
         print_omissions(omissions, out)?;
         for guard in omitted_guards {
             writeln!(
@@ -159,7 +176,8 @@ fn narrow(snapshot: &mut WorkspaceSnapshot, selection: &Selection) {
 }
 
 pub(crate) fn sync(manifest: &Path, json: bool, out: &mut impl Write) -> Result<()> {
-    let snapshot = load_federated(&sync_manifest(&load_manifest(manifest)?)?)?;
+    let manifest = load_manifest(manifest)?;
+    let snapshot = manifest.snapshot(&sync_manifest(&manifest)?)?;
     let shared = |scope: &Scope| *scope == Scope::Global;
     let symbols = snapshot
         .symbols
@@ -300,6 +318,9 @@ pub(crate) fn what_if(input: Input, query: &str, json: bool, out: &mut impl Writ
         return print_json(out, &json!(report));
     }
     writeln!(out, "If {id} is false")?;
+    for patch in &report.ready_to_retire {
+        writeln!(out, "Ready to retire  {patch}")?;
+    }
     for (severity, title, count) in [
         (ImpactSeverity::Falls, "Falls", report.falls_count),
         (ImpactSeverity::Weakened, "Weakened", report.weakened_count),
@@ -375,7 +396,8 @@ pub(crate) fn refs(input: Input, query: &str, json: bool, out: &mut impl Write) 
             &json!({"symbol": info, "declaration": info.span, "references": references}),
         );
     }
-    writeln!(out, "{} declaration {}", at(&info.span), info.id)?;
+    let declared = info.span.as_ref().map_or("-".to_owned(), at);
+    writeln!(out, "{declared} declaration {}", info.id)?;
     for span in &references {
         writeln!(out, "{} reference", at(span))?;
     }
@@ -425,7 +447,7 @@ fn compilable(input: Input, out: &mut impl Write) -> Result<WorkspaceSnapshot> {
     Ok(snapshot)
 }
 
-fn single<'a>(
+pub(crate) fn single<'a>(
     snapshot: &'a WorkspaceSnapshot,
     query: &str,
     kind: Option<SymbolKind>,
@@ -468,7 +490,7 @@ fn at(span: &Span) -> String {
     format!("{}:{}:{}", span.file, span.start_line, span.start_col)
 }
 
-fn print_json(out: &mut impl Write, value: &Value) -> Result<()> {
+pub(crate) fn print_json(out: &mut impl Write, value: &Value) -> Result<()> {
     serde_json::to_writer_pretty(&mut *out, value)?;
     writeln!(out)?;
     Ok(())

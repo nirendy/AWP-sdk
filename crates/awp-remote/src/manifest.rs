@@ -1,7 +1,8 @@
 use crate::validation;
 use anyhow::{Context, Result};
 use awp_core::{
-    DeliveryObservation, HarnessRecord, PublishMode, RemoteKind, SourceId, SourceLayout,
+    DeliveryObservation, HarnessRecord, InstructionSurface, OverlapRuling, PublishMode, RemoteKind,
+    SoftwarePatch, SourceId, SourceLayout, SyncedSource, WorkspaceSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -9,9 +10,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceManifest {
+    #[serde(default)]
+    pub surfaces: Vec<InstructionSurface>,
+    #[serde(default)]
+    pub overlap_rulings: Vec<OverlapRuling>,
+    #[serde(default)]
+    pub software_patches: Vec<SoftwarePatch>,
     pub version: u32,
     pub name: String,
     pub cache_dir: PathBuf,
@@ -24,7 +31,7 @@ pub struct WorkspaceManifest {
     pub delivery_receipts: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum RemoteSourceSpec {
     #[serde(rename = "local")]
@@ -94,6 +101,7 @@ fn structured_globs() -> Vec<String> {
         "**/tenets/*.yaml",
         "**/glossary/*.yaml",
         "**/guards.yaml",
+        "**/software-patches.yaml",
         "**/budgets.yaml",
         "**/rubric.yaml",
         "**/council.yaml",
@@ -141,6 +149,19 @@ fn structured_globs() -> Vec<String> {
         std::iter::once(pattern.to_owned()).chain(yml)
     })
     .collect()
+}
+
+impl WorkspaceManifest {
+    pub fn snapshot(&self, sources: &[SyncedSource]) -> Result<WorkspaceSnapshot> {
+        awp_workspace::load_configured(
+            sources,
+            &self.harnesses,
+            &self.delivery_observations,
+            &self.surfaces,
+            &self.overlap_rulings,
+            &self.software_patches,
+        )
+    }
 }
 
 impl RemoteSourceSpec {
@@ -221,12 +242,17 @@ fn expand(path: &Path) -> Result<PathBuf> {
 }
 
 pub fn load_manifest(path: &Path) -> Result<WorkspaceManifest> {
+    read_manifest(path).map(|(manifest, _)| manifest)
+}
+
+pub fn read_manifest(path: &Path) -> Result<(WorkspaceManifest, String)> {
     let path = std::path::absolute(expand(path)?)?;
     let base = path
         .parent()
         .context("Missing manifest directory")?
         .canonicalize()?;
-    let mut manifest: WorkspaceManifest = serde_yaml_ng::from_str(&fs::read_to_string(&path)?)
+    let text = fs::read_to_string(&path)?;
+    let mut manifest: WorkspaceManifest = serde_yaml_ng::from_str(&text)
         .with_context(|| format!("Cannot parse {}", path.display()))?;
     for receipt in &manifest.delivery_receipts {
         let path = crate::disk::target(&base, receipt)?;
@@ -241,5 +267,5 @@ pub fn load_manifest(path: &Path) -> Result<WorkspaceManifest> {
             *path = base.join(expand(path)?);
         }
     }
-    Ok(manifest)
+    Ok((manifest, text))
 }

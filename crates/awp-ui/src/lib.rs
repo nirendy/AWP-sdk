@@ -1,5 +1,6 @@
 use awp_core::{
-    AnyEntityId, DeliveryReceiver, FileId, PremiseId, QuickFix, Scope, Span, SymbolKind,
+    AnyEntityId, DeliveryReceiver, FileId, OverlapRuling, PremiseId, QuickFix, Scope, Span,
+    SurfaceFinding, SymbolKind,
 };
 
 mod base_view;
@@ -17,6 +18,7 @@ mod diff_rows;
 mod editor;
 mod en;
 mod en_delivery;
+mod en_relations;
 mod en_remote;
 mod en_views;
 mod facts;
@@ -42,9 +44,16 @@ mod overviews;
 mod page_views;
 mod patch_view;
 mod publish;
+mod reasons_view;
 mod record;
+mod relations_view;
 mod remote;
+mod responsibility;
 mod scope_cards;
+mod software_view;
+mod standing;
+mod surface_compare;
+mod surfaces_view;
 mod theme;
 mod tiles;
 mod tree_row;
@@ -61,12 +70,12 @@ pub use budget_view::{budget_card, budget_overview};
 pub use command_palette::{
     PaletteEntry, PaletteState, command_palette_modal, document_entries, symbol_entries,
 };
-pub use cursor::{Cursor, NavKey, Step, Stop, claim_pane};
+pub use cursor::{Cursor, NavKey, PageOutput, Step, Stop, claim_pane};
 pub use decision_view::{DecisionFilter, DecisionState, decision_overview, decision_view};
 pub use delivery_rows::{DeliveryState, part_name, place_name, receiver_icon, receiver_name};
 pub use delivery_view::{DeliveryOutput, DeliveryPage, delivery_view};
 pub use delivery_why::{
-    entity_facts, harness_card, harness_overview, open_source_button, why_here,
+    WhyHere, entity_facts, harness_card, harness_overview, open_source_button, why_here,
 };
 pub use editor::{EditorOptions, EditorOutput, awp_editor, awp_editor_for, skill_preview};
 pub use facts::{lazily, masonry};
@@ -89,8 +98,17 @@ pub use overviews::{
 };
 pub use page_views::{document_page, skill_page};
 pub use publish::{PublishAction, PublishModalState, diff_viewer, publish_modal};
+pub use reasons_view::{ReasonSort, ReasonsState, reason_modes, reasons_overview};
+pub use relations_view::{RelationLine, RelationLink, relation_lines, relation_list};
 pub use remote::{lock_badge, remote_status_pill, scope_badge};
 pub use scope_cards::{AdviserGroup, adviser_card, project_card};
+pub use software_view::{Retiring, retirement_reason, software_patch_card, software_patches_view};
+pub use standing::Standing;
+pub use surface_compare::{is_about, is_rulable};
+pub use surfaces_view::{
+    Surfaces, SurfacesPage, SurfacesState, finding_name, surface_facts, surface_source,
+    surfaces_view,
+};
 pub use theme::{
     SyntaxPalette, Theme, ThemeKind, apply_theme, configure_fonts, cr, lerp_color, lighten,
     paint_backdrop, theme_for, vgradient, with_alpha,
@@ -132,6 +150,8 @@ pub enum UiEvent {
         harness: Option<String>,
         item: String,
     },
+    OpenFinding(SurfaceFinding),
+    Rule(OverlapRuling),
 }
 
 #[cfg(test)]

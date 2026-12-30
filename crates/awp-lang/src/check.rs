@@ -13,9 +13,10 @@ pub(crate) fn imports(
     for (owner, target) in dependencies(snapshot) {
         if !symbols.contains_key(&target)
             && let Some(info) = symbols.get(&owner)
+            && let Some(span) = &info.span
         {
             snapshot.diagnostics.push(error(
-                &info.span,
+                span,
                 DiagnosticCode::UnresolvedSymbol {
                     symbol: target.to_string(),
                 },
@@ -164,7 +165,7 @@ pub(crate) fn approved(snapshot: &WorkspaceSnapshot) -> BTreeSet<AnyEntityId> {
     let mut approved: BTreeSet<AnyEntityId> = snapshot
         .premises
         .iter()
-        .filter(|p| p.status == PremiseStatus::Accepted)
+        .filter(|p| p.status.approval_group() == ApprovalGroup::InForce)
         .map(|p| p.id.clone().into())
         .collect();
     let unresolved = |span: &Span| {
@@ -179,7 +180,7 @@ pub(crate) fn approved(snapshot: &WorkspaceSnapshot) -> BTreeSet<AnyEntityId> {
     };
     let mut pending = Vec::new();
     for v in &snapshot.visions {
-        if v.status == PremiseStatus::Accepted && !unresolved(&v.span) {
+        if v.status.approval_group() == ApprovalGroup::InForce && !unresolved(&v.span) {
             let parents = snapshot
                 .vision_parents
                 .get(&v.id)
@@ -189,7 +190,7 @@ pub(crate) fn approved(snapshot: &WorkspaceSnapshot) -> BTreeSet<AnyEntityId> {
         }
     }
     for p in &snapshot.principles {
-        if p.status != PremiseStatus::Accepted {
+        if p.status.approval_group() != ApprovalGroup::InForce {
             continue;
         }
         let parents = parents(snapshot, p);
@@ -228,6 +229,40 @@ fn warning(span: &Span, code: DiagnosticCode) -> Diagnostic {
 
 pub(crate) fn validate(snapshot: &mut WorkspaceSnapshot, approved: &BTreeSet<AnyEntityId>) {
     let mut diagnostics = Vec::new();
+    let mut review = |span: &Span, date: &Option<String>| {
+        if let Some(date) = date
+            && !valid_review_date(date)
+        {
+            diagnostics.push(warning(
+                span,
+                DiagnosticCode::SyntaxError {
+                    detail: format!(
+                        "Invalid review_by {date:?}. Expected a date in YYYY-MM-DD format."
+                    ),
+                },
+            ));
+        }
+    };
+    for item in &snapshot.decisions {
+        review(&item.span, &item.review_by);
+    }
+    for item in &snapshot.premises {
+        review(&item.span, &item.review_by);
+    }
+    for item in &snapshot.visions {
+        review(&item.span, &item.review_by);
+    }
+    for item in &snapshot.principles {
+        review(&item.span, &item.review_by);
+    }
+    for item in &snapshot.guards {
+        review(&item.span, &item.review_by);
+    }
+    for item in &snapshot.software_patches {
+        if let Some(span) = &item.span {
+            review(span, &item.review_by);
+        }
+    }
     let mut status = |span: &Span, symbol: &str, status| {
         if status == PremiseStatus::Unspecified {
             diagnostics.push(warning(
@@ -264,14 +299,16 @@ pub(crate) fn validate(snapshot: &mut WorkspaceSnapshot, approved: &BTreeSet<Any
         }
     };
     for v in &snapshot.visions {
-        if v.status == PremiseStatus::Accepted
+        if v.status.approval_group() == ApprovalGroup::InForce
             && let Some(parents) = snapshot.vision_parents.get(&v.id)
         {
             support(&v.span, &v.symbol, parents);
         }
     }
     for p in &snapshot.principles {
-        if p.status == PremiseStatus::Accepted && !approved.contains(&p.id.clone().into()) {
+        if p.status.approval_group() == ApprovalGroup::InForce
+            && !approved.contains(&p.id.clone().into())
+        {
             support(&p.span, &p.symbol, &parents(snapshot, p));
         }
     }

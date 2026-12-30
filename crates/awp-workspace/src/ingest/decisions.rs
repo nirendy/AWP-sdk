@@ -60,6 +60,9 @@ pub(super) fn import(
             "tenets",
             "upstream",
             "review_trigger",
+            "review_by",
+            "confidence",
+            "priority",
         ]
         .iter()
         .any(|key| front.get(key).is_some())
@@ -79,6 +82,10 @@ pub(super) fn import(
         let Ok(id) = DecisionId::from_symbol(&module, symbol) else {
             continue;
         };
+        let confidence = read::confidence(&front).unwrap_or_else(|code| {
+            diagnostics.push(read::warning(source, range.clone(), code));
+            None
+        });
         let mut links = |key: &str| {
             let mut links = Vec::new();
             let Some(tenets) = front.get("tenets") else {
@@ -111,7 +118,11 @@ pub(super) fn import(
             "{}.spec.md",
             doc.id.as_str().trim_end_matches(".md")
         ));
+        let priority = front.get("priority").and_then(Value::as_u64);
         decisions.push(Decision {
+            priority: priority.and_then(|value| u8::try_from(value).ok()),
+            confidence,
+            review_by: read::text(&front, &["review_by"]).map(Into::into),
             id,
             symbol: symbol.into(),
             module,
@@ -121,7 +132,9 @@ pub(super) fn import(
                 Some("proposed" | "draft") => DecisionStatus::Proposed,
                 Some("deprecated" | "retired" | "rejected") => DecisionStatus::Deprecated,
                 Some("superseded") => DecisionStatus::Superseded,
-                _ => DecisionStatus::Accepted,
+                Some("accepted") => DecisionStatus::Accepted,
+                Some("experimental") => DecisionStatus::Experimental,
+                _ => DecisionStatus::Unspecified,
             },
             summary: read::text(&front, &["summary"]).unwrap_or_default().into(),
             review_trigger: read::text(&front, &["review_trigger"]).map(Into::into),

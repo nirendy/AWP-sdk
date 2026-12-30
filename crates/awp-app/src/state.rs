@@ -6,15 +6,16 @@ use crate::{
     session::{CompileProblem, Compiled, PendingProposal, SaveReport, Session},
     task::{Stopped, Task},
 };
-use awp_core::FileId;
+use awp_core::{FileId, OverlapRuling};
 use awp_ui::{
     Cursor, ImportAction, ImportState, PublishAction, PublishModalState, ThemeKind, UiEvent, tr,
-    tr_remote, tr_views,
+    tr_relations, tr_remote, tr_views,
 };
 use std::path::{Path, PathBuf};
 
 mod import;
 mod navigate;
+mod pointed;
 mod remote;
 mod upstream;
 
@@ -47,6 +48,7 @@ pub enum Notice {
     PreviewFailed(String),
     PublishRunning,
     Imported(String, Vec<FileId>),
+    RuleFailed(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +96,9 @@ impl Notice {
                 format!(tr_remote!(publish_preview_failed_fmt), detail = detail)
             }
             Self::PublishRunning => tr_remote!(publish_running).to_owned(),
+            Self::RuleFailed(detail) => {
+                format!(tr_relations!(rule_failed_fmt), detail = detail)
+            }
             Self::Imported(name, files) => format!(
                 tr_views!(import_staged_fmt),
                 name = name,
@@ -137,6 +142,9 @@ pub enum Action {
     Back,
     Forward,
     Jump(bool),
+    Definition,
+    Usages,
+    PeekUsages,
     Cycle(bool),
     Toggle(Pane),
     Focus(Pane),
@@ -179,6 +187,8 @@ pub struct Studio {
     pub split_compiled: bool,
     pub pane: Pane,
     pub peek: bool,
+    pub peeks_uses: bool,
+    pub today: Option<String>,
     pub layout: Layout,
     pub history: History,
     pub sidebar: Cursor,
@@ -194,6 +204,28 @@ pub struct Studio {
 }
 
 impl Studio {
+    pub fn today(&self) -> String {
+        self.today.clone().unwrap_or_else(awp_core::today_utc)
+    }
+
+    fn rule(&mut self, ruling: &OverlapRuling) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let result = session.rule(ruling);
+        let file = session.location().file_name().unwrap_or_default();
+        let file = FileId::new(file.to_string_lossy());
+        self.notice = Some(match result {
+            Ok(()) => {
+                if let Some(syncing) = &mut self.syncing {
+                    syncing.is_stale = true;
+                }
+                Notice::Saved(vec![file])
+            }
+            Err(detail) => Notice::RuleFailed(detail),
+        });
+    }
+
     pub fn unsaved(&self) -> Vec<FileId> {
         self.session.as_ref().map_or_else(Vec::new, |session| {
             session.dirty().iter().cloned().collect()

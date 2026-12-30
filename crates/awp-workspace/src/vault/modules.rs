@@ -20,7 +20,8 @@ pub(super) fn names(files: &[&SourceFile]) -> BTreeMap<FileId, ModuleId> {
 }
 
 fn segments(file: &SourceFile) -> Vec<String> {
-    let fixed_prefix = usize::from(file.scope == Scope::Workspace);
+    let fixed_prefix =
+        usize::from(file.scope == Scope::Workspace && file.id.as_str().starts_with("vault/"));
     let mut parts: Vec<&str> = file.id.as_str().split('/').skip(fixed_prefix).collect();
     let stem = parts
         .pop()
@@ -35,7 +36,7 @@ fn segments(file: &SourceFile) -> Vec<String> {
         if stem != directory {
             parts.push(stem);
         }
-    } else if !matches!(stem, "tenets" | "glossary" | "guards") {
+    } else if !matches!(stem, "tenets" | "glossary" | "guards" | "software-patches") {
         parts.push(stem);
     }
     let segments: Vec<_> = parts

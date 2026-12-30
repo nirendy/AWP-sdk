@@ -2,12 +2,14 @@ use crate::delivery_rows::{
     DeliveryState, RowKind, guard_summary, kind_icon, kind_name, owner_of, part_name, place_name,
 };
 use crate::delivery_view::{heading, loaded_name, opened, short, status_mark};
-use crate::facts::fact;
+use crate::facts::{Link, fact, links};
 use crate::icons::{IconKind, paint_icon};
+use crate::standing::{Standing, standing_badges};
 use crate::theme::Theme;
+use crate::view_filter::Index;
 use crate::view_filter::ViewFilter;
 use crate::widgets::{badge, empty_state, meta, pill_button, section_header};
-use crate::{UiEvent, labels, tr_delivery};
+use crate::{UiEvent, labels, tr_delivery, tr_relations};
 use awp_core::{
     AnyEntityId, DeliveryItem, DeliveryReport, Guard, HarnessRecord, PremiseStatus, Scope,
     WorkspaceSnapshot,
@@ -47,7 +49,8 @@ fn paths(ui: &mut Ui, snapshot: &WorkspaceSnapshot, paths: &[Vec<String>], theme
 pub(crate) fn status_color(status: PremiseStatus, theme: &Theme) -> egui::Color32 {
     match status {
         PremiseStatus::Accepted => theme.ok,
-        PremiseStatus::Deprecated => theme.neutral,
+        PremiseStatus::Deprecated | PremiseStatus::Superseded => theme.neutral,
+        PremiseStatus::Falsified => theme.danger,
         _ => theme.warn,
     }
 }
@@ -106,19 +109,46 @@ fn item_facts(ui: &mut Ui, limit: Option<u64>, item: &DeliveryItem, theme: &Them
     fact(ui, tr_delivery!(size), &size, theme);
 }
 
+fn skill_patches(
+    ui: &mut Ui,
+    snapshot: &WorkspaceSnapshot,
+    item: &DeliveryItem,
+    theme: &Theme,
+) -> Option<UiEvent> {
+    if item.skill_patches.is_empty() {
+        return None;
+    }
+    let index = Index::new(snapshot);
+    let patches = item.skill_patches.iter();
+    let patches = patches.map(|id| Link {
+        icon: IconKind::Fix,
+        hint: tr_relations!(skill_patch_hint).to_owned(),
+        ..Link::symbol(&index, &id.clone().into()).tinted(theme.accent2)
+    });
+    let title = tr_relations!(skill_patches);
+    links(ui, title, patches.collect(), theme)
+}
+
+#[derive(Default)]
+pub struct WhyHere {
+    pub source: Option<UiEvent>,
+    pub event: Option<UiEvent>,
+}
+
 pub fn why_here(
     ui: &mut Ui,
     (snapshot, report): (&WorkspaceSnapshot, &DeliveryReport),
     state: &DeliveryState,
     theme: &Theme,
-) -> Option<UiEvent> {
+) -> WhyHere {
     let rows = state.rows(report);
     let row = rows.iter().find(|row| state.cursor.is_at(&row.stop.key));
     let Some(row) = row else {
         let hint = tr_delivery!(select_row_hint);
         empty_state(ui, IconKind::Info, tr_delivery!(select_row), hint, theme);
-        return None;
+        return WhyHere::default();
     };
+    let mut patched = None;
     match &row.kind {
         RowKind::Item(item) | RowKind::Path(item, _) => {
             let named = (kind_icon(item.kind), item.name.as_str());
@@ -133,6 +163,7 @@ pub fn why_here(
             let limit = harness.and_then(|item| item.file_char_limit);
             item_facts(ui, limit, item, theme);
             guard_state(ui, snapshot, &item.id, theme);
+            patched = skill_patches(ui, snapshot, item, theme);
         }
         RowKind::LeftOut(count) => {
             let text = format!(tr_delivery!(left_out_fmt), count = count);
@@ -151,12 +182,15 @@ pub fn why_here(
             paths(ui, snapshot, &omission.paths, theme);
         }
     }
-    let event = opened(row);
-    if event.is_none() && !matches!(row.kind, RowKind::LeftOut(_)) {
+    let source = opened(row);
+    if source.is_none() && !matches!(row.kind, RowKind::LeftOut(_)) {
         ui.add_space(4.0);
         ui.label(meta(tr_delivery!(no_source), theme));
     }
-    event
+    WhyHere {
+        source,
+        event: patched,
+    }
 }
 
 pub fn open_source_button(ui: &mut Ui, event: UiEvent, theme: &Theme) -> Option<UiEvent> {
@@ -167,7 +201,36 @@ pub fn open_source_button(ui: &mut Ui, event: UiEvent, theme: &Theme) -> Option<
         .then_some(event)
 }
 
-pub fn entity_facts(ui: &mut Ui, snapshot: &WorkspaceSnapshot, id: &AnyEntityId, theme: &Theme) {
+fn standing_facts(ui: &mut Ui, standing: &Standing<'_>, today: &str, theme: &Theme) {
+    ui.horizontal_wrapped(|ui| standing_badges(ui, standing, today, theme));
+    let number = |value: Option<u8>| value.map_or(String::new(), |value| value.to_string());
+    let confidence = standing.confidence;
+    let confidence = confidence.map(|value| format!(tr_relations!(percent_fmt), value = value));
+    for (name, value) in [
+        (tr_delivery!(priority), number(standing.priority).as_str()),
+        (
+            tr_delivery!(confidence),
+            confidence.as_deref().unwrap_or_default(),
+        ),
+        (
+            tr_relations!(review_by),
+            standing.review_by.unwrap_or_default(),
+        ),
+        (
+            tr_delivery!(review_when),
+            standing.review_when.unwrap_or_default(),
+        ),
+    ] {
+        fact(ui, name, value, theme);
+    }
+}
+
+pub fn entity_facts(
+    ui: &mut Ui,
+    (snapshot, today): (&WorkspaceSnapshot, &str),
+    id: &AnyEntityId,
+    theme: &Theme,
+) {
     let Some(symbol) = snapshot.symbol(id) else {
         return;
     };
@@ -176,54 +239,28 @@ pub fn entity_facts(ui: &mut Ui, snapshot: &WorkspaceSnapshot, id: &AnyEntityId,
     if symbol.summary != symbol.label() && !symbol.summary.is_empty() {
         wrapped(ui, &symbol.summary, theme);
     }
-    let tenet = match id {
-        AnyEntityId::Guard(id) => {
-            guard_state(ui, snapshot, id.as_str(), theme);
-            None
-        }
-        AnyEntityId::Vision(id) => snapshot.vision(id).map(|item| {
-            (
-                item.status,
-                &item.review_when,
-                item.priority,
-                item.confidence,
-            )
-        }),
-        AnyEntityId::Premise(id) => snapshot.premise(id).map(|item| {
-            (
-                item.status,
-                &item.review_when,
-                item.priority,
-                item.confidence,
-            )
-        }),
-        AnyEntityId::Principle(id) => snapshot.principle(id).map(|item| {
-            (
-                item.status,
-                &item.review_when,
-                item.priority,
-                item.confidence,
-            )
-        }),
-        _ => None,
-    };
-    if let Some((status, review, priority, confidence)) = tenet {
-        let color = status_color(status, theme);
-        badge(ui, labels::tenet_status(status), color, theme);
-        let number = |value: Option<u8>| value.map_or(String::new(), |value| value.to_string());
-        let review = review.as_deref().unwrap_or(tr_delivery!(not_declared));
-        for (name, value) in [
-            (tr_delivery!(review_when), review),
-            (tr_delivery!(priority), &number(priority)),
-            (tr_delivery!(confidence), &number(confidence)),
-        ] {
-            fact(ui, name, value, theme);
-        }
+    let standing = Standing::of(snapshot, id);
+    if let AnyEntityId::Guard(id) = id
+        && let (Some(guard), Some(standing)) = (snapshot.guard(id), standing)
+    {
+        badge(ui, labels::guard_mode(&guard.mode), theme.accent, theme);
+        let rest = Standing {
+            confidence: None,
+            review_when: None,
+            ..standing
+        };
+        standing_facts(ui, &rest, today, theme);
+        guard_facts(ui, guard, theme);
+    } else if let Some(standing) = standing {
+        standing_facts(ui, &standing, today, theme);
     }
+    let Some(span) = &symbol.span else {
+        return;
+    };
     let place = format!(
         tr_delivery!(location_fmt),
-        path = symbol.span.file,
-        line = symbol.span.start_line
+        path = span.file,
+        line = span.start_line
     );
     fact(ui, tr_delivery!(source), &place, theme);
 }

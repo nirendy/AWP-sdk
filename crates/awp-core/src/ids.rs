@@ -181,6 +181,7 @@ entities! {
     Overlay(OverlayId) => "overlay",
     Project(ProjectId) => "project",
     Adviser(AdviserId) => "adviser",
+    SoftwarePatch(SoftwarePatchId) => "software_patch",
 }
 
 impl From<ModuleId> for AnyEntityId {

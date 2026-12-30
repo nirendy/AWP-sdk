@@ -1,4 +1,5 @@
 mod composition;
+pub(crate) use composition::{bound_profile, mounted_skill};
 
 use crate::{load::digest, position::span};
 use anyhow::{Context, Result, bail, ensure};
@@ -271,7 +272,22 @@ impl Resolver<'_> {
             report.on_demand_tokens = report.on_demand_tokens.saturating_add(tokens);
         }
         let limit = self.harness.and_then(|h| h.file_char_limit);
+        let skill_patches = self
+            .snapshot
+            .overlays
+            .iter()
+            .filter(|overlay| {
+                overlay.patch_kind() == Some(PatchKind::Skill)
+                    && match item.kind {
+                        DeliveryKind::Skill => overlay.target.as_str() == item.id,
+                        DeliveryKind::AddOn => item.span.as_ref() == Some(&overlay.span),
+                        _ => false,
+                    }
+            })
+            .map(|overlay| overlay.id.clone())
+            .collect();
         report.items.push(DeliveryItem {
+            skill_patches,
             id: item.id.to_owned(),
             name: item.name.to_owned(),
             kind: item.kind,

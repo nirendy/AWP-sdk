@@ -39,6 +39,7 @@ pub fn workbench(
         return None;
     }
     let tab = studio.shown_tab();
+    let today = studio.today();
     let is_syncing = studio.is_syncing();
     let is_focused = studio.pane == Pane::Workbench;
     let session = studio.session.as_mut()?;
@@ -64,7 +65,23 @@ pub fn workbench(
     let edits = keys.contains(&NavKey::Open);
     match tab {
         CenterTab::Effective | CenterTab::Visual => {
-            visual(ui, session, scope, keys, theme, actions);
+            let walk = (keys, is_focused, today.as_str());
+            let output = visual(ui, session, scope, walk, theme, actions);
+            actions.extend(output.event.map(Action::Ui));
+            studio.peek = (output.explain || studio.peek != output.peek) && !output.escape;
+            let (row, key) = output.focused.filter(|_| is_focused)?;
+            let subject = match studio.section {
+                Section::Surfaces => Subject::Surface(key),
+                _ => {
+                    let mut symbols = session.snapshot.symbols.iter();
+                    Subject::Entity(symbols.find(|item| item.id.as_str() == key)?.id.clone())
+                }
+            };
+            return Some(Peeked {
+                row,
+                is_beside: false,
+                subject,
+            });
         }
         CenterTab::Source => source(ui, session, (edits, is_focused), theme, actions),
         CenterTab::Compiled => compiled(ui, session, keys, theme),
@@ -95,7 +112,8 @@ pub fn workbench(
                     if studio.split_compiled && has_compiled {
                         compiled(ui, session, keys, theme);
                     } else {
-                        visual(ui, session, scope, keys, theme, actions);
+                        let walk = (keys, is_focused, today.as_str());
+                        visual(ui, session, scope, walk, theme, actions);
                     }
                 });
             egui::CentralPanel::default()
@@ -125,8 +143,11 @@ fn trail(studio: &Studio) -> Vec<(String, Action)> {
         let open = Action::Ui(UiEvent::OpenHarness(harness.id.clone()));
         trail.push((harness.name.clone(), open));
     } else if let Some(symbol) = session.selected_symbol() {
-        let reveal = Action::Ui(UiEvent::Reveal(symbol.span.clone()));
-        trail.push((symbol.label().to_owned(), reveal));
+        let open = match &symbol.span {
+            Some(span) => UiEvent::Reveal(span.clone()),
+            None => UiEvent::Select(symbol.id.clone()),
+        };
+        trail.push((symbol.label().to_owned(), Action::Ui(open)));
     }
     trail
 }

@@ -21,8 +21,13 @@ pub fn sidebar(
     let session = studio.session.as_mut()?;
     let follows = std::mem::take(&mut session.follow_selection);
     let session = studio.session.as_ref()?;
-    let hits = avoid_hits(&session.snapshot).into_iter();
-    let hits: Hits = hits.map(|(id, hits)| (id.clone(), hits.len())).collect();
+    let usages = session.relations().glossary.iter();
+    let usages = usages.map(|(id, usages)| (id.clone(), usages.avoided_hits.len()));
+    let mut hits: Hits = usages.collect();
+    for (id, found) in avoid_hits(&session.snapshot) {
+        let count = hits.entry(id.clone()).or_default();
+        *count = found.len().max(*count);
+    }
     let lines = tree_lines(studio, session, &hits);
     let rows = || places.iter().chain(lines.iter().filter_map(Line::row));
     let stops: Vec<Stop> = rows().map(|row| row.stop.clone()).collect();

@@ -80,6 +80,11 @@ pub fn shortcuts(ctx: &Context, studio: &Studio) -> Vec<Action> {
         (shift, Key::F8, Action::Jump(false)),
         (Modifiers::NONE, Key::F8, Action::Jump(true)),
     ];
+    if !ctx.text_edit_focused() {
+        bound.push((shift, Key::F12, Action::Usages));
+        bound.push((Modifiers::ALT, Key::F12, Action::PeekUsages));
+        bound.push((Modifiers::NONE, Key::F12, Action::Definition));
+    }
     if !edits_words {
         bound.push((Modifiers::ALT, Key::ArrowLeft, Action::Back));
         bound.push((Modifiers::ALT, Key::ArrowRight, Action::Forward));

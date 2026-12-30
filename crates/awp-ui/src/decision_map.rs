@@ -16,7 +16,9 @@ pub(crate) struct DecisionMap {
 pub(crate) fn status_color(status: DecisionStatus, theme: &Theme) -> Color32 {
     match status {
         DecisionStatus::Accepted => theme.ok,
-        DecisionStatus::Proposed => theme.warn,
+        DecisionStatus::Experimental | DecisionStatus::Unspecified | DecisionStatus::Proposed => {
+            theme.warn
+        }
         DecisionStatus::Deprecated | DecisionStatus::Superseded => theme.neutral,
     }
 }

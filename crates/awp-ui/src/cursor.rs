@@ -1,3 +1,4 @@
+use crate::UiEvent;
 use egui::{Context, EventFilter, Id, Key, Modifiers, Rect, Role, Sense, Ui, WidgetInfo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +143,44 @@ impl Cursor {
             NavKey::Escape => return Some(Step::Escape),
         }
         None
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct PageOutput {
+    pub event: Option<UiEvent>,
+    pub peek: bool,
+    pub explain: bool,
+    pub escape: bool,
+    pub focused: Option<(Rect, String)>,
+}
+
+impl PageOutput {
+    pub(crate) fn walk(
+        &mut self,
+        cursor: &mut Cursor,
+        keys: &[NavKey],
+        stops: &[Stop],
+    ) -> Option<String> {
+        let mut opened = None;
+        for key in keys {
+            match cursor.step(*key, stops) {
+                Some(Step::Open(key)) => opened = Some(key),
+                Some(Step::Peek) => self.peek = true,
+                Some(Step::Escape) => self.escape = true,
+                _ => {}
+            }
+        }
+        cursor.settle(stops);
+        opened
+    }
+}
+
+pub(crate) fn flat(key: impl Into<String>) -> Stop {
+    Stop {
+        key: key.into(),
+        depth: 0,
+        is_open: None,
     }
 }
 

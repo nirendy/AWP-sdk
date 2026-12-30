@@ -85,6 +85,14 @@ impl Places {
                     document: None,
                 });
         }
+        if crate::vault::is_patch_file(path.as_ref()) {
+            let owner =
+                owned(&self.projects, path).map_or(Owner::Global, |(slug, _)| Owner::Project(slug));
+            return Some(Place {
+                owner,
+                document: None,
+            });
+        }
         self.rubric(path)
             .or_else(|| self.project(path))
             .or_else(|| self.adviser(path))

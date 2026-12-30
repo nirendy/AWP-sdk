@@ -24,6 +24,19 @@ harnesses:
     file_char_limit: 48
     owned_token_budget: 100
     independent_roles: [editor]
+surfaces:
+  - id: publication-guide
+    name: Publication guide
+    owner: editorial
+    file: global.md
+    defines: [publication-approval]
+    uses: [source-checking]
+  - id: draft-guide
+    name: Draft guide
+    owner: review
+    file: project.md
+    defines: [publication-approval, source-checking]
+    adapts: [draft-retention]
 delivery_observations:
   - receiver: writing#profile:everyday
     harness: a

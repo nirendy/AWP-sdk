@@ -20,7 +20,7 @@ pub struct LoadOptions {
 
 pub fn load_workspace(options: &LoadOptions) -> Result<WorkspaceSnapshot> {
     let root = directory(&options.root)?;
-    let mut files = read_files(&root, "", is_awp)?;
+    let mut files = read_files(&root, "", |path| is_awp(path) || vault::is_patch_file(path))?;
     if let Some(vault) = &options.vault {
         files.extend(read_files(&directory(vault)?, "vault/", vault::is_record)?);
     }
@@ -49,6 +49,14 @@ pub(crate) fn rebuild(snapshot: &WorkspaceSnapshot, files: Vec<SourceFile>) -> W
             .collect(),
         remote_sources: snapshot.remote_sources.clone(),
         harnesses: snapshot.harnesses.clone(),
+        surfaces: snapshot.surfaces.clone(),
+        overlap_rulings: snapshot.overlap_rulings.clone(),
+        software_patches: snapshot
+            .software_patches
+            .iter()
+            .filter(|p| p.span.is_none())
+            .cloned()
+            .collect(),
         delivery_observations: snapshot.delivery_observations.clone(),
         ..WorkspaceSnapshot::default()
     })

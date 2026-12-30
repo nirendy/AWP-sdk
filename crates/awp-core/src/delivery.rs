@@ -111,6 +111,8 @@ pub enum DeliveryKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveryItem {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_patches: Vec<crate::OverlayId>,
     pub id: String,
     pub name: String,
     pub kind: DeliveryKind,

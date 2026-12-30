@@ -1,5 +1,5 @@
 use awp_core::{DocumentKind, RuleDocument, Scope, SymbolKind};
-use awp_ui::{IconKind, tr, tr_delivery, tr_remote, tr_views};
+use awp_ui::{IconKind, tr, tr_delivery, tr_relations, tr_remote, tr_views};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Place {
@@ -64,9 +64,11 @@ impl Place {
             ],
             Self::Instructions => &[
                 Section::Skills,
+                Section::Surfaces,
                 Section::Workflows,
                 Section::Guards,
                 Section::Overlays,
+                Section::SoftwarePatches,
                 Section::Documents,
                 Section::Global,
             ],
@@ -103,6 +105,8 @@ pub enum Section {
     Profiles,
     Harnesses,
     Overlays,
+    Surfaces,
+    SoftwarePatches,
     Documents,
     WhatIf,
     Findings,
@@ -122,6 +126,8 @@ impl Section {
             | Self::Workflows
             | Self::Guards
             | Self::Overlays
+            | Self::Surfaces
+            | Self::SoftwarePatches
             | Self::Documents
             | Self::Global => Place::Instructions,
             Self::Tenets | Self::Decisions | Self::Glossary | Self::WhatIf => Place::Reasons,
@@ -150,7 +156,11 @@ impl Section {
             Self::Loadouts => &[(SymbolKind::Loadout, tr!(loadouts))],
             Self::Profiles => &[(SymbolKind::Profile, tr!(profiles))],
             Self::Overlays => &[(SymbolKind::Overlay, tr_delivery!(external_skills))],
+            Self::SoftwarePatches => {
+                &[(SymbolKind::SoftwarePatch, tr_relations!(software_patches))]
+            }
             Self::Global
+            | Self::Surfaces
             | Self::Harnesses
             | Self::Documents
             | Self::WhatIf
@@ -204,6 +214,7 @@ impl Section {
             Self::Global => tr_remote!(global_items),
             Self::Tenets => tr!(tenets),
             Self::Harnesses => tr_delivery!(harnesses),
+            Self::Surfaces => tr_relations!(surfaces),
             Self::Documents => tr_delivery!(documents),
             Self::WhatIf => tr!(dock_what_if),
             Self::Findings => tr_delivery!(place_findings),
@@ -217,6 +228,7 @@ impl Section {
             Self::Global => IconKind::Globe,
             Self::Tenets => IconKind::Lineage,
             Self::Harnesses => IconKind::Bolt,
+            Self::Surfaces => IconKind::Split,
             Self::Documents => IconKind::Document,
             Self::WhatIf => IconKind::WhatIf,
             Self::Findings | Self::Changes => self.place().icon(),

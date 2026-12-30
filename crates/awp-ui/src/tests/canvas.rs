@@ -17,13 +17,16 @@ fn symbol(id: AnyEntityId, scope: Scope) -> SymbolInfo {
         scope,
         display_name: None,
         summary: String::new(),
-        span: span(0, 1),
+        span: Some(span(0, 1)),
         id,
     }
 }
 
 pub fn decision(name: &str, serves: Vec<AnyEntityId>, tensions: Vec<AnyEntityId>) -> Decision {
     Decision {
+        priority: None,
+        confidence: None,
+        review_by: None,
         id: DecisionId::canonical(&module(), name),
         symbol: name.into(),
         module: module(),

@@ -73,6 +73,7 @@ impl IconKind {
             SymbolKind::Loadout => Self::Loadout,
             SymbolKind::Profile => Self::Profile,
             SymbolKind::Overlay => Self::Overlay,
+            SymbolKind::SoftwarePatch => Self::Fix,
             SymbolKind::Project => Self::Folder,
             SymbolKind::Adviser => Self::Profile,
         }

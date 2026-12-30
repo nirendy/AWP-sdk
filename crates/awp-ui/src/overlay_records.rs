@@ -3,8 +3,8 @@ use crate::icons::IconKind;
 use crate::view_filter::{Index, ViewFilter, slug};
 use awp_core::{
     AddOnContract, AddOnInteraction, AddOnKind, AddOnSource, CatalogAddOn, IgnoredUpstream,
-    Loadout, LoadoutId, Overlay, OverlayMode, PatchEntry, PatchSeriesRecord, Scope, SymbolInfo,
-    TrackedUpstream, WorkspaceSnapshot,
+    Loadout, LoadoutId, Overlay, OverlayMode, PatchEntry, PatchKind, PatchSeriesRecord, Scope,
+    SymbolInfo, TrackedUpstream, WorkspaceSnapshot,
 };
 use std::collections::HashSet;
 
@@ -131,11 +131,12 @@ impl<'a> Records<'a> {
             owners.to_vec()
         };
         let series = add_on.and_then(|item| item.patch_series.as_ref());
+        let series = series.and_then(|file| self.snapshot.patch_series_for_file(file));
         External {
             overlay,
             add_on,
             loadouts: owners,
-            series: series.and_then(|file| self.snapshot.patch_series_for_file(file)),
+            series: series.filter(|item| item.patch_kind() == PatchKind::Skill),
         }
     }
 
@@ -183,6 +184,7 @@ impl<'a> Records<'a> {
         let series = snapshot
             .patch_series
             .iter()
+            .filter(|item| item.patch_kind() == PatchKind::Skill)
             .filter(|item| {
                 keep(&self.index.file_scope(&item.index_file))
                     || item

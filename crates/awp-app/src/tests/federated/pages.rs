@@ -1,6 +1,6 @@
 use super::*;
 use crate::views::Item;
-use awp_ui::{tr, tr_views};
+use awp_ui::{tr, tr_relations, tr_views};
 use std::collections::BTreeSet;
 
 const GRAPH: [&str; 2] = [
@@ -228,6 +228,31 @@ fn a_section_always_leads_to_its_overview() {
 }
 
 #[test]
+fn a_patched_skill_leads_from_its_delivery_to_the_patch() {
+    let (scratch, mut stage) = press();
+    stage.size = Vec2::new(1440.0, 900.0);
+    let member = r#"{"loadout":{"members":[{"ref":"skill/fold","kind":"addOn"}]}}"#;
+    let file = "shop/catalog/loadouts/tools/.awp/loadout.json";
+    write(&scratch.0.join(file), &member.replace("l/", "l:"));
+    stage.act(Action::Refresh);
+    stage.settle();
+    let snapshot = &session(&mut stage.app.studio).snapshot;
+    let mut loadouts = snapshot.loadouts.iter();
+    let tools = loadouts.find(|item| item.symbol == "tools").unwrap();
+    let tools = tools.id.clone();
+    stage.act(Action::Ui(UiEvent::Select(tools.into())));
+    stage.act(Action::Tab(CenterTab::Effective));
+    stage.press_text(tr_relations!(skill_patch));
+    let open = session(&mut stage.app.studio);
+    let Some(AnyEntityId::Overlay(id)) = open.selected() else {
+        panic!("{:?}", open.selected());
+    };
+    assert!(id.as_str().ends_with("fold"));
+    stage.act(Action::Tab(CenterTab::Visual));
+    await_text(&mut stage, "Creases");
+}
+
+#[test]
 fn externals_and_patches_sit_in_folders() {
     let (_scratch, mut stage) = press();
     let snapshot = &session(&mut stage.app.studio).snapshot;
@@ -354,4 +379,23 @@ fn equal_repository_names_on_two_hosts_keep_separate_folders() {
         .collect();
     let titles = ["example.net", "example.org"].map(|host| ["paper/cuts", host].join(" · "));
     assert_eq!(folders, [(titles[0].as_str(), 1), (titles[1].as_str(), 1)]);
+}
+
+#[test]
+fn a_runtime_patch_is_listed_as_a_software_patch_and_not_with_the_skill_patches() {
+    let (_scratch, mut stage) = press();
+    let snapshot = &mut session(&mut stage.app.studio).snapshot;
+    let titles = |snapshot: &WorkspaceSnapshot| -> Vec<String> {
+        let (filter, folders) = (Filter::default(), Default::default());
+        let groups = views::groups(snapshot, (Section::Overlays, &filter), closed(&folders));
+        let filled = groups.into_iter().filter(|(_, items)| !items.is_empty());
+        filled.map(|(title, _)| title).collect()
+    };
+    let skills = tr_views!(patch_series).to_owned();
+    let software = tr_relations!(software_patches).to_owned();
+    let before = titles(snapshot);
+    assert!(before.contains(&skills) && !before.contains(&software));
+    snapshot.patch_series[0].artifact = "runtime".into();
+    let after = titles(snapshot);
+    assert!(after.contains(&software) && !after.contains(&skills));
 }

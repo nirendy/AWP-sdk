@@ -98,13 +98,14 @@ impl Session {
             detached: merge.detached.difference(&self.detached).cloned().collect(),
         };
         self.manifest = loaded.manifest;
+        self.manifest_text = loaded.manifest_text;
         self.saved = merge.saved;
         self.upstream = merge.upstream;
         self.diverged = merge.diverged;
         self.detached = merge.detached;
         self.replace(snapshot);
         if !merge.kept {
-            self.keep_findings(loaded.findings);
+            self.keep_insights(loaded.insights);
         }
         self.falsified = self
             .falsified

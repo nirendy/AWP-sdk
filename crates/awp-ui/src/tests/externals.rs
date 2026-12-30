@@ -100,7 +100,7 @@ fn a_choice_workflow_shows_routes_instead_of_a_chain() {
         scope: Scope::Global,
         display_name: None,
         summary: String::new(),
-        span: span(0, 1),
+        span: Some(span(0, 1)),
     }];
     snapshot.documents = vec![document("guide.md", "Guide", DocumentKind::WorkflowDoc)];
     snapshot.workflows = vec![flow];

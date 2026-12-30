@@ -15,6 +15,7 @@ from tools.analysis.rust import PARSER, nodes, public, tokens
 PROJECTION = Path('.github/projections/awp-boundaries')
 ROOT = {
     'AGENTS.md',
+    'build.sh',
     'Cargo.toml',
     'Cargo.lock',
     'rust-toolchain.toml',
@@ -122,7 +123,7 @@ def check(paths):
         for name in missing:
             yield f'{name}: required regular project file missing'
         return
-    if Path('.gitignore').read_text().splitlines() != ['/target/', '.DS_Store']:
+    if Path('.gitignore').read_text().splitlines() != ['/target/', '.DS_Store', '/out/']:
         yield 'Unexpected ignore rule'
     definition = PROJECTION / 'projection.json'
     extractor = json.loads(definition.read_text())['extractor']

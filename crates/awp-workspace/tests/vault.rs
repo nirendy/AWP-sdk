@@ -173,7 +173,7 @@ fn record_gaps_are_warnings_and_only_unreadable_yaml_is_an_error() {
         warned(
             |code| matches!(code, DiagnosticCode::UngroundedPrinciple { symbol } if symbol == "stands-alone")
         ),
-        1
+        0
     );
     assert_eq!(
         warned(
@@ -185,7 +185,7 @@ fn record_gaps_are_warnings_and_only_unreadable_yaml_is_an_error() {
         warned(
             |code| matches!(code, DiagnosticCode::WrongSymbolKind { symbol, .. } if symbol == "base#premise:people-tire")
         ),
-        1
+        0
     );
     assert_eq!(
         warned(
@@ -250,4 +250,40 @@ fn records_with_the_same_folder_name_get_distinct_modules() {
         ]
     );
     assert_eq!(snapshot.stats.error_count, 0);
+}
+
+#[test]
+fn standalone_principle_does_not_warn_as_ungrounded() {
+    let root = tempfile::tempdir().unwrap();
+    let tenets = "\
+tenets:
+  principle:deliberate-standalone:
+    role: principle
+    standalone: true
+    text: Keep one clear owner.
+  principle:missing-ground:
+    role: principle
+    text: Follow the hidden rule.
+";
+    write(root.path(), "projects/demo/tenets.yaml", tenets);
+    let snapshot = load_workspace(&LoadOptions {
+        root: root.path().into(),
+        vault: Some(root.path().into()),
+    })
+    .unwrap();
+    let ungrounded: Vec<_> = snapshot
+        .diagnostics
+        .iter()
+        .filter_map(|item| match &item.code {
+            DiagnosticCode::UngroundedPrinciple { symbol } => Some(symbol.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ungrounded, ["missing-ground"]);
+    let standalone = snapshot
+        .principles
+        .iter()
+        .find(|p| p.symbol == "deliberate-standalone")
+        .unwrap();
+    assert!(standalone.standalone);
 }

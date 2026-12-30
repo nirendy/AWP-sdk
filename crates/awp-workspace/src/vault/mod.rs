@@ -8,7 +8,8 @@ use crate::{
     position::span,
 };
 use awp_core::*;
-use citations::{Citations, Cited};
+pub(crate) use citations::Citations;
+use citations::Cited;
 use record::Record;
 pub(crate) use record::strings;
 use serde_yaml_ng::Value;
@@ -28,6 +29,7 @@ pub(crate) fn is_record(relative: &Path) -> bool {
         file.and_then(|file| file.strip_suffix(".yaml").or(file.strip_suffix(".yml")))
             .is_some_and(|stem| {
                 stem == name
+                    || (name == "tenets" && matches!(stem, "base-tenets" | "proposed-tenets"))
                     || (name != "guards" && parts.next().is_some_and(|directory| directory == name))
             })
     };
@@ -64,7 +66,7 @@ impl Document<'_> {
     }
 }
 
-pub(crate) fn import(seed: &mut WorkspaceSnapshot) {
+pub(crate) fn import(seed: &mut WorkspaceSnapshot) -> Citations {
     let documented: BTreeSet<_> = seed.documents.iter().map(|item| &item.id).collect();
     let sources: Vec<_> = seed
         .files
@@ -91,16 +93,23 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot) {
         out.terms(document);
         out.guards(document, &citations);
     }
+    seed.visions.extend(out.visions);
+    seed.vision_parents.extend(out.vision_parents);
+    seed.direct_premises.extend(out.direct_premises);
     seed.premises.extend(out.premises);
     seed.principles.extend(out.principles);
     seed.terms.extend(out.terms);
     seed.guards.extend(out.guards);
     seed.references.extend(out.references);
     seed.diagnostics.extend(out.diagnostics);
+    citations
 }
 
 #[derive(Default)]
 struct Import {
+    visions: Vec<Vision>,
+    direct_premises: BTreeMap<PrincipleId, Vec<PremiseId>>,
+    vision_parents: BTreeMap<VisionId, Vec<AnyEntityId>>,
     premises: Vec<Premise>,
     principles: Vec<Principle>,
     terms: Vec<Term>,
@@ -122,28 +131,78 @@ impl Import {
             let symbol = citations::slug(record.key).to_owned();
             let span = span(document.source, record.range.clone());
             let module = document.module.clone();
+            let number = |key: &str| record.value.get(key)?.as_u64()?.try_into().ok();
+            let priority = number("priority");
+            let confidence = number("confidence");
+            let status = match record.text(&["status"]).as_deref() {
+                Some("proposed") => PremiseStatus::Proposed,
+                Some(status) if citations::is_withdrawn(status) => PremiseStatus::Deprecated,
+                _ => PremiseStatus::Accepted,
+            };
+            let mut parents = || {
+                record
+                    .list(citations::PARENTS)
+                    .into_iter()
+                    .filter_map(|citation| self.cite(document, &record, citations, citation))
+                    .collect::<Vec<_>>()
+            };
             match id {
+                AnyEntityId::Vision(id) => {
+                    let parents = parents();
+                    if !parents.is_empty() {
+                        self.vision_parents.insert(id.clone(), parents);
+                    }
+                    self.visions.push(Vision {
+                        id,
+                        symbol,
+                        module,
+                        statement,
+                        status,
+                        priority,
+                        confidence,
+                        owner: record.text(&["owner"]),
+                        span,
+                    });
+                }
                 AnyEntityId::Premise(id) => self.premises.push(Premise {
+                    priority,
+                    confidence,
                     id,
                     symbol,
                     module,
                     statement,
                     when_false: record.text(&["when_false", "review_when"]),
-                    status: match record.text(&["status"]).as_deref() {
-                        Some("proposed") => PremiseStatus::Proposed,
-                        Some(status) if citations::is_withdrawn(status) => {
-                            PremiseStatus::Deprecated
-                        }
-                        _ => PremiseStatus::Accepted,
-                    },
+                    status,
                     owner: record.text(&["owner"]),
                     span,
                 }),
                 AnyEntityId::Principle(id) => {
-                    for citation in record.list(citations::PARENTS) {
-                        self.cite(document, &record, citations, citation);
-                    }
+                    let parents = parents();
+                    let direct = parents
+                        .iter()
+                        .filter_map(|parent| match parent {
+                            AnyEntityId::Premise(id) => Some(id.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    self.direct_premises.insert(id.clone(), direct);
                     self.principles.push(Principle {
+                        from_visions: parents
+                            .iter()
+                            .filter_map(|id| match id {
+                                AnyEntityId::Vision(id) => Some(id.clone()),
+                                _ => None,
+                            })
+                            .collect(),
+                        from_principles: principles(&parents),
+                        priority,
+                        confidence,
+                        standalone: record
+                            .value
+                            .get("standalone")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        status,
                         from: citations.premises(&document.source.id, record.key),
                         id,
                         symbol,
@@ -220,6 +279,17 @@ impl Import {
                 module: document.module.clone(),
                 label: record.key.to_owned(),
                 definition,
+                related: record
+                    .list(&["related"])
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                imports: record
+                    .list(&["imports"])
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                status: record.text(&["status"]),
                 avoid: record
                     .list(&["avoid"])
                     .into_iter()
@@ -242,8 +312,8 @@ impl Import {
                     .push(document.incomplete(&record, "prevents"));
                 continue;
             };
-            let serves = self.principles_cited(document, &record, citations, "serves");
-            let tensions = self.principles_cited(document, &record, citations, "tensions");
+            let serves_tenets = self.tenets_cited(document, &record, citations, "serves");
+            let tensions_tenets = self.tenets_cited(document, &record, citations, "tensions");
             self.guards.push(Guard {
                 id,
                 symbol: record.key.to_owned(),
@@ -256,43 +326,42 @@ impl Import {
                 },
                 runs_at: record.list(&["runs_at"]).join(", "),
                 check: record.text(&["check"]),
-                serves,
-                tensions,
+                serves: principles(&serves_tenets),
+                tensions: principles(&tensions_tenets),
+                serves_tenets,
+                tensions_tenets,
                 span: span(document.source, record.range),
             });
         }
     }
 
-    fn principles_cited(
+    fn tenets_cited(
         &mut self,
         document: &Document<'_>,
         record: &Record<'_>,
         citations: &Citations,
         relation: &str,
-    ) -> Vec<PrincipleId> {
+    ) -> Vec<AnyEntityId> {
         let cited = record
             .value
             .get("tenets")
             .and_then(|tenets| tenets.get(relation))
             .map(strings)
             .unwrap_or_default();
-        let mut principles = Vec::new();
-        for citation in cited {
-            match self.cite(document, record, citations, citation) {
-                Some(AnyEntityId::Principle(id)) => principles.push(id),
-                Some(other) => self.diagnostics.push(document.finding(
-                    record.range.clone(),
-                    DiagnosticCode::WrongSymbolKind {
-                        symbol: citation.to_owned(),
-                        expected: SymbolKind::Principle,
-                        actual: other.kind(),
-                    },
-                )),
-                None => {}
-            }
-        }
-        principles
+        cited
+            .into_iter()
+            .filter_map(|citation| self.cite(document, record, citations, citation))
+            .collect()
     }
+}
+
+fn principles(ids: &[AnyEntityId]) -> Vec<PrincipleId> {
+    ids.iter()
+        .filter_map(|id| match id {
+            AnyEntityId::Principle(id) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 type Index<T> = BTreeMap<FileId, T>;

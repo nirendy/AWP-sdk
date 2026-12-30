@@ -1,10 +1,12 @@
 use crate::session::Session;
 use crate::state::{Action, DockTab, Studio};
+use awp_core::{Diagnostic, FileId, Scope};
 use awp_ui::{
-    IconKind, NavItem, Theme, UiEvent, diagnostic_row, empty_state, icon_button, pill_button,
-    sidebar_nav_row, tr, what_if_panel,
+    IconKind, NavItem, Theme, UiEvent, ViewFilter, diagnostic_row, empty_state, icon_button,
+    pill_button, sidebar_nav_row, tr, what_if_panel,
 };
 use egui::{Align, Layout, ScrollArea, Ui};
+use std::collections::HashMap;
 
 const DIAGNOSTIC_HEIGHT: f32 = 30.0;
 
@@ -12,10 +14,26 @@ pub fn dock(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec<A
     let Some(session) = &studio.session else {
         return;
     };
+    let snapshot = &session.snapshot;
+    let homes: HashMap<_, _> = snapshot
+        .files
+        .iter()
+        .map(|file| (&file.id, &file.scope))
+        .collect();
+    let filter = &studio.filter;
+    let keep = |scope: &Scope| filter.holds(scope);
+    let is_kept = |file: &FileId| homes.get(file).is_none_or(|scope| keep(scope));
+    let mut diagnostics = snapshot.diagnostics.iter().collect::<Vec<_>>();
+    diagnostics.retain(|item| is_kept(&item.span.file));
+    let view = ViewFilter {
+        keep: &keep,
+        focus: &filter.picked,
+    };
+    let premises = snapshot.premises.iter();
     let counts = [
-        session.snapshot.diagnostics.len(),
+        diagnostics.len(),
         session.references().len(),
-        session.snapshot.premises.len(),
+        premises.filter(|item| is_kept(&item.span.file)).count(),
     ];
     ui.spacing_mut().interact_size.y = 26.0;
     ui.horizontal(|ui| {
@@ -49,15 +67,14 @@ pub fn dock(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec<A
         return;
     }
     let event = match studio.dock {
-        DockTab::Problems => problems(ui, session, theme),
+        DockTab::Problems => problems(ui, diagnostics, theme),
         DockTab::References => references(ui, session, theme),
-        DockTab::WhatIf => what_if_panel(ui, &session.snapshot, session.falsified.as_ref(), theme),
+        DockTab::WhatIf => what_if_panel(ui, snapshot, view, session.falsified.as_ref(), theme),
     };
     actions.extend(event.map(Action::Ui));
 }
 
-fn problems(ui: &mut Ui, session: &Session, theme: &Theme) -> Option<UiEvent> {
-    let mut diagnostics: Vec<_> = session.snapshot.diagnostics.iter().collect();
+fn problems(ui: &mut Ui, mut diagnostics: Vec<&Diagnostic>, theme: &Theme) -> Option<UiEvent> {
     if diagnostics.is_empty() {
         empty_state(
             ui,

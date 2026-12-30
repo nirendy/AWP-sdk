@@ -144,6 +144,18 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
     out.add("id", id);
     match id {
         AnyEntityId::Module(_) | AnyEntityId::Project(_) | AnyEntityId::Adviser(_) => {}
+        AnyEntityId::Vision(id) => {
+            let vision = snapshot.vision(id)?;
+            out.tag("status", vision.status);
+            out.maybe("owner", vision.owner.as_ref());
+        }
+        AnyEntityId::Decision(id) => {
+            let decision = snapshot.decision(id)?;
+            out.tag("status", decision.status);
+            out.list("serves", &decision.serves);
+            out.list("tensions", &decision.tensions);
+            out.list("upstream", &decision.upstream);
+        }
         AnyEntityId::Premise(id) => {
             let premise = snapshot.premise(id)?;
             out.tag("status", premise.status);

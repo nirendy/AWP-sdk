@@ -27,8 +27,32 @@ fn edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<Edge> {
             }
         };
     }
+    for vision in &snapshot.visions {
+        if let Some(parents) = snapshot.vision_parents.get(&vision.id) {
+            for parent in parents {
+                link!(vision, "from", parent);
+            }
+        }
+    }
+    for decision in &snapshot.decisions {
+        links!(decision, "decision_serves", decision.serves);
+        links!(decision, "decision_tensions", decision.tensions);
+        for upstream in &decision.upstream {
+            if let Some(target) = snapshot.decision_named(&decision.module, upstream) {
+                link!(decision, "decision_upstream", target.id);
+            }
+        }
+    }
     for principle in &snapshot.principles {
-        links!(principle, "from", principle.from);
+        links!(principle, "from_vision", principle.from_visions);
+        links!(principle, "from_principle", principle.from_principles);
+        for premise in snapshot
+            .direct_premises
+            .get(&principle.id)
+            .unwrap_or(&principle.from)
+        {
+            link!(principle, "from", premise);
+        }
     }
     for bundle in &snapshot.bundles {
         links!(bundle, "includes", bundle.principles);
@@ -37,6 +61,8 @@ fn edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<Edge> {
     }
     for guard in &snapshot.guards {
         links!(guard, "serves", guard.serves);
+        links!(guard, "serves", guard.serves_tenets);
+        links!(guard, "tensions", guard.tensions_tenets);
         links!(guard, "tensions", guard.tensions);
     }
     for skill in &snapshot.skills {
@@ -52,8 +78,8 @@ fn edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<Edge> {
         links!(flow, "from", flow.premises);
         links!(flow, "uses", flow.principles);
         for step in &flow.steps {
-            if let Some(skill) = &step.skill {
-                link!(flow, "includes", skill);
+            if let Some(target) = step.invocation() {
+                link!(flow, "includes", target);
             }
         }
     }
@@ -66,7 +92,14 @@ fn edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<Edge> {
         links!(profile, "includes", profile.loadouts);
     }
     for overlay in &snapshot.overlays {
-        link!(overlay, "compiles_to", overlay.target);
+        if snapshot.skill(&overlay.target).is_some()
+            || !snapshot
+                .catalog_add_ons
+                .iter()
+                .any(|asset| asset.span == overlay.span)
+        {
+            link!(overlay, "compiles_to", overlay.target);
+        }
     }
     edges
 }
@@ -128,8 +161,8 @@ pub fn compile_graph_json(snapshot: &WorkspaceSnapshot) -> Value {
         };
     }
     add!(
-        premises, principles, outcomes, bundles, terms, guards, skills, workflows, loadouts,
-        profiles, overlays
+        visions, decisions, premises, principles, outcomes, bundles, terms, guards, skills,
+        workflows, loadouts, profiles, overlays
     );
     let edges: Vec<_> = edges
         .into_iter()
@@ -151,7 +184,7 @@ pub fn what_if_false(snapshot: &WorkspaceSnapshot, premise: &PremiseId) -> Falsi
 pub(crate) struct Lineage {
     dependents: BTreeMap<AnyEntityId, Vec<AnyEntityId>>,
     labels: BTreeMap<AnyEntityId, String>,
-    resilient: BTreeSet<PrincipleId>,
+    alternatives: BTreeMap<PrincipleId, Vec<AnyEntityId>>,
     drops: BTreeSet<(SkillId, PrincipleId)>,
 }
 
@@ -165,19 +198,17 @@ impl Lineage {
                 })+
             };
         }
-        labels!(principles, bundles, guards, skills, workflows, loadouts);
-        let known: BTreeSet<_> = snapshot.premises.iter().map(|p| &p.id).collect();
+        labels!(
+            visions, principles, bundles, guards, skills, workflows, loadouts
+        );
+        for decision in &snapshot.decisions {
+            graph
+                .labels
+                .insert(decision.id.clone().into(), decision.title.clone());
+        }
         for principle in &snapshot.principles {
-            if principle.grounding == GroundingMode::Any
-                && principle
-                    .from
-                    .iter()
-                    .filter(|id| known.contains(id))
-                    .collect::<BTreeSet<_>>()
-                    .len()
-                    > 1
-            {
-                graph.resilient.insert(principle.id.clone());
+            if principle.grounding == GroundingMode::Any {
+                graph.alternatives.insert(principle.id.clone(), Vec::new());
             }
         }
         for edge in edges(snapshot) {
@@ -188,6 +219,11 @@ impl Lineage {
                     graph.drops.insert((skill, principle));
                 }
             } else if graph.labels.contains_key(&edge.from) {
+                if let AnyEntityId::Principle(id) = &edge.from
+                    && let Some(parents) = graph.alternatives.get_mut(id)
+                {
+                    parents.push(edge.to.clone());
+                }
                 graph.dependents.entry(edge.to).or_default().push(edge.from);
             }
         }
@@ -196,8 +232,11 @@ impl Lineage {
 
     pub fn report(&self, premise: &PremiseId) -> FalsificationReport {
         let root = AnyEntityId::from(premise.clone());
-        let mut pending =
-            VecDeque::from([(vec![root], None::<PrincipleId>, ImpactSeverity::Falls)]);
+        let mut pending = VecDeque::from([(
+            vec![root.clone()],
+            None::<PrincipleId>,
+            ImpactSeverity::Falls,
+        )]);
         let mut seen = BTreeSet::new();
         let mut affected = BTreeMap::<AnyEntityId, ImpactedItem>::new();
         while let Some((path, origin, severity)) = pending.pop_front() {
@@ -207,7 +246,18 @@ impl Lineage {
             for id in next {
                 let (origin, severity) = match id {
                     AnyEntityId::Principle(principle) => {
-                        let impact = if self.resilient.contains(principle) {
+                        let standing = |parent: &AnyEntityId| {
+                            *parent != root
+                                && affected
+                                    .get(parent)
+                                    .is_none_or(|item| item.severity != ImpactSeverity::Falls)
+                        };
+                        let impact = if severity == ImpactSeverity::Weakened
+                            || self
+                                .alternatives
+                                .get(principle)
+                                .is_some_and(|parents| parents.iter().any(standing))
+                        {
                             ImpactSeverity::Weakened
                         } else {
                             ImpactSeverity::Falls
@@ -223,7 +273,11 @@ impl Lineage {
                     }
                     _ => (origin.clone(), severity),
                 };
-                if !seen.insert((id.clone(), origin.clone())) {
+                if !seen.insert((
+                    id.clone(),
+                    origin.clone(),
+                    severity == ImpactSeverity::Falls,
+                )) {
                     continue;
                 }
                 let mut chain = path.clone();

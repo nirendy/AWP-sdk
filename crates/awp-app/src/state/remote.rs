@@ -79,6 +79,7 @@ impl Studio {
             Err(Problem::Failed(detail)) => Some(Notice::SyncFailed(detail)),
             Err(problem) => Some(Notice::SyncFailed(problem.text())),
         };
+        self.filter.retain(&session.snapshot);
         if is_untouched {
             self.land();
         }
@@ -96,7 +97,7 @@ impl Studio {
     }
 
     pub fn show_scope(&mut self, filter: ScopeFilter) {
-        self.filter = filter;
+        self.filter = filter.into();
         if let Some(section) = filter.section()
             && self.section.is_scope()
         {

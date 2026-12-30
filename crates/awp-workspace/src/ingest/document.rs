@@ -15,7 +15,11 @@ pub(super) fn describe(
         DocumentKind::PatchSeries => {
             read::json(source, diagnostics).and_then(|series| patch_title(&series))
         }
-        DocumentKind::Budget | DocumentKind::CatalogManifest => None,
+        DocumentKind::Budget
+        | DocumentKind::CatalogManifest
+        | DocumentKind::PatchDiff
+        | DocumentKind::WorkflowGraphSource => None,
+        _ if name.ends_with(".json") => None,
         _ if name.ends_with(".md") => markdown_title(source, document.kind),
         _ => read::yaml(source, diagnostics)
             .and_then(|value| read::text(&value, TITLES).map(str::to_owned)),

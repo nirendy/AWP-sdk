@@ -120,6 +120,12 @@ fn source_span() -> Span {
 
 fn principle(module: &ModuleId, symbol: &str) -> Principle {
     Principle {
+        from_visions: Default::default(),
+        from_principles: Default::default(),
+        status: Default::default(),
+        priority: Default::default(),
+        confidence: Default::default(),
+        standalone: false,
         id: PrincipleId::canonical(module, symbol),
         symbol: symbol.into(),
         module: module.clone(),

@@ -59,7 +59,7 @@ pub(crate) fn relative(path: &str) -> Result<()> {
     Ok(())
 }
 
-fn branch_name(value: &str) -> Result<()> {
+pub(crate) fn branch_name(value: &str) -> Result<()> {
     ensure!(
         !value.starts_with('-')
             && !value.ends_with('.')
@@ -84,7 +84,7 @@ fn safe_host(host: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || ".-_:".contains(c))
 }
 
-fn repository(url: &str) -> Result<()> {
+pub(crate) fn repository(url: &str) -> Result<()> {
     argument(url)?;
     if let Some(path) = url
         .strip_prefix("file://")
@@ -131,6 +131,8 @@ pub(crate) fn dirs(layout: &SourceLayout) -> impl Iterator<Item = &String> {
         .chain(&layout.global_workflows_dirs)
         .chain(&layout.standing_dirs)
         .chain(&layout.projects_dir)
+        .chain(&layout.project_entities_dir)
+        .chain(&layout.workflows_graph_dirs)
         .chain(&layout.advisers_dir)
         .chain(&layout.marketplace_root)
         .chain(&layout.workflow_names_dir)

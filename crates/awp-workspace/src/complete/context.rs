@@ -41,7 +41,7 @@ pub(super) fn declaration(word: &str) -> Option<SymbolKind> {
 pub(super) fn fields(kind: SymbolKind) -> &'static [&'static str] {
     use SymbolKind::*;
     match kind {
-        Module | Project | Adviser => &[],
+        Module | Project | Adviser | Vision | Decision => &[],
         Premise => &["statement", "when_false", "status", "owner"],
         Principle => &["rule", "prefers", "over", "frame", "ref"],
         Outcome => &["check", "evidence"],

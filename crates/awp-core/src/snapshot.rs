@@ -3,6 +3,26 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSnapshot {
+    #[serde(default)]
+    pub direct_premises: std::collections::BTreeMap<PrincipleId, Vec<PremiseId>>,
+    #[serde(default)]
+    pub vision_parents: std::collections::BTreeMap<VisionId, Vec<AnyEntityId>>,
+    #[serde(default)]
+    pub visions: Vec<Vision>,
+    #[serde(default)]
+    pub decisions: Vec<Decision>,
+    #[serde(default)]
+    pub catalog_add_ons: Vec<CatalogAddOn>,
+    #[serde(default)]
+    pub patch_series: Vec<PatchSeriesRecord>,
+    #[serde(default)]
+    pub add_on_contracts: Vec<AddOnContract>,
+    #[serde(default)]
+    pub add_on_interactions: Vec<AddOnInteraction>,
+    #[serde(default)]
+    pub skill_coverage: Vec<SkillCoverageRecord>,
+    #[serde(default)]
+    pub budgets: Vec<BudgetRegistry>,
     pub root_path: Option<String>,
     pub files: Vec<SourceFile>,
     pub premises: Vec<Premise>,
@@ -41,6 +61,37 @@ macro_rules! lookup {
 }
 
 impl WorkspaceSnapshot {
+    lookup!(vision, visions, VisionId, Vision);
+    lookup!(decision, decisions, DecisionId, Decision);
+    lookup!(catalog_add_on, catalog_add_ons, str, CatalogAddOn);
+    lookup!(add_on_contract, add_on_contracts, str, AddOnContract);
+    lookup!(
+        add_on_interaction,
+        add_on_interactions,
+        str,
+        AddOnInteraction
+    );
+    pub fn decision_named(&self, module: &ModuleId, name: &str) -> Option<&Decision> {
+        let mut matches = self
+            .decisions
+            .iter()
+            .filter(|item| item.id.as_str() == name || item.symbol == name);
+        let first = matches.next()?;
+        if matches.next().is_none() {
+            return Some(first);
+        }
+        self.decisions
+            .iter()
+            .find(|item| &item.module == module && item.symbol == name)
+    }
+    pub fn budget_for_file(&self, file: &FileId) -> Option<&BudgetRegistry> {
+        self.budgets.iter().find(|item| &item.file == file)
+    }
+    pub fn patch_series_for_file(&self, file: &FileId) -> Option<&PatchSeriesRecord> {
+        self.patch_series
+            .iter()
+            .find(|item| &item.index_file == file)
+    }
     lookup!(file, files, FileId, SourceFile);
     lookup!(premise, premises, PremiseId, Premise);
     lookup!(principle, principles, PrincipleId, Principle);

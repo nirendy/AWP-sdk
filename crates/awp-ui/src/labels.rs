@@ -1,13 +1,17 @@
-use crate::{tr, tr_remote};
+use crate::lineage_select::LaneKey;
+use crate::view_filter::slug;
+use crate::{tr, tr_remote, tr_views};
 use awp_core::{
-    DiagnosticCode, DiagnosticSeverity, DocumentKind, EvidenceKind, GuardMode, ImpactSeverity,
-    OverlayMode, PrincipleCoverage, PublishBlockReason, PublishMode, PublishWarning, QuickFixKind,
-    RatingGrade, RatingReason, RemoteKind, RouteAction, Scope, SkillKind, SymbolKind, SyncState,
-    WorkspaceSnapshot,
+    AddOnKind, DecisionStatus, Diagnostic, DiagnosticCode, DiagnosticSeverity, DocumentKind,
+    EvidenceKind, GuardMode, ImpactSeverity, OverlayMode, PremiseStatus, PrincipleCoverage,
+    PublishBlockReason, PublishMode, PublishWarning, QuickFixKind, RatingGrade, RatingReason,
+    RemoteKind, RouteAction, Scope, SkillKind, SymbolKind, SyncState, WorkspaceSnapshot,
 };
 
 pub fn symbol_kind(kind: SymbolKind) -> &'static str {
     match kind {
+        SymbolKind::Vision => tr_views!(kind_vision),
+        SymbolKind::Decision => tr_views!(kind_decision),
         SymbolKind::Module => tr!(kind_module),
         SymbolKind::Premise => tr!(kind_premise),
         SymbolKind::Principle => tr!(kind_principle),
@@ -25,6 +29,74 @@ pub fn symbol_kind(kind: SymbolKind) -> &'static str {
     }
 }
 
+pub fn symbol_kinds(kind: SymbolKind) -> &'static str {
+    match kind {
+        SymbolKind::Vision => tr_views!(visions),
+        SymbolKind::Decision => tr_views!(decisions),
+        SymbolKind::Module => tr_views!(modules),
+        SymbolKind::Premise => tr!(premises),
+        SymbolKind::Principle => tr!(principles),
+        SymbolKind::Outcome => tr!(outcomes),
+        SymbolKind::Bundle => tr!(bundles),
+        SymbolKind::Term => tr!(glossary),
+        SymbolKind::Guard => tr!(guards),
+        SymbolKind::Skill => tr!(skills),
+        SymbolKind::Workflow => tr!(workflows),
+        SymbolKind::Loadout => tr!(loadouts),
+        SymbolKind::Profile => tr!(profiles),
+        SymbolKind::Overlay => tr!(overlays),
+        SymbolKind::Project => tr_remote!(scope_projects),
+        SymbolKind::Adviser => tr_remote!(scope_advisers),
+    }
+}
+
+pub fn tenet_status(status: PremiseStatus) -> &'static str {
+    match status {
+        PremiseStatus::Accepted => tr_views!(status_accepted),
+        PremiseStatus::Proposed => tr_views!(status_proposed),
+        PremiseStatus::Deprecated => tr_views!(status_deprecated),
+    }
+}
+
+pub fn decision_status(status: DecisionStatus) -> &'static str {
+    match status {
+        DecisionStatus::Accepted => tr_views!(status_accepted),
+        DecisionStatus::Proposed => tr_views!(status_proposed),
+        DecisionStatus::Deprecated => tr_views!(status_deprecated),
+        DecisionStatus::Superseded => tr_views!(status_superseded),
+    }
+}
+
+pub fn add_on_kind(kind: AddOnKind) -> &'static str {
+    match kind {
+        AddOnKind::Skill => tr!(skills),
+        AddOnKind::Hook => tr_views!(hooks),
+        AddOnKind::Instruction => tr_views!(instructions),
+        AddOnKind::Mcp => tr_views!(mcp_servers),
+        AddOnKind::Subagent => tr_views!(subagents),
+        AddOnKind::Patch => tr_views!(patches),
+    }
+}
+
+pub(crate) fn tenet_rank(
+    status: PremiseStatus,
+    (priority, confidence): (Option<u8>, Option<u8>),
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if status != PremiseStatus::Accepted {
+        parts.push(tenet_status(status).to_owned());
+    }
+    parts.extend(priority.map(|value| format!(tr_views!(priority_fmt), value = value)));
+    parts.extend(confidence.map(|value| format!(tr_views!(confidence_fmt), value = value)));
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+pub(crate) fn lane((owner, module): &LaneKey, snapshot: &WorkspaceSnapshot) -> String {
+    let mut parts = vec![scope(owner, Some(snapshot))];
+    parts.extend(module.as_ref().map(ToString::to_string));
+    parts.join(" · ")
+}
+
 pub fn document_kind(kind: DocumentKind) -> &'static str {
     match kind {
         DocumentKind::StandingRule => tr_remote!(document_standing),
@@ -34,6 +106,19 @@ pub fn document_kind(kind: DocumentKind) -> &'static str {
         DocumentKind::SkillMarkdown => tr_remote!(document_skill),
         DocumentKind::PatchSeries => tr_remote!(document_patches),
         DocumentKind::Budget => tr_remote!(document_budget),
+        DocumentKind::WorkflowGraphSource => tr_views!(document_graph),
+        DocumentKind::PatchDiff => tr_views!(document_patch),
+        DocumentKind::PatchReadme => tr_views!(document_rationale),
+        DocumentKind::Decision => tr_views!(kind_decision),
+        DocumentKind::DecisionSpec => tr_views!(document_decision_spec),
+        DocumentKind::ProjectSpec => tr_views!(document_spec),
+        DocumentKind::ProjectEntity => tr!(kind_project),
+        DocumentKind::Overview => tr_views!(document_overview),
+        DocumentKind::Verification => tr_views!(document_checks),
+        DocumentKind::RetiredSkills => tr_views!(document_retired),
+        DocumentKind::AddOnContract => tr_views!(document_contract),
+        DocumentKind::AddOnInteractions => tr_views!(document_interactions),
+        DocumentKind::SkillCoverage => tr_views!(document_coverage),
         DocumentKind::CatalogManifest => tr_remote!(document_catalog),
     }
 }
@@ -121,14 +206,13 @@ pub fn scope(scope: &Scope, snapshot: Option<&WorkspaceSnapshot>) -> String {
         Scope::Loadout(id) => (
             SymbolKind::Loadout,
             id.as_str(),
-            snapshot.and_then(|all| Some(all.loadout(id)?.symbol.as_str())),
+            snapshot.and_then(|all| Some(all.symbol(&id.clone().into())?.label())),
         ),
     };
-    let slug = id.rsplit_once(':').map_or(id, |(_, slug)| slug);
     format!(
         tr_remote!(scope_named_fmt),
         kind = symbol_kind(kind),
-        name = name.unwrap_or(slug)
+        name = name.unwrap_or_else(|| slug(id))
     )
 }
 
@@ -220,7 +304,14 @@ pub fn quick_fix(kind: &QuickFixKind) -> String {
     }
 }
 
-pub fn diagnostic_message(code: &DiagnosticCode) -> String {
+pub fn diagnostic(diagnostic: &Diagnostic) -> String {
+    match (&diagnostic.code, diagnostic.severity) {
+        (DiagnosticCode::SyntaxError { detail }, DiagnosticSeverity::Warning) => detail.clone(),
+        (code, _) => diagnostic_message(code),
+    }
+}
+
+fn diagnostic_message(code: &DiagnosticCode) -> String {
     match code {
         DiagnosticCode::SyntaxError { detail } => format!(tr!(diag_syntax_fmt), detail = detail),
         DiagnosticCode::DuplicateSymbol { symbol } => {

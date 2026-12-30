@@ -166,6 +166,8 @@ macro_rules! entities {
 }
 
 entities! {
+    Vision(VisionId) => "vision",
+    Decision(DecisionId) => "decision",
     Premise(PremiseId) => "premise",
     Principle(PrincipleId) => "principle",
     Outcome(OutcomeId) => "outcome",

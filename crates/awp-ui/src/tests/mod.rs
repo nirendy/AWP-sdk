@@ -1,7 +1,10 @@
+mod canvas;
 mod fixture;
 mod remote;
+mod views;
 
-use crate::lineage_layout::Lineage;
+use crate::lineage_layout::{Lineage, Openness};
+use crate::lineage_select::{Graph, Tier};
 use crate::*;
 use awp_core::*;
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Ui, Vec2};
@@ -72,6 +75,28 @@ impl Stage {
         }
         last
     }
+
+    fn place<R>(&mut self, text: &str, mut show: impl FnMut(&mut Ui, &Theme) -> R) -> Pos2 {
+        self.frame(Vec::new(), &mut show);
+        let (_, texts) = self.painted(Vec::new(), &mut show);
+        let found = texts.iter().find(|(shown, _)| shown == text);
+        found.unwrap_or_else(|| panic!("{text}{texts:?}")).1
+    }
+
+    fn press<R>(
+        &mut self,
+        (text, times): (&str, usize),
+        mut show: impl FnMut(&mut Ui, &Theme) -> Option<R>,
+    ) -> Option<R> {
+        let pos = self.place(text, &mut show);
+        self.click(pos, times, show)
+    }
+
+    fn texts<R>(&mut self, mut show: impl FnMut(&mut Ui, &Theme) -> R) -> Vec<String> {
+        self.frame(Vec::new(), &mut show);
+        let (_, texts) = self.painted(Vec::new(), &mut show);
+        texts.into_iter().map(|(text, _)| text).collect()
+    }
 }
 
 fn collect(shape: &egui::Shape, texts: &mut Vec<(String, Pos2)>) {
@@ -89,11 +114,23 @@ fn entity(id: impl Into<AnyEntityId>) -> AnyEntityId {
     id.into()
 }
 
-fn titles(lineage: &Lineage, column: usize) -> Vec<&str> {
+fn lineage(snapshot: &WorkspaceSnapshot, scope: &LineageScope) -> Lineage {
+    let filter = ViewFilter::everything();
+    let graph = Graph::new(snapshot, scope, filter, Layers::default());
+    let openness = Openness {
+        chosen: &Default::default(),
+        focus: filter.focus,
+        traced: None,
+        search: "",
+    };
+    Lineage::new(graph, &openness)
+}
+
+fn titles(lineage: &Lineage, tier: Tier) -> Vec<&str> {
     let mut nodes: Vec<_> = lineage
         .nodes
         .iter()
-        .filter(|node| node.column == column)
+        .filter(|node| node.tier == tier)
         .collect();
     nodes.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
     nodes.iter().map(|node| node.title.as_str()).collect()
@@ -121,66 +158,39 @@ fn formatted_copy_accepts_its_documented_arguments() {
 #[test]
 fn lineage_is_deterministic_and_each_node_owns_its_area() {
     let snapshot = snapshot();
-    let lineage = Lineage::new(&snapshot, &LineageScope::Workspace);
-    assert_eq!(lineage, Lineage::new(&snapshot, &LineageScope::Workspace));
-    assert_eq!(lineage.nodes.len(), 8);
-    for (index, node) in lineage.nodes.iter().enumerate() {
-        assert!(lineage.bounds().contains_rect(node.rect));
-        assert_eq!(lineage.hit(node.rect.center()), Some(index));
-        for other in &lineage.nodes[index + 1..] {
+    let shown = lineage(&snapshot, &LineageScope::Workspace);
+    assert_eq!(shown, lineage(&snapshot, &LineageScope::Workspace));
+    assert_eq!(shown.nodes.len(), 8);
+    for (index, node) in shown.nodes.iter().enumerate() {
+        assert!(shown.bounds().contains_rect(node.rect));
+        assert_eq!(shown.hit(node.rect.center()), Some(index));
+        for other in &shown.nodes[index + 1..] {
             assert!(!node.rect.intersects(other.rect));
         }
     }
-    let gap = lineage.nodes[0].rect.right_center() + Vec2::new(20.0, 0.0);
-    assert_eq!(lineage.hit(gap), None);
+    let gap = shown.nodes[0].rect.right_center() + Vec2::new(20.0, 0.0);
+    assert_eq!(shown.hit(gap), None);
 }
 
 #[test]
 fn lineage_scope_follows_nested_bundles_and_real_dependencies() {
     let snapshot = snapshot();
     let scope = LineageScope::Bundle(BundleId::canonical(&module(), "Outer"));
-    let lineage = Lineage::new(&snapshot, &scope);
-    let mut principles = titles(&lineage, 1);
+    let shown = lineage(&snapshot, &scope);
+    let mut principles = titles(&shown, Tier::Principles);
     principles.sort_unstable();
     assert_eq!(principles, ["First", "Second"]);
 
     let second = PrincipleId::canonical(&module(), "Second");
-    let lineage = Lineage::new(&snapshot, &LineageScope::Principle(second.clone()));
-    assert_eq!(titles(&lineage, 0), ["Low"]);
-    assert_eq!(titles(&lineage, 1), ["Second"]);
-    assert_eq!(titles(&lineage, 2).len(), 2);
+    let shown = lineage(&snapshot, &LineageScope::Principle(second.clone()));
+    assert_eq!(titles(&shown, Tier::Roots), ["Low"]);
+    assert_eq!(titles(&shown, Tier::Principles), ["Second"]);
+    assert_eq!(titles(&shown, Tier::Downstream).len(), 2);
 
-    let whole = Lineage::new(&snapshot, &LineageScope::Workspace);
+    let whole = lineage(&snapshot, &LineageScope::Workspace);
     let traced = whole.trace(whole.find(&entity(second)).expect("node"));
     let sibling = whole.find(&entity(PrincipleId::canonical(&module(), "First")));
     assert!(!traced.nodes.contains(&sibling.expect("node")));
-}
-
-#[test]
-fn canvas_traces_on_click_and_toggles_a_premise_on_double_click() {
-    let snapshot = snapshot();
-    let low = PremiseId::canonical(&module(), "Low");
-    let lineage = Lineage::new(&snapshot, &LineageScope::Workspace);
-    let node = lineage.find(&entity(low.clone())).expect("node");
-    let view = Rect::from_min_max(Pos2::new(20.0, 30.0), Pos2::new(980.0, 656.0));
-    let state = LineageState::default();
-    let pos = state.transform(view, lineage.bounds()) * lineage.nodes[node].rect.center();
-    for (falsified, expected) in [(None, Some(low.clone())), (Some(&low), None)] {
-        let mut state = LineageState::default();
-        let scope = LineageScope::Workspace;
-        let mut stage = Stage::new();
-        let event = stage.click(pos, 1, |ui, theme| {
-            lineage_canvas(ui, &snapshot, &scope, falsified, &mut state, theme)
-        });
-        assert_eq!(event, None);
-        assert_eq!(state.traced, Some(entity(low.clone())));
-        let mut state = LineageState::default();
-        let event = Stage::new().click(pos, 2, |ui, theme| {
-            lineage_canvas(ui, &snapshot, &scope, falsified, &mut state, theme)
-        });
-        assert_eq!(event, Some(UiEvent::Falsify(expected)));
-        assert_eq!(state.traced, Some(entity(low.clone())));
-    }
 }
 
 #[test]

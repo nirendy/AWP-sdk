@@ -3,8 +3,9 @@ use crate::state::{Action, Leave, Notice, Studio};
 use crate::views;
 use awp_ui::{
     IconKind, PaletteEntry, PaletteState, Theme, ThemeKind, UiEvent, apply_theme,
-    command_palette_modal, configure_fonts, document_entries, empty_state, paint_backdrop,
-    publish_modal, symbol_entries, tr, tr_remote, with_alpha,
+    command_palette_modal, configure_fonts, document_entries, empty_state, import_modal,
+    import_targets, paint_backdrop, publish_modal, symbol_entries, tr, tr_remote, tr_views,
+    with_alpha,
 };
 use egui::{Frame, Key, Margin, Modifiers, Panel, Stroke, Ui, ViewportCommand};
 use std::path::PathBuf;
@@ -47,7 +48,7 @@ impl StudioApp {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
         let mut actions = Vec::new();
-        if !self.studio.publish.open {
+        if !self.studio.publish.open && !self.studio.import.open {
             actions.extend(shortcuts(&ctx));
         }
         paint_backdrop(
@@ -67,6 +68,13 @@ impl StudioApp {
         }
         let publish = publish_modal(&ctx, &mut self.studio.publish, &self.theme);
         actions.extend(publish.map(Action::Publish));
+        if self.studio.import.open
+            && let Some(session) = &self.studio.session
+        {
+            let targets = import_targets(&session.snapshot);
+            let import = import_modal(&ctx, &mut self.studio.import, &targets, &self.theme);
+            actions.extend(import.map(Action::Import));
+        }
         if !actions.is_empty() {
             ctx.request_repaint();
         }
@@ -111,7 +119,7 @@ impl StudioApp {
                 .size_range(180.0..=320.0)
                 .frame(bar(Margin::same(9)))
                 .show(root, |ui| {
-                    let scope = (studio.section, studio.filter);
+                    let scope = (studio.section, &studio.filter);
                     views::explorer(ui, session, scope, &theme, actions);
                 });
         }
@@ -160,6 +168,8 @@ impl StudioApp {
             Action::Dismiss => self.studio.notice = None,
             Action::Refresh => self.studio.refresh(ctx),
             Action::Scope(filter) => self.studio.show_scope(filter),
+            Action::Filter(filter) => self.studio.filter = filter,
+            Action::Import(action) => self.studio.act_on_import(action, ctx),
             Action::DropProposal(proposal) => {
                 if let Some(session) = &mut self.studio.session {
                     session.dismiss(&proposal);
@@ -243,7 +253,9 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
         });
     let is_remote = session.manifest().is_some();
     let refresh = (Action::Refresh, tr_remote!(refresh), IconKind::Refresh);
+    let import = Action::Ui(UiEvent::BeginImport);
     let commands = [
+        (import, tr_views!(import_skill), IconKind::Import),
         (Action::Compile, tr!(compile), IconKind::Compile),
         (Action::SaveAll, tr!(save_all), IconKind::Save),
     ]

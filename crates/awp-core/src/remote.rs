@@ -139,6 +139,10 @@ pub struct SourceLayout {
     pub global_workflows_dirs: Vec<String>,
     pub standing_dirs: Vec<String>,
     pub rubric_paths: Vec<String>,
+    #[serde(default)]
+    pub project_entities_dir: Option<String>,
+    #[serde(default)]
+    pub workflows_graph_dirs: Vec<String>,
     pub projects_dir: Option<String>,
     pub advisers_dir: Option<String>,
     pub marketplace_root: Option<String>,

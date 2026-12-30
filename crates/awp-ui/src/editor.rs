@@ -296,9 +296,7 @@ fn explain(
                 theme,
             ));
         });
-        ui.label(
-            egui::RichText::new(labels::diagnostic_message(&diagnostic.code)).color(theme.text),
-        );
+        ui.label(egui::RichText::new(labels::diagnostic(diagnostic)).color(theme.text));
         if let Some(fix) = &diagnostic.quick_fix
             && pill_button(
                 ui,

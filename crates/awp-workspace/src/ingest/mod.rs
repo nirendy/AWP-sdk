@@ -1,10 +1,14 @@
+mod budgets;
 mod catalog;
+mod decisions;
 mod document;
 mod loadouts;
 mod markdown_skill;
+mod patches;
 mod read;
 mod seats;
 mod shelf;
+mod workflows;
 
 use crate::{
     layout::{PROFILE, SEAT_WORKFLOWS},
@@ -26,7 +30,7 @@ pub(crate) fn holds_records(source: &SourceFile) -> bool {
         && !(matches!(source.scope, Scope::Adviser(_)) && [PROFILE, SEAT_WORKFLOWS].contains(&name))
 }
 
-pub(crate) fn import(seed: &mut WorkspaceSnapshot) {
+pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Citations) {
     let files: BTreeMap<_, _> = seed.files.iter().map(|file| (&file.id, file)).collect();
     let mut scopes: BTreeMap<&Scope, Vec<&SourceFile>> = BTreeMap::new();
     for file in files.values() {
@@ -56,6 +60,14 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot) {
         .map(|document| (document.id.clone(), document.kind))
         .collect();
 
+    decisions::import(
+        &seed.documents,
+        &files,
+        citations,
+        &mut seed.decisions,
+        &mut seed.references,
+        &mut diagnostics,
+    );
     let manifests = files
         .iter()
         .filter(|(id, _)| kinds.get(**id) == Some(&DocumentKind::CatalogManifest))
@@ -85,6 +97,54 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot) {
     .compose(&mut seed.loadouts);
     seed.references.extend(composed.references);
     diagnostics.extend(composed.diagnostics);
+    seed.catalog_add_ons = catalog.assets(&seed.loadouts, &mut diagnostics);
+    seed.overlays
+        .extend(seed.catalog_add_ons.iter().filter_map(|asset| {
+            catalog::overlay(asset, module(files[&asset.span.file]), &seed.skills)
+        }));
+    for doc in &seed.documents {
+        let source = files[&doc.id];
+        match doc.kind {
+            DocumentKind::PatchSeries => {
+                seed.patch_series
+                    .extend(patches::series(source, &files, &seed.catalog_add_ons))
+            }
+            DocumentKind::PatchDiff if matches!(source.scope, Scope::Global) => {
+                patches::runtime(&mut seed.patch_series, &doc.id)
+            }
+            DocumentKind::WorkflowDoc | DocumentKind::WorkflowGraphSource => {
+                let flow = workflows::workflow(doc, source, module(source), seed);
+                seed.workflows.extend(flow);
+            }
+            DocumentKind::Budget => seed.budgets.push(budgets::registry(source)),
+            DocumentKind::AddOnContract
+            | DocumentKind::AddOnInteractions
+            | DocumentKind::SkillCoverage => {
+                let Some(root) = read::json(source, &mut diagnostics) else {
+                    continue;
+                };
+                match doc.kind {
+                    DocumentKind::AddOnContract => seed
+                        .add_on_contracts
+                        .extend(patches::contracts(source, &root)),
+                    DocumentKind::AddOnInteractions => seed
+                        .add_on_interactions
+                        .extend(patches::interactions(source, &root)),
+                    _ => match serde_yaml_ng::from_value(root) {
+                        Ok(coverage) => seed.skill_coverage.push(coverage),
+                        Err(error) => diagnostics.push(read::warning(
+                            source,
+                            0..0,
+                            DiagnosticCode::SyntaxError {
+                                detail: error.to_string(),
+                            },
+                        )),
+                    },
+                }
+            }
+            _ => {}
+        }
+    }
     let mut shelf = Shelf::new(&seed.loadouts);
 
     for project in &mut seed.projects {
@@ -109,6 +169,8 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot) {
     seed.profiles.extend(catalog.profiles(&mut shelf));
     seed.references.extend(shelf.references);
     seed.diagnostics.extend(shelf.diagnostics);
+    seed.references
+        .extend(decisions::upstream_references(seed, &mut diagnostics));
     seed.diagnostics.extend(diagnostics);
 }
 

@@ -1,14 +1,15 @@
 use crate::app::StudioApp;
 use crate::loading::{Problem, load};
-use crate::scope::ScopeFilter;
-use crate::session::{Session, avoid_hits};
+use crate::scope::{Filter, ScopeFilter};
+use crate::session::Session;
 use crate::settings::Settings;
 use crate::state::{Action, CenterTab, DockTab, Leave, Notice, Section, Studio, Tone};
 use crate::views;
 use awp_core::*;
-use awp_ui::{ThemeKind, UiEvent};
+use awp_ui::{ThemeKind, UiEvent, avoid_hits};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
 use std::{
+    collections::BTreeMap,
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -104,15 +105,25 @@ fn select(studio: &mut Studio, id: impl Into<AnyEntityId>) {
     studio.apply(UiEvent::Select(id.into()));
 }
 
+fn closed(folders: &BTreeMap<String, bool>) -> views::Expansion<'_> {
+    views::Expansion {
+        open: None,
+        folders,
+        active: None,
+    }
+}
+
 #[test]
 fn the_starter_opens_clean_and_the_explorer_reaches_every_symbol() {
     let mut studio = studio(&starter_path());
     let snapshot = &session(&mut studio).snapshot;
     assert_eq!(snapshot.stats.error_count, 0);
     assert_eq!(snapshot.stats.warning_count, 0);
+    let filter = Filter::default();
+    let folders = BTreeMap::new();
     let mut listed: Vec<_> = Section::ALL
         .into_iter()
-        .flat_map(|section| views::groups(snapshot, (section, ScopeFilter::All), None))
+        .flat_map(|section| views::groups(snapshot, (section, &filter), closed(&folders)))
         .flat_map(|(_, members)| members)
         .filter_map(|item| match item {
             views::Item::Symbol(symbol) => Some(symbol.id.clone()),
@@ -135,8 +146,8 @@ fn a_live_edit_reports_a_hit_and_its_fix_clears_it() {
     let mut studio = studio(&starter_path());
     let reviewer = TermId::canonical(&ModuleId::new("glossary"), "Reviewer");
     let hits = |session: &Session| {
-        let term = session.snapshot.term(&reviewer).unwrap();
-        avoid_hits(&session.snapshot, term).count()
+        let hits = avoid_hits(&session.snapshot);
+        hits.get(&reviewer).map_or(0, Vec::len)
     };
     let session_ref = session(&mut studio);
     assert_eq!(hits(session_ref), 0);

@@ -1,11 +1,10 @@
-use crate::{loading::Loaded, scope::ScopeFilter};
+use crate::loading::Loaded;
 use awp_core::{
-    AnyEntityId, Diagnostic, DiagnosticCode, FileId, LoadoutId, PremiseId, QuickFix, RemoteKind,
-    RemoteSourceStatus, RuleDocument, Scope, SourceFile, Span, SymbolInfo, SyncState, Term,
-    WorkspaceSnapshot,
+    AnyEntityId, FileId, LoadoutId, PremiseId, QuickFix, RemoteKind, RemoteSourceStatus,
+    RuleDocument, Scope, SourceFile, Span, SymbolInfo, SyncState, WorkspaceSnapshot,
 };
 use awp_remote::WorkspaceManifest;
-use awp_ui::{LineageState, tr_remote};
+use awp_ui::{DecisionState, GlossaryState, LineageState, OverlayState, WorkflowState, tr_remote};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -42,10 +41,20 @@ pub struct Compiled {
     pub unsaved: Vec<FileId>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct Panes {
+    pub glossary: GlossaryState,
+    pub decisions: DecisionState,
+    pub overlays: OverlayState,
+    pub workflow: WorkflowState,
+}
+
 pub struct Session {
     pub snapshot: WorkspaceSnapshot,
     pub falsified: Option<PremiseId>,
     pub lineage: LineageState,
+    pub panes: Panes,
+    pub folders: BTreeMap<String, bool>,
     pub scroll_to_line: Option<usize>,
     pub follow_selection: bool,
     pub compiled_loadout: Option<LoadoutId>,
@@ -63,7 +72,6 @@ pub struct Session {
     proposals: Vec<PendingProposal>,
     live: Live,
     replaced: BTreeMap<FileId, usize>,
-    lineage_view: Option<(ScopeFilter, WorkspaceSnapshot)>,
 }
 
 impl Session {
@@ -78,6 +86,8 @@ impl Session {
             manifest,
             falsified: None,
             lineage: LineageState::default(),
+            panes: Panes::default(),
+            folders: BTreeMap::new(),
             scroll_to_line: None,
             follow_selection: false,
             compiled_loadout: None,
@@ -97,7 +107,6 @@ impl Session {
             proposals: Vec::new(),
             live: Live::default(),
             replaced: BTreeMap::new(),
-            lineage_view: None,
             snapshot,
         }
     }
@@ -124,6 +133,8 @@ impl Session {
             session.active_file = Some(file);
         }
         session.lineage = previous.lineage;
+        session.panes = previous.panes;
+        session.folders = previous.folders;
         session.proposals = previous.proposals;
         session
     }
@@ -204,28 +215,13 @@ impl Session {
         }
     }
 
-    pub fn lineage_in(&mut self, filter: ScopeFilter) -> &WorkspaceSnapshot {
-        if filter == ScopeFilter::All {
-            return &self.snapshot;
-        }
-        let snapshot = &self.snapshot;
-        let view = self
-            .lineage_view
-            .take()
-            .filter(|(held, _)| *held == filter)
-            .unwrap_or_else(|| (filter, filter.lineage(snapshot)));
-        &self.lineage_view.insert(view).1
-    }
-
     pub fn select(&mut self, id: AnyEntityId) {
         if let Some(span) = self.snapshot.symbol(&id).map(|symbol| symbol.span.clone()) {
             self.reveal(&span);
         }
         let traced = matches!(id, AnyEntityId::Premise(_) | AnyEntityId::Outcome(_));
-        self.lineage = LineageState {
-            traced: traced.then(|| id.clone()),
-            ..LineageState::default()
-        };
+        self.lineage.focus(traced.then(|| id.clone()));
+        self.panes.workflow.stage = None;
         self.selected = Some(id);
         self.document = None;
         self.follow_selection = true;
@@ -234,7 +230,7 @@ impl Session {
     pub fn clear_selection(&mut self) {
         self.selected = None;
         self.document = None;
-        self.lineage = LineageState::default();
+        self.lineage.focus(None);
     }
 
     pub fn reveal(&mut self, span: &Span) {
@@ -268,13 +264,12 @@ impl Session {
         applied
     }
 
-    fn replace(&mut self, next: WorkspaceSnapshot) {
+    pub(crate) fn replace(&mut self, next: WorkspaceSnapshot) {
         if let Some(renamed) = self.renamed_selection(&next) {
             self.selected = Some(renamed);
         }
         self.snapshot = next;
         self.live.is_current();
-        self.lineage_view = None;
         self.track_changes();
     }
 
@@ -399,16 +394,4 @@ fn read_regular(path: &str) -> io::Result<Vec<u8>> {
     } else {
         Err(io::ErrorKind::InvalidInput.into())
     }
-}
-
-pub fn avoid_hits<'a>(
-    snapshot: &'a WorkspaceSnapshot,
-    term: &'a Term,
-) -> impl Iterator<Item = &'a Diagnostic> {
-    snapshot.diagnostics.iter().filter(|diagnostic| {
-        matches!(
-            &diagnostic.code,
-            DiagnosticCode::GlossaryAvoidTerm { term_id, .. } if *term_id == term.id
-        )
-    })
 }

@@ -389,17 +389,42 @@ pub fn symbol_row(
     let id = ui.make_persistent_id(symbol.id.as_str());
     let item = NavItem {
         icon: IconKind::for_symbol(symbol.kind),
-        label: &symbol.symbol,
+        label: symbol.label(),
         trailing: trailing.map(str::to_owned),
         active: selected,
         indent: 0,
     };
     let response = sidebar_nav_row(ui, id, item, theme);
-    if symbol.summary.is_empty() {
+    symbol_hint(response, symbol)
+}
+
+pub fn symbol_hint(response: Response, symbol: &SymbolInfo) -> Response {
+    let named = symbol.display_name.is_some();
+    let slug = named.then_some(symbol.symbol.as_str());
+    let summary = Some(symbol.summary.as_str()).filter(|text| !text.is_empty());
+    let lines: Vec<_> = slug.into_iter().chain(summary).collect();
+    if lines.is_empty() {
         response
     } else {
-        response.on_hover_text(&symbol.summary)
+        response.on_hover_text(lines.join("\n"))
     }
+}
+
+pub fn search_field(
+    ui: &mut Ui,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    theme: &Theme,
+) -> Response {
+    let id = ui.make_persistent_id(("search", hint));
+    ui.add(
+        egui::TextEdit::singleline(text)
+            .id(id)
+            .hint_text(RichText::new(hint).color(theme.text_faint))
+            .margin(Margin::symmetric(8, 5))
+            .desired_width(width),
+    )
 }
 
 pub fn severity_color(severity: DiagnosticSeverity, theme: &Theme) -> Color32 {
@@ -424,7 +449,7 @@ pub fn diagnostic_row(
     path: &str,
     theme: &Theme,
 ) -> Option<UiEvent> {
-    let message = labels::diagnostic_message(&diagnostic.code);
+    let message = labels::diagnostic(diagnostic);
     let width = ui.available_width().max(120.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &message));

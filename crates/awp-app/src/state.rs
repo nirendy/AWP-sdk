@@ -1,13 +1,17 @@
 use crate::{
     loading::{Loaded, Problem, load},
-    scope::ScopeFilter,
+    scope::{Filter, ScopeFilter},
     session::{CompileProblem, Compiled, PendingProposal, SaveReport, Session},
     task::{Stopped, Task},
 };
 use awp_core::{DocumentKind, FileId, RuleDocument, Scope, SymbolKind};
-use awp_ui::{IconKind, PublishAction, PublishModalState, ThemeKind, UiEvent, tr, tr_remote};
+use awp_ui::{
+    IconKind, ImportAction, ImportState, PublishAction, PublishModalState, ThemeKind, UiEvent, tr,
+    tr_remote, tr_views,
+};
 use std::path::{Path, PathBuf};
 
+mod import;
 mod remote;
 
 use remote::{Preparing, Publishing, Syncing};
@@ -35,6 +39,7 @@ pub enum Notice {
     Detached(Vec<FileId>),
     PreviewFailed(String),
     PublishRunning,
+    Imported(String, Vec<FileId>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,12 +87,17 @@ impl Notice {
                 format!(tr_remote!(publish_preview_failed_fmt), detail = detail)
             }
             Self::PublishRunning => tr_remote!(publish_running).to_owned(),
+            Self::Imported(name, files) => format!(
+                tr_views!(import_staged_fmt),
+                name = name,
+                files = listed(files)
+            ),
         }
     }
 
     pub fn tone(&self) -> Tone {
         match self {
-            Self::Saved(_) | Self::Compiled(_) => Tone::Done,
+            Self::Saved(_) | Self::Compiled(_) | Self::Imported(..) => Tone::Done,
             Self::Conflict(_)
             | Self::Unsaved(..)
             | Self::Diverged(_)
@@ -115,6 +125,7 @@ pub enum Section {
     Skills,
     Workflows,
     Tenets,
+    Decisions,
     Glossary,
     Guards,
     Loadouts,
@@ -122,7 +133,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Global,
         Self::Projects,
         Self::Advisers,
@@ -130,6 +141,7 @@ impl Section {
         Self::Skills,
         Self::Workflows,
         Self::Tenets,
+        Self::Decisions,
         Self::Glossary,
         Self::Guards,
         Self::Overlays,
@@ -143,11 +155,13 @@ impl Section {
             Self::Skills => &[(SymbolKind::Skill, tr!(skills))],
             Self::Workflows => &[(SymbolKind::Workflow, tr!(workflows))],
             Self::Tenets => &[
+                (SymbolKind::Vision, tr_views!(visions)),
                 (SymbolKind::Premise, tr!(premises)),
                 (SymbolKind::Principle, tr!(principles)),
                 (SymbolKind::Outcome, tr!(outcomes)),
                 (SymbolKind::Bundle, tr!(bundles)),
             ],
+            Self::Decisions => &[(SymbolKind::Decision, tr_views!(decisions))],
             Self::Glossary => &[(SymbolKind::Term, tr!(glossary))],
             Self::Guards => &[(SymbolKind::Guard, tr!(guards))],
             Self::Loadouts => &[
@@ -181,9 +195,22 @@ impl Section {
     pub fn lists(self, document: &RuleDocument) -> bool {
         match self {
             Self::Global => document.scope == Scope::Global,
-            Self::Workflows => document.kind == DocumentKind::WorkflowDoc,
+            Self::Workflows => matches!(
+                document.kind,
+                DocumentKind::WorkflowDoc | DocumentKind::WorkflowGraphSource
+            ),
             Self::Guards => document.kind == DocumentKind::Budget,
-            Self::Overlays => document.kind == DocumentKind::PatchSeries,
+            Self::Overlays => matches!(
+                document.kind,
+                DocumentKind::PatchSeries
+                    | DocumentKind::PatchDiff
+                    | DocumentKind::PatchReadme
+                    | DocumentKind::Verification
+                    | DocumentKind::AddOnContract
+                    | DocumentKind::AddOnInteractions
+                    | DocumentKind::SkillCoverage
+                    | DocumentKind::RetiredSkills
+            ),
             _ => false,
         }
     }
@@ -263,6 +290,8 @@ pub enum Action {
     Dismiss,
     Refresh,
     Scope(ScopeFilter),
+    Filter(Filter),
+    Import(ImportAction),
     Publish(PublishAction),
     DropProposal(PendingProposal),
     AskDiscard(FileId),
@@ -281,7 +310,9 @@ pub struct Studio {
     pub path_input: String,
     pub notice: Option<Notice>,
     pub section: Section,
-    pub filter: ScopeFilter,
+    pub filter: Filter,
+    pub picker: String,
+    pub import: ImportState,
     pub publish: PublishModalState,
     pub tab: CenterTab,
     pub split_compiled: bool,
@@ -359,7 +390,7 @@ impl Studio {
                 self.publish = PublishModalState::default();
                 self.path_input = location.display().to_string();
                 if is_new {
-                    self.filter = ScopeFilter::All;
+                    self.filter = Filter::default();
                     self.land();
                 }
                 Some(location)
@@ -485,8 +516,8 @@ impl Studio {
                 if !is_listed {
                     self.section = Section::holding(id.kind()).unwrap_or(self.section);
                 }
-                if symbol.is_some_and(|symbol| !self.filter.holds_symbol(symbol)) {
-                    self.filter = ScopeFilter::All;
+                if let Some(symbol) = symbol.filter(|item| !self.filter.holds_symbol(item)) {
+                    self.filter.include(&symbol.scope);
                 }
                 session.select(id);
             }
@@ -497,9 +528,7 @@ impl Studio {
                 if !self.section.lists(document) {
                     self.section = Section::owning(&document.scope).unwrap_or(self.section);
                 }
-                if !self.filter.holds(&document.scope) {
-                    self.filter = ScopeFilter::All;
-                }
+                self.filter.include(&document.scope);
                 if self.tab == CenterTab::Compiled {
                     self.tab = CenterTab::Visual;
                 }
@@ -515,6 +544,13 @@ impl Studio {
             UiEvent::ApplyQuickFix(fix) => {
                 session.apply_fix(&fix);
             }
+            UiEvent::Explore { scope, kind } => {
+                self.filter = Filter::only(scope);
+                self.section = Section::holding(kind).unwrap_or(self.section);
+                self.tab = CenterTab::Visual;
+                session.clear_selection();
+            }
+            UiEvent::BeginImport => self.import.open = true,
         }
     }
 }

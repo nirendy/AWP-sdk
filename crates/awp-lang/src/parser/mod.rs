@@ -300,7 +300,10 @@ impl Parser {
         let mut fields = Fields::default();
         let id: AnyEntityId = match kind {
             SymbolKind::Module => return self.fail("Only one module header is allowed"),
-            SymbolKind::Project | SymbolKind::Adviser => {
+            SymbolKind::Vision
+            | SymbolKind::Decision
+            | SymbolKind::Project
+            | SymbolKind::Adviser => {
                 return self.fail(format!("{kind} declarations must be imported"));
             }
             SymbolKind::Premise => {

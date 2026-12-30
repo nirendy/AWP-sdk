@@ -358,13 +358,17 @@ impl Resolver {
                 let serves: Vec<_> = ids!("serves", Principle);
                 let tensions: Vec<_> = ids!("tensions", Principle);
                 snapshot.guards.push(Guard {
+                    status: fields.status.unwrap_or_default(),
+                    confidence: fields.confidence,
+                    review_when: fields.text("review_when"),
+                    baseline: fields.text("baseline"),
                     serves_tenets: serves.iter().cloned().map(Into::into).collect(),
                     tensions_tenets: tensions.iter().cloned().map(Into::into).collect(),
                     id,
                     symbol,
                     span,
                     prevents: fields.text("prevents").unwrap(),
-                    mode: fields.guard_mode.unwrap(),
+                    mode: fields.guard_mode.clone().unwrap(),
                     runs_at: fields.text("runs_at").unwrap(),
                     check: fields.text("check"),
                     serves,

@@ -1,12 +1,12 @@
 use crate::app::StudioApp;
 use crate::loading::{Problem, load};
-use crate::scope::{Filter, ScopeFilter};
+use crate::scope::{Filter, Subject};
 use crate::session::Session;
 use crate::settings::Settings;
-use crate::state::{Action, CenterTab, DockTab, Leave, Notice, Section, Studio, Tone};
+use crate::state::{Action, CenterTab, Leave, Notice, Pane, Section, Studio, Tone};
 use crate::views;
 use awp_core::*;
-use awp_ui::{ThemeKind, UiEvent, avoid_hits};
+use awp_ui::{ThemeKind, UiEvent, avoid_hits, tr};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
 use std::{
     collections::BTreeMap,
@@ -121,8 +121,7 @@ fn the_starter_opens_clean_and_the_explorer_reaches_every_symbol() {
     assert_eq!(snapshot.stats.warning_count, 0);
     let filter = Filter::default();
     let folders = BTreeMap::new();
-    let mut listed: Vec<_> = Section::ALL
-        .into_iter()
+    let mut listed: Vec<_> = Section::all()
         .flat_map(|section| views::groups(snapshot, (section, &filter), closed(&folders)))
         .flat_map(|(_, members)| members)
         .filter_map(|item| match item {
@@ -303,7 +302,7 @@ fn compiling_writes_beside_the_source_only_without_errors() {
     rewrite(session(&mut studio), "bundle", "bundel");
     studio.compile();
     assert!(matches!(studio.notice, Some(Notice::CompileBlocked(1..))));
-    assert!(studio.dock_open && studio.dock == DockTab::Problems);
+    assert_eq!(studio.section, Section::Findings);
     assert!(!root.0.join("dist").exists());
     rewrite(session(&mut studio), "bundel", "bundle");
     studio.compile();
@@ -355,6 +354,7 @@ struct Stage {
     ctx: egui::Context,
     app: StudioApp,
     time: f64,
+    size: Vec2,
 }
 
 impl Stage {
@@ -369,6 +369,7 @@ impl Stage {
             ctx,
             app,
             time: 0.0,
+            size: Vec2::new(920.0, 620.0),
         };
         while stage.app.studio.session.is_none() {
             assert!(stage.app.studio.problem.is_none());
@@ -384,7 +385,7 @@ impl Stage {
     fn painted(&mut self, events: Vec<Event>) -> Vec<(String, Rect)> {
         self.time += 0.05;
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(920.0, 620.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
             ..Default::default()
@@ -421,6 +422,26 @@ impl Stage {
         }
     }
 
+    fn act(&mut self, action: Action) {
+        let ctx = self.ctx.clone();
+        self.app.run(action, &ctx);
+    }
+
+    fn press_text(&mut self, text: &str) {
+        self.frame(Vec::new());
+        let texts = self.painted(Vec::new());
+        let found = texts.iter().rfind(|(shown, _)| shown == text);
+        let place = found.unwrap_or_else(|| panic!("{text}{texts:?}")).1;
+        self.click(place.center());
+    }
+
+    fn shows(&mut self, text: &str) -> bool {
+        self.frame(Vec::new());
+        self.painted(Vec::new())
+            .iter()
+            .any(|(shown, _)| shown.contains(text))
+    }
+
     fn press(&mut self, key: Key, modifiers: Modifiers) {
         self.frame(vec![Event::Key {
             key,
@@ -442,19 +463,15 @@ fn every_symbol_renders_in_every_tab_and_theme() {
         .map(|symbol| Some(symbol.id.clone()))
         .collect();
     ids.push(None);
-    let docks = [DockTab::Problems, DockTab::References, DockTab::WhatIf];
     for (index, id) in ids.into_iter().enumerate() {
         let action = match id {
             Some(id) => Action::Ui(UiEvent::Select(id)),
-            None => Action::ClearSelection,
+            None => Action::Section(Section::Tenets),
         };
         let ctx = stage.ctx.clone();
         stage.app.run(action, &ctx);
         let theme = ThemeKind::ALL[index % ThemeKind::ALL.len()];
         stage.app.run(Action::Theme(theme), &ctx);
-        stage
-            .app
-            .run(Action::ShowDock(docks[index % docks.len()]), &ctx);
         for tab in CenterTab::ALL {
             stage.app.studio.tab = tab;
             stage.app.studio.split_compiled = !stage.app.studio.split_compiled;
@@ -496,6 +513,7 @@ fn undo_crosses_the_source_and_split_tabs_but_never_workspaces() {
     let mut stage = Stage::new();
     let id = PremiseId::canonical(&module(), "HiddenContext");
     let ctx = stage.ctx.clone();
+    stage.act(Action::Focus(Pane::Workbench));
     stage.app.studio.tab = CenterTab::Source;
     select(&mut stage.app.studio, id.clone());
     stage.frame(Vec::new());
@@ -510,6 +528,7 @@ fn undo_crosses_the_source_and_split_tabs_but_never_workspaces() {
         stage.frame(Vec::new());
     }
     select(&mut stage.app.studio, id);
+    stage.act(Action::Focus(Pane::Workbench));
     stage.frame(Vec::new());
     stage.press(Key::Z, Modifiers::COMMAND);
     let source = session(&mut stage.app.studio).active_source().unwrap();
@@ -523,13 +542,8 @@ fn the_compiled_tab_switches_between_the_variants_of_a_skill() {
     select(&mut stage.app.studio, skill);
     stage.app.studio.tab = CenterTab::Compiled;
     let writing = LoadoutId::canonical(&ModuleId::new("workflows"), "Writing");
-    for (positions, expected) in [((300..600), Some(writing)), ((300..340), None)] {
-        for x in positions.step_by(12) {
-            stage.click(Pos2::new(x as f32, 100.0));
-            if session(&mut stage.app.studio).compiled_loadout == expected {
-                break;
-            }
-        }
+    for (name, expected) in [("Writing", Some(writing)), (tr!(standalone), None)] {
+        stage.press_text(name);
         assert_eq!(session(&mut stage.app.studio).compiled_loadout, expected);
     }
 }
@@ -539,8 +553,7 @@ fn opening_the_split_tab_puts_the_cursor_on_the_selected_symbol() {
     let mut stage = Stage::new();
     let id = PremiseId::canonical(&module(), "HiddenContext");
     select(&mut stage.app.studio, id);
-    stage.frame(Vec::new());
-    stage.click(Pos2::new(403.0, 66.0));
+    stage.press_text(tr!(mode_split));
     assert_eq!(stage.app.studio.tab, CenterTab::Split);
     stage.frame(Vec::new());
     stage.frame(vec![Event::Text("z".into())]);
@@ -558,12 +571,8 @@ fn the_discard_button_is_reachable_from_the_window() {
     stage.frame(Vec::new());
     stage.frame(Vec::new());
     assert!(matches!(stage.app.studio.notice, Some(Notice::Unsaved(..))));
-    for x in (700..900).step_by(8) {
-        stage.click(Pos2::new(x as f32, 62.0));
-        if stage.app.studio.notice.is_none() {
-            break;
-        }
-    }
+    let confirmation = stage.app.studio.notice.as_ref().unwrap().confirmation();
+    stage.press_text(confirmation.unwrap());
     while stage.app.studio.opening().is_some() {
         stage.frame(Vec::new());
     }

@@ -151,3 +151,59 @@ fn uninstalled_workflow_skills_link_to_catalog_overlays_and_retry_is_not_forward
     assert!(steps[1].next.is_empty());
     assert!(snapshot.symbol(&overlay.clone().into()).is_some());
 }
+
+#[test]
+fn a_receipt_for_older_text_loses_its_word_on_the_new_text() {
+    let mut snapshot = load(&[("standing/tone.md", "Plain words.")]);
+    let file = snapshot.files[0].id.clone();
+    let harness = HarnessRecord {
+        id: "a".into(),
+        name: "First".into(),
+        instruction_files: vec![file.to_string(), "absent.md".into()],
+        ..HarnessRecord::default()
+    };
+    snapshot.harnesses.push(harness);
+    let receiver = DeliveryReceiver::Harness("a".into());
+    let items = |snapshot: &WorkspaceSnapshot| {
+        let report = resolve_delivery(snapshot, &receiver, None).unwrap();
+        report.items
+    };
+    let live = items(&snapshot);
+    let revision = live[0].source_rev.clone();
+    let evidence = |revision: Option<String>| DeliveryEvidence {
+        source_rev: revision.clone(),
+        installed_rev: revision,
+        loaded_state: LoadedState::Loaded,
+        owned_tokens: Some(900),
+        on_demand_tokens: Some(70),
+        ..DeliveryEvidence::default()
+    };
+    let receipts = [
+        (file.to_string(), evidence(revision.clone())),
+        ("absent.md".to_owned(), evidence(Some("v1".into()))),
+    ];
+    snapshot.delivery_observations = vec![DeliveryObservation {
+        items: receipts.into(),
+        ..DeliveryObservation::default()
+    }];
+    for item in items(&snapshot) {
+        assert_eq!(item.status, DeliveryStatus::Current);
+        assert_eq!(item.loaded_state, LoadedState::Loaded);
+        assert_eq!(
+            (item.owned_tokens, item.on_demand_tokens),
+            (Some(900), Some(70))
+        );
+    }
+
+    let text = "Plain words. Then a longer rule for every page.";
+    let edited = apply_in_memory_edit(&snapshot, &file, text.into());
+    let edited = items(&edited);
+    assert_ne!(edited[0].source_rev, revision);
+    assert_eq!(edited[0].installed_rev, revision);
+    assert_eq!(edited[0].status, DeliveryStatus::Drifted);
+    assert_eq!(edited[0].loaded_state, LoadedState::Unknown);
+    assert_ne!(edited[0].owned_tokens, live[0].owned_tokens);
+    assert!(edited[0].owned_tokens.unwrap() < 900);
+    assert_eq!(edited[0].on_demand_tokens, None);
+    assert_eq!(edited[1].status, DeliveryStatus::Current);
+}

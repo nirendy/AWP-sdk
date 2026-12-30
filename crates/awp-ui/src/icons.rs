@@ -49,6 +49,11 @@ pub enum IconKind {
     Decision,
     Filter,
     Import,
+    Menu,
+    More,
+    Back,
+    Forward,
+    Panel,
 }
 
 impl IconKind {
@@ -381,6 +386,28 @@ pub fn paint_icon(
             (-0.2, 0.55),
             (-0.2, 0.05),
         ]),
+        IconKind::Menu => {
+            for y in [-0.6, 0.0, 0.6] {
+                pen.line(&[(-0.85, y), (0.85, y)]);
+            }
+        }
+        IconKind::More => {
+            for x in [-0.7, 0.0, 0.7] {
+                pen.dot((x, 0.0), 0.17);
+            }
+        }
+        IconKind::Back => {
+            pen.line(&[(0.85, 0.0), (-0.85, 0.0)]);
+            pen.line(&[(-0.2, -0.65), (-0.85, 0.0), (-0.2, 0.65)]);
+        }
+        IconKind::Forward => {
+            pen.line(&[(-0.85, 0.0), (0.85, 0.0)]);
+            pen.line(&[(0.2, -0.65), (0.85, 0.0), (0.2, 0.65)]);
+        }
+        IconKind::Panel => {
+            pen.block((-0.92, -0.75), (0.92, 0.75), 0.16);
+            pen.line(&[(0.25, -0.75), (0.25, 0.75)]);
+        }
         IconKind::Import => {
             pen.line(&[(0.0, -0.95), (0.0, 0.3)]);
             pen.line(&[(-0.42, -0.12), (0.0, 0.32), (0.42, -0.12)]);

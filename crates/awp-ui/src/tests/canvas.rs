@@ -123,6 +123,7 @@ fn a_crowded_workspace_opens_only_the_global_lane_until_a_lane_is_chosen() {
     let filter = ViewFilter {
         keep: &|_| true,
         focus: &focus,
+        ..ViewFilter::everything()
     };
     let scope = LineageScope::Workspace;
     let graph = Graph::new(&snapshot, &scope, filter, Layers::default());

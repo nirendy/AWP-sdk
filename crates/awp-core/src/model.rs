@@ -129,6 +129,11 @@ pub struct Term {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Guard {
     #[serde(default)]
+    pub status: PremiseStatus,
+    pub baseline: Option<String>,
+    pub review_when: Option<String>,
+    pub confidence: Option<u8>,
+    #[serde(default)]
     pub serves_tenets: Vec<AnyEntityId>,
     #[serde(default)]
     pub tensions_tenets: Vec<AnyEntityId>,
@@ -144,12 +149,29 @@ pub struct Guard {
     pub span: Span,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(from = "String", rename_all = "snake_case")]
 pub enum GuardMode {
     Block,
     Warn,
     Audit,
+    Ratchet,
+    Unspecified,
+    #[serde(untagged)]
+    Custom(String),
+}
+
+impl From<String> for GuardMode {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "block" => Self::Block,
+            "warn" => Self::Warn,
+            "audit" => Self::Audit,
+            "ratchet" => Self::Ratchet,
+            "" | "unspecified" => Self::Unspecified,
+            _ => Self::Custom(value),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

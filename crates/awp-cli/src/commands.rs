@@ -21,15 +21,45 @@ pub(crate) fn check(
 ) -> Result<()> {
     let mut snapshot = input.load()?;
     let selection = Selection::union(scopes, &snapshot)?;
-    let tracked = tracked(&snapshot, selection.as_ref());
+    let mut tracked = tracked(&snapshot, selection.as_ref());
     if let Some(selection) = &selection {
         narrow(&mut snapshot, selection);
     }
+    let guards: Vec<_> = snapshot
+        .guards
+        .iter()
+        .filter(|guard| {
+            selection
+                .as_ref()
+                .is_none_or(|scope| scope.files.contains(&guard.span.file))
+        })
+        .collect();
+    let omitted_guards: Vec<_> = guards
+        .iter()
+        .filter(|g| g.status != PremiseStatus::Accepted)
+        .collect();
+    if !guards.is_empty() {
+        tracked.insert("approved_guards", guards.len() - omitted_guards.len());
+    }
     let omissions = omissions(&snapshot, selection.as_ref());
     if json {
-        let omitted: BTreeMap<_, _> = omissions
-            .map(|s| (&s.relative_path, &s.omitted_not_approved))
+        let mut omitted: BTreeMap<&str, Vec<&str>> = omissions
+            .map(|s| {
+                (
+                    s.relative_path.as_str(),
+                    s.omitted_not_approved
+                        .iter()
+                        .map(PrincipleId::as_str)
+                        .collect(),
+                )
+            })
             .collect();
+        for guard in omitted_guards {
+            omitted
+                .entry(guard.span.file.as_str())
+                .or_default()
+                .push(guard.id.as_str());
+        }
         let diagnostics: Vec<_> = snapshot
             .diagnostics
             .iter()
@@ -55,6 +85,13 @@ pub(crate) fn check(
     } else {
         print_diagnostics(&snapshot, out)?;
         print_omissions(omissions, out)?;
+        for guard in omitted_guards {
+            writeln!(
+                out,
+                "{}  Left out: not approved  {}",
+                guard.span.file, guard.id
+            )?;
+        }
         let stats = snapshot.stats;
         writeln!(
             out,

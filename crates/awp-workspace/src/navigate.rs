@@ -193,7 +193,9 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
         AnyEntityId::Term(id) => out.list("avoid", &snapshot.term(id)?.avoid),
         AnyEntityId::Guard(id) => {
             let guard = snapshot.guard(id)?;
-            out.tag("mode", guard.mode);
+            out.tag("mode", &guard.mode);
+            out.tag("status", guard.status);
+            out.maybe("baseline", guard.baseline.as_ref());
             out.add("runs_at", &guard.runs_at);
             out.maybe("check", guard.check.as_ref());
             out.list("serves", &guard.serves);

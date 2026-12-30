@@ -146,6 +146,35 @@ pub(crate) fn manifest(manifest: &WorkspaceManifest) -> Result<()> {
         manifest.version
     );
     location(&manifest.cache_dir)?;
+    let mut harnesses = BTreeSet::new();
+    for harness in &manifest.harnesses {
+        argument(&harness.id)?;
+        ensure!(
+            harnesses.insert(&harness.id),
+            "Duplicate harness ID {}",
+            harness.id
+        );
+        for file in &harness.instruction_files {
+            relative(file)?;
+        }
+    }
+    for observation in &manifest.delivery_observations {
+        if let Some(id) = &observation.harness {
+            ensure!(harnesses.contains(id), "Unknown harness {id}");
+        }
+        for (id, item) in &observation.items {
+            ensure!(
+                !item.missing || item.installed_rev.is_none(),
+                "Conflicting installation evidence for {id}"
+            );
+            for revision in [&item.source_rev, &item.installed_rev]
+                .into_iter()
+                .flatten()
+            {
+                ensure!(!revision.trim().is_empty(), "Empty revision for {id}");
+            }
+        }
+    }
     let mut seen = BTreeSet::new();
     for source in &manifest.sources {
         ensure!(

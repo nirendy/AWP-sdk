@@ -5,16 +5,27 @@ use std::collections::{BTreeSet, HashMap};
 pub struct ViewFilter<'a> {
     pub keep: &'a dyn Fn(&Scope) -> bool,
     pub focus: &'a BTreeSet<Scope>,
+    pub reach: &'a BTreeSet<String>,
 }
 
 static NO_FOCUS: BTreeSet<Scope> = BTreeSet::new();
+static NO_REACH: BTreeSet<String> = BTreeSet::new();
 
 impl ViewFilter<'_> {
     pub fn everything() -> ViewFilter<'static> {
         ViewFilter {
             keep: &|_| true,
             focus: &NO_FOCUS,
+            reach: &NO_REACH,
         }
+    }
+
+    pub fn holds(&self, id: &str, scope: &Scope) -> bool {
+        (self.keep)(scope) || self.reach.contains(id)
+    }
+
+    pub(crate) fn holds_entity(&self, index: &Index<'_>, id: &AnyEntityId, file: &FileId) -> bool {
+        self.holds(id.as_str(), &index.scope(id, file))
     }
 }
 

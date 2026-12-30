@@ -167,7 +167,7 @@ pub fn decision_overview(
     let index = Index::new(snapshot);
     let decisions = snapshot.decisions.iter();
     let held: Vec<_> = decisions
-        .filter(|item| (filter.keep)(&index.scope(&item.id.clone().into(), &item.span.file)))
+        .filter(|item| filter.holds_entity(&index, &item.id.clone().into(), &item.span.file))
         .collect();
     if held.is_empty() {
         let (title, hint) = (tr_views!(no_decisions), tr_views!(no_decisions_hint));

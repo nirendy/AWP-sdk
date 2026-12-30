@@ -561,7 +561,7 @@ pub fn what_if_panel(
     let index = Index::new(snapshot);
     let is_kept = |premise: &&Premise| {
         let id = premise.id.clone().into();
-        (filter.keep)(&index.scope(&id, &premise.span.file))
+        filter.holds_entity(&index, &id, &premise.span.file)
     };
     let premises: Vec<_> = snapshot.premises.iter().filter(is_kept).collect();
     if ui.available_width() < 520.0 {

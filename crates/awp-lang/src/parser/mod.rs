@@ -54,6 +54,8 @@ pub fn keywords() -> &'static [&'static str] {
         "guard",
         "prevents",
         "mode",
+        "ratchet",
+        "baseline",
         "block",
         "warn",
         "audit",

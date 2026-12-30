@@ -1,5 +1,6 @@
 mod complete;
 mod confined;
+mod delivery;
 mod edit;
 mod emit;
 mod federated;
@@ -15,9 +16,10 @@ mod safe_path;
 mod vault;
 
 pub use complete::completions;
+pub use delivery::{delivery_receiver, resolve_delivery};
 pub use edit::{apply_edits, apply_in_memory_edit, apply_quick_fix, save_files};
 pub use emit::{CompileReport, DriftEntry, DriftReport, DriftState, check_drift, compile_to_dir};
-pub use federated::load_federated;
+pub use federated::{load_federated, load_federated_with_delivery};
 pub use load::{LoadOptions, is_compiled, load_workspace, reanalyze};
 pub use lock::is_editable;
 pub use measure::{MeasureReport, ProfileMeasure, SkillMeasure, measure};

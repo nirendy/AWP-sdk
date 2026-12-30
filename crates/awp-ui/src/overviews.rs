@@ -191,7 +191,7 @@ fn global_workflows(
 fn keeps(index: &Index<'_>, filter: ViewFilter<'_>, loadout: &Loadout) -> bool {
     let id = AnyEntityId::from(loadout.id.clone());
     (filter.keep)(&Scope::Loadout(loadout.id.clone()))
-        || (filter.keep)(&index.scope(&id, &loadout.span.file))
+        || filter.holds_entity(index, &id, &loadout.span.file)
 }
 
 fn coverage(
@@ -290,7 +290,7 @@ pub fn loadout_overview(
     let profiles = snapshot.profiles.iter().filter(|profile| {
         let id = AnyEntityId::from(profile.id.clone());
         profile.loadouts.iter().any(|id| names.contains(id))
-            || (filter.keep)(&index.scope(&id, &profile.span.file))
+            || filter.holds_entity(index, &id, &profile.span.file)
     });
     let profiles: Vec<_> = profiles.collect();
     let shown = kept.into_iter().filter(|item| {
@@ -362,7 +362,7 @@ pub fn skills_overview(
     let kept = snapshot.skills.iter().filter(|item| {
         let id = AnyEntityId::from(item.id.clone());
         let about = item.description.as_deref().unwrap_or_default();
-        (filter.keep)(&lookup.index.scope(&id, &item.span.file))
+        filter.holds_entity(&lookup.index, &id, &item.span.file)
             && state.holds(&[&item.title, &item.symbol, about, &item.trigger])
     });
     let kept: Vec<_> = kept.collect();
@@ -394,7 +394,8 @@ pub fn adviser_overview(
     theme: &Theme,
 ) -> Option<UiEvent> {
     let kept = snapshot.advisers.iter().filter(|item| {
-        (filter.keep)(&item.scope) && state.holds(&[&item.name, &item.slug, &item.description])
+        filter.holds(item.id.as_str(), &item.scope)
+            && state.holds(&[&item.name, &item.slug, &item.description])
     });
     let kept: Vec<_> = kept.collect();
     let groups = AdviserGroup::ALL.map(|group| {
@@ -423,7 +424,9 @@ pub fn project_overview(
     theme: &Theme,
 ) -> Option<UiEvent> {
     let kept = snapshot.projects.iter();
-    let kept: Vec<_> = kept.filter(|item| (filter.keep)(&item.scope)).collect();
+    let kept: Vec<_> = kept
+        .filter(|item| filter.holds(item.id.as_str(), &item.scope))
+        .collect();
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for facet in kept.iter().flat_map(|item| facets(item)) {
         *counts.entry(facet).or_default() += 1;

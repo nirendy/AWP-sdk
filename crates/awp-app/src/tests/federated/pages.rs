@@ -212,28 +212,19 @@ fn each_scope_opens_its_own_page() {
 }
 
 #[test]
-fn a_scope_button_always_leads_to_its_overview() {
+fn a_section_always_leads_to_its_overview() {
     let (_scratch, mut stage) = press();
-    for (filter, section) in [
-        (ScopeFilter::Projects, Section::Projects),
-        (ScopeFilter::Advisers, Section::Advisers),
-        (ScopeFilter::Loadouts, Section::Loadouts),
-        (ScopeFilter::Global, Section::Global),
-    ] {
+    for section in Section::all() {
         let id = session(&mut stage.app.studio).snapshot.loadouts[0]
             .id
             .clone();
         select(&mut stage.app.studio, id);
         let studio = &mut stage.app.studio;
         studio.tab = CenterTab::Compiled;
-        studio.section = section;
-        studio.show_scope(filter);
+        studio.open_section(section);
         assert_eq!((studio.section, studio.tab), (section, CenterTab::Visual));
         assert!(session(studio).selected().is_none());
     }
-    stage.app.studio.show_scope(ScopeFilter::All);
-    assert_eq!(stage.app.studio.filter, Filter::default());
-    assert_eq!(stage.app.studio.section, Section::Global);
 }
 
 #[test]
@@ -272,7 +263,7 @@ fn an_overview_is_never_hidden_behind_the_compiled_half() {
         studio.split_compiled = true;
     };
     split(studio);
-    studio.show_scope(ScopeFilter::Projects);
+    studio.open_section(Section::Projects);
     assert_eq!(
         (studio.tab, studio.split_compiled),
         (CenterTab::Split, false)
@@ -285,7 +276,7 @@ fn an_overview_is_never_hidden_behind_the_compiled_half() {
 }
 
 #[test]
-fn opening_global_keeps_the_chosen_scopes() {
+fn opening_global_keeps_the_chosen_view() {
     let (_scratch, mut stage) = press();
     let project = session(&mut stage.app.studio).snapshot.projects[0]
         .scope
@@ -295,17 +286,15 @@ fn opening_global_keeps_the_chosen_scopes() {
         (CenterTab::Source, CenterTab::Visual),
         (CenterTab::Split, CenterTab::Split),
     ] {
+        let view = Filter::owned_by(project.clone(), &session(&mut stage.app.studio).snapshot);
         let studio = &mut stage.app.studio;
-        studio.filter = Filter::only(project.clone());
+        studio.filter = view.clone();
         studio.tab = before;
         studio.apply(UiEvent::OpenScope(Scope::Global));
-        assert_eq!(studio.filter.picked, [project.clone()].into());
-        assert!(studio.filter.with_global);
+        assert_eq!(studio.filter, view);
         assert_eq!((studio.section, studio.tab), (Section::Global, after));
         assert!(session(studio).selected().is_none());
     }
-    stage.act(Action::Scope(ScopeFilter::Global));
-    assert_eq!(stage.app.studio.filter, ScopeFilter::Global.into());
 }
 
 #[test]

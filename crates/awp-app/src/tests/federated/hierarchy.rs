@@ -1,6 +1,7 @@
 use super::*;
+use crate::scope::Relation;
 use crate::views::{Folder, Item};
-use awp_ui::{ImportAction, tr, tr_views};
+use awp_ui::{ImportAction, tr_views};
 
 const CATALOG: &str = "catalog/catalog.json";
 const TOOLS: &str = "catalog/loadouts/tools/.awp/loadout.json";
@@ -45,20 +46,6 @@ fn shop() -> (Scratch, Stage) {
     let mut stage = Stage::open(path, None);
     stage.settle();
     (scratch, stage)
-}
-
-impl Stage {
-    fn press_chip(&mut self, label: &str, is_removal: bool) {
-        self.frame(Vec::new());
-        let texts = self.painted(Vec::new());
-        let chip = texts.iter().find(|(shown, _)| shown == label).unwrap().1;
-        let crosses = texts.iter().filter(|(shown, place)| {
-            shown == "×" && place.left() > chip.right() && chip.y_range().contains(place.center().y)
-        });
-        let cross = crosses.min_by(|a, b| a.1.left().total_cmp(&b.1.left()));
-        let place = if is_removal { cross.unwrap().1 } else { chip };
-        self.click(place.center());
-    }
 }
 
 fn project(stage: &Stage, slug: &str) -> Scope {
@@ -164,64 +151,78 @@ fn an_open_project_shows_its_title_and_nested_folders() {
 fn a_filter_for_two_projects_reaches_every_view() {
     let (_scratch, mut stage) = shop();
     let [bakery, bindery] = ["bakery", "bindery"].map(|slug| project(&stage, slug));
-    let mut filter = Filter::only(bakery.clone());
-    assert!(filter.holds(&bakery) && !filter.holds(&bindery));
-    assert!(!filter.holds(&Scope::Global));
+    let subject = |scope: &Scope| Subject::Scope(scope.clone());
+    let toggle = |stage: &mut Stage, filter: &Filter, scope: &Scope| {
+        filter.toggled(&subject(scope), &session(&mut stage.app.studio).snapshot)
+    };
+    let mut filter = toggle(&mut stage, &Filter::default(), &bakery);
+    assert!(filter.holds_scope(&Scope::Global));
+    filter = filter.related(Relation::Owns, &session(&mut stage.app.studio).snapshot);
+    assert!(filter.holds_scope(&bakery) && !filter.holds_scope(&bindery));
+    assert!(!filter.holds_scope(&Scope::Global));
     stage.app.studio.section = Section::Glossary;
     stage.act(Action::Filter(filter.clone()));
     assert!(stage.shows("bakery-Sheet") && !stage.shows("bindery-Sheet"));
 
-    filter.toggle(&bindery);
+    filter = toggle(&mut stage, &filter, &bindery);
     stage.act(Action::Filter(filter.clone()));
     assert!(stage.shows("bakery-Sheet") && stage.shows("bindery-Sheet"));
     stage.app.studio.section = Section::Tenets;
     assert!(stage.shows("bindery-goal") && !stage.shows(&spaced("Paper·fades.")));
-    filter.with_global = true;
+    filter = toggle(&mut stage, &filter, &Scope::Global);
     stage.act(Action::Filter(filter.clone()));
     assert!(stage.shows(&spaced("Paper·fades.")));
 
     let snapshot = &session(&mut stage.app.studio).snapshot;
-    let chip = awp_ui::labels::scope(&bindery, Some(snapshot));
-    stage.press_chip(&chip, false);
+    let goal = snapshot
+        .visions
+        .iter()
+        .find(|item| item.statement == "bindery-goal");
+    let goal = goal.unwrap().id.clone();
+    let owner = awp_ui::labels::scope(&bindery, Some(snapshot));
+    select(&mut stage.app.studio, goal);
+    stage.app.studio.tab = CenterTab::Source;
+    stage.press_text(&owner);
     assert_eq!(stage.app.studio.section, Section::Projects);
     let opened = session(&mut stage.app.studio).open_scope();
     assert_eq!(opened, Some(bindery.clone()));
     assert_eq!(stage.app.studio.filter, filter);
-    stage.press_chip(&chip, true);
-    let held = stage.app.studio.filter.clone();
-    assert_eq!(held.picked, [bakery.clone()].into());
-    filter.toggle(&bindery);
-    filter.toggle(&bakery);
-    assert_eq!(filter, Filter::default());
-    assert!(filter.holds(&bindery));
+    for scope in [&bindery, &bakery, &Scope::Global] {
+        filter = toggle(&mut stage, &filter, scope);
+    }
+    assert!(filter.is_open() && filter.holds_scope(&bindery));
 }
 
 #[test]
 fn clearing_a_filter_restores_hidden_items_and_their_problems() {
     let (_scratch, mut stage) = shop();
     stage.app.studio.section = Section::Glossary;
-    stage.act(Action::Filter(ScopeFilter::Advisers.into()));
-    assert!(stage.shows(tr_views!(hidden_by_filter)));
-    let count = session(&mut stage.app.studio).snapshot.stats.warning_count;
+    let snapshot = &session(&mut stage.app.studio).snapshot;
+    let count = snapshot.stats.warning_count;
+    let view = Filter::owned_by(Scope::Loadout(snapshot.loadouts[0].id.clone()), snapshot);
+    stage.act(Action::Filter(view));
     let hidden = format!(tr_views!(filtered_count_fmt), filtered = 0, total = count);
-    let warnings = |count| format!(tr!(warnings_fmt), count = count);
-    let problems = |count| format!("{} · {count}", tr!(dock_problems));
-    assert!(stage.shows(&warnings(hidden)) && stage.shows(&problems(0)));
-    stage.press_text(tr_views!(clear_filter));
+    let warnings = |count| format!(tr_delivery!(warnings_fmt), count = count);
+    assert!(stage.shows(&warnings(hidden)) && !stage.shows("bakery-Sheet"));
+    assert!(stage.shows(tr_delivery!(hidden_all)));
+    let rows = stage.painted(Vec::new());
+    let (_, tail) = tr_delivery!(hidden_fmt).split_once(' ').unwrap();
+    let row = rows.iter().find(|(text, _)| text.ends_with(tail)).unwrap();
+    stage.press_text(&row.0);
     assert!(stage.shows("bakery-Sheet"));
-    assert!(
-        count > 0 && stage.shows(&warnings(count.to_string())) && stage.shows(&problems(count))
-    );
+    assert!(count > 0 && stage.shows(&warnings(count.to_string())));
+    assert_eq!(views::finding_count(&stage.app.studio), count);
 }
 
 #[test]
-fn the_top_bar_picks_a_project_by_its_title() {
+fn view_as_picks_a_project_by_its_title() {
     let (_scratch, mut stage) = shop();
-    stage.press_text(tr_views!(pick_scopes));
-    stage.app.studio.picker = "bind".to_owned();
+    let whole = format!(tr_delivery!(view_as_fmt), name = tr_delivery!(view_whole));
+    stage.press_text(&whole);
+    stage.frame(vec![Event::Text("bind".into())]);
     stage.press_text(&spaced("Paper·Bindery"));
-    let bindery = project(&stage, "bindery");
-    assert_eq!(stage.app.studio.filter, Filter::only(bindery));
+    let bindery = Subject::Scope(project(&stage, "bindery"));
+    assert_eq!(stage.app.studio.filter.subjects(), &[bindery].into());
 }
 
 #[test]
@@ -302,7 +303,7 @@ fn items_of_many_owners_sit_in_one_folder_for_each_owner() {
     let folder = ([owner.as_str(), "1"].join(":"), 0);
     assert_eq!(all.iter().filter(|row| **row == folder).count(), 2);
     assert!(all.contains(&(spaced("Use·a·press"), 1)));
-    let one = shown(&Filter::only(bindery));
+    let one = shown(&Filter::owned_by(bindery, snapshot));
     assert_eq!(
         one,
         ["shelf", "press"].map(|name| (spaced(&["Use·a·", name].concat()), 0))
@@ -310,47 +311,48 @@ fn items_of_many_owners_sit_in_one_folder_for_each_owner() {
 }
 
 #[test]
-fn another_section_replaces_the_open_item_only_in_the_visual_tab() {
+fn another_place_shows_its_overview_and_back_returns_to_the_open_item() {
     let (_scratch, mut stage) = shop();
     let press = session(&mut stage.app.studio).snapshot.decisions[0]
         .id
         .clone();
-    let glossary = Pos2::new(24.0, 422.0);
-    for (tab, stays) in [(CenterTab::Source, true), (CenterTab::Visual, false)] {
-        select(&mut stage.app.studio, press.clone());
-        stage.app.studio.tab = tab;
-        stage.frame(Vec::new());
-        stage.click(glossary);
-        assert_eq!(stage.app.studio.section, Section::Glossary);
+    for tab in [CenterTab::Source, CenterTab::Visual] {
+        stage.act(Action::Ui(UiEvent::Select(press.clone().into())));
+        stage.act(Action::Tab(tab));
+        let section = stage.app.studio.section;
+        stage.press_text(Place::Instructions.title());
+        assert_eq!(stage.app.studio.section, Section::Skills);
+        assert!(session(&mut stage.app.studio).selected().is_none());
+        stage.act(Action::Back);
+        assert_eq!(stage.app.studio.section, section);
+        assert_eq!(stage.app.studio.shown_tab(), tab);
         let selected = session(&mut stage.app.studio).selected();
-        assert_eq!(selected.is_some(), stays);
+        assert_eq!(selected, Some(&press.clone().into()));
     }
 }
 
 #[test]
-fn following_links_adds_scopes_without_losing_selected_projects() {
+fn following_a_link_out_of_the_view_keeps_the_view_and_says_so() {
     let (_scratch, mut stage) = shop();
     let bakery = project(&stage, "bakery");
-    let bindery = project(&stage, "bindery");
-    let studio = &mut stage.app.studio;
-    studio.filter = Filter::only(bakery.clone());
-    let snapshot = &session(studio).snapshot;
-    let document = snapshot
-        .project(&ProjectId::canonical(&ModuleId::new("shop"), "bindery"))
-        .unwrap()
-        .entity_file
-        .clone()
-        .unwrap();
+    let snapshot = &session(&mut stage.app.studio).snapshot;
+    let view = Filter::owned_by(bakery, snapshot);
+    let bindery = ProjectId::canonical(&ModuleId::new("shop"), "bindery");
+    let document = snapshot.project(&bindery).unwrap().entity_file.clone();
     let premise = snapshot.premises[0].id.clone();
-    let loadout = snapshot.loadouts[0].id.clone();
-    studio.apply(UiEvent::OpenDocument(document));
-    select(studio, premise);
-    assert_eq!(studio.filter.picked, [bakery, bindery].into());
-    assert!(studio.filter.with_global);
-    select(studio, loadout.clone());
-    assert_eq!(studio.filter.picked.len(), 3);
-    assert!(studio.filter.holds(&Scope::Loadout(loadout)));
-    assert!(studio.filter.with_global);
+    let inside = snapshot.visions.iter();
+    let mut inside = inside.filter(|item| item.statement == "bakery-goal");
+    let inside = inside.next().unwrap().id.clone();
+    stage.act(Action::Filter(view.clone()));
+    for (event, is_outside) in [
+        (UiEvent::OpenDocument(document.unwrap()), true),
+        (UiEvent::Select(premise.into()), true),
+        (UiEvent::Select(inside.into()), false),
+    ] {
+        stage.act(Action::Ui(event));
+        assert_eq!(stage.app.studio.filter, view);
+        assert_eq!(stage.shows(tr_delivery!(outside_view)), is_outside);
+    }
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use crate::delivery_why::{guard_facts, status_color};
 use crate::facts::{fact, lazily, masonry, tenets};
 use crate::icons::IconKind;
 use crate::remote::scope_badge;
@@ -10,11 +11,11 @@ use egui::{Color32, RichText, Ui};
 
 const CARD_WIDTH: f32 = 360.0;
 
-fn mode_color(mode: GuardMode, theme: &Theme) -> Color32 {
+fn mode_color(mode: &GuardMode, theme: &Theme) -> Color32 {
     match mode {
         GuardMode::Block => theme.danger,
-        GuardMode::Warn => theme.warn,
-        GuardMode::Audit => theme.accent,
+        GuardMode::Warn | GuardMode::Ratchet => theme.warn,
+        GuardMode::Audit | GuardMode::Custom(_) | GuardMode::Unspecified => theme.accent,
     }
 }
 
@@ -45,8 +46,10 @@ fn guard_card(
             if pill_button(ui, Some(IconKind::Guard), &label, is_open, theme).clicked() {
                 event = Some(UiEvent::Select(id.clone()));
             }
-            let color = mode_color(guard.mode, theme);
-            badge(ui, labels::guard_mode(guard.mode), color, theme);
+            let color = mode_color(&guard.mode, theme);
+            badge(ui, labels::guard_mode(&guard.mode), color, theme);
+            let color = status_color(guard.status, theme);
+            badge(ui, labels::tenet_status(guard.status), color, theme);
             let scope = index.scope(&id, &guard.span.file);
             event = scope_badge(ui, &scope, snapshot, theme).or(event.take());
             let label = tr_remote!(open_source);
@@ -58,6 +61,7 @@ fn guard_card(
         fact(ui, tr!(field_runs_at), &guard.runs_at, theme);
         let check = guard.check.as_deref().unwrap_or_default();
         fact(ui, tr!(field_check), check, theme);
+        guard_facts(ui, guard, theme);
         let served = merged(&guard.serves_tenets, &guard.serves);
         let strained = merged(&guard.tensions_tenets, &guard.tensions);
         tenets(ui, index, (&served, &strained), theme).or(event)
@@ -83,22 +87,22 @@ pub fn guard_overview(
     let index = Index::new(snapshot);
     let guards = snapshot.guards.iter();
     let held: Vec<_> = guards
-        .filter(|item| (filter.keep)(&index.scope(&item.id.clone().into(), &item.span.file)))
+        .filter(|item| filter.holds_entity(&index, &item.id.clone().into(), &item.span.file))
         .collect();
     if held.is_empty() {
         let mut budgets = snapshot.budgets.iter();
-        if !budgets.any(|item| (filter.keep)(&item.scope)) {
+        if !budgets.any(|item| filter.holds(item.file.as_str(), &item.scope)) {
             let (title, hint) = (tr!(no_items), tr!(no_items_hint));
             empty_state(ui, IconKind::Guard, title, hint, theme);
         }
         return None;
     }
     let mut event = None;
-    for mode in [GuardMode::Block, GuardMode::Warn, GuardMode::Audit] {
-        let members: Vec<_> = held.iter().filter(|item| item.mode == mode).collect();
-        if members.is_empty() {
-            continue;
-        }
+    let mut groups = std::collections::BTreeMap::new();
+    for item in held {
+        groups.entry(&item.mode).or_insert_with(Vec::new).push(item);
+    }
+    for (mode, members) in groups {
         let count = Some(members.len());
         section_header(ui, IconKind::Guard, labels::guard_mode(mode), count, theme);
         let chosen = masonry(ui, (members.len(), CARD_WIDTH), |ui, place| {

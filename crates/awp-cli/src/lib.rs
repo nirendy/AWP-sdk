@@ -1,5 +1,6 @@
 mod cli;
 mod commands;
+mod delivery;
 mod import;
 mod input;
 mod lsp;

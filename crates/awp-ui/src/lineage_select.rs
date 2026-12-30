@@ -120,7 +120,7 @@ struct Selection<'a> {
 
 impl Selection<'_> {
     fn keeps(&self, id: &AnyEntityId, file: &awp_core::FileId) -> bool {
-        (self.filter.keep)(&self.index.scope(id, file))
+        self.filter.holds_entity(&self.index, id, file)
     }
 
     fn collect_parents(&mut self) {

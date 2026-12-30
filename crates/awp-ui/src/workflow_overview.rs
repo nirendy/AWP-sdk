@@ -92,7 +92,7 @@ fn shelves<'a>(
     let covered: HashSet<_> = snapshot.workflows.iter().map(|w| &w.span.file).collect();
     for workflow in &snapshot.workflows {
         let scope = index.scope(&workflow.id.clone().into(), &workflow.span.file);
-        if (filter.keep)(&scope) && holds(workflow, search) {
+        if filter.holds(workflow.id.as_str(), &scope) && holds(workflow, search) {
             let group = match format_of(workflow) {
                 Format::Yaml => workflow.group.clone().unwrap_or_default(),
                 _ => String::new(),
@@ -103,7 +103,7 @@ fn shelves<'a>(
     for document in &snapshot.documents {
         let is_listed = document.kind == DocumentKind::WorkflowDoc
             && !covered.contains(&document.id)
-            && (filter.keep)(&document.scope)
+            && filter.holds(document.id.as_str(), &document.scope)
             && document.title.to_lowercase().contains(search);
         if is_listed {
             let key = (document.scope.clone(), String::new());

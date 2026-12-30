@@ -48,6 +48,8 @@ pub(crate) fn rebuild(snapshot: &WorkspaceSnapshot, files: Vec<SourceFile>) -> W
             .cloned()
             .collect(),
         remote_sources: snapshot.remote_sources.clone(),
+        harnesses: snapshot.harnesses.clone(),
+        delivery_observations: snapshot.delivery_observations.clone(),
         ..WorkspaceSnapshot::default()
     })
 }

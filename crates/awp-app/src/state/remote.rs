@@ -70,7 +70,7 @@ impl Studio {
         };
         let is_untouched = self.section == Section::default()
             && session.snapshot.projects.is_empty()
-            && session.open_scope().is_none();
+            && session.is_empty_handed();
         let notice = match result {
             Ok(loaded) => {
                 let Refreshed { diverged, detached } = session.refresh(loaded);
@@ -83,7 +83,6 @@ impl Studio {
             Err(Problem::Failed(detail)) => Some(Notice::SyncFailed(detail)),
             Err(problem) => Some(Notice::SyncFailed(problem.text())),
         };
-        self.filter.retain(&session.snapshot);
         if is_untouched {
             self.land();
         }

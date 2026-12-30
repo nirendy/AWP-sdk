@@ -30,6 +30,7 @@ pub struct EditorOutput {
 pub struct EditorOptions {
     pub kind: HighlightKind,
     pub read_only: bool,
+    pub focus: bool,
 }
 
 fn byte_of(text: &str, chars: usize) -> usize {
@@ -100,7 +101,10 @@ pub fn awp_editor(
     scroll_to_line: Option<usize>,
     theme: &Theme,
 ) -> EditorOutput {
-    let options = EditorOptions::default();
+    let options = EditorOptions {
+        focus: scroll_to_line.is_some(),
+        ..EditorOptions::default()
+    };
     awp_editor_for(
         ui,
         id_salt,
@@ -155,6 +159,8 @@ fn editor_contents(
         let cursor = CCursor::new(CharIndex(line_start(text, line)));
         state.cursor.set_char_range(Some(CCursorRange::one(cursor)));
         state.store(ui.ctx(), id);
+    }
+    if options.focus {
         ui.memory_mut(|memory| memory.request_focus(id));
     }
     let digits = text.lines().count().max(1).ilog10() + 1;

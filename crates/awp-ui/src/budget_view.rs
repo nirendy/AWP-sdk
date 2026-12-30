@@ -71,7 +71,7 @@ pub fn budget_overview(
 ) -> Option<UiEvent> {
     let mut event = None;
     let budgets = snapshot.budgets.iter();
-    for registry in budgets.filter(|item| (filter.keep)(&item.scope)) {
+    for registry in budgets.filter(|item| filter.holds(item.file.as_str(), &item.scope)) {
         event = budget_card(ui, registry, snapshot, theme).or(event);
     }
     event

@@ -11,7 +11,19 @@ use std::{
 };
 
 pub fn load_federated(sources: &[SyncedSource]) -> Result<WorkspaceSnapshot> {
-    let mut seed = WorkspaceSnapshot::default();
+    load_federated_with_delivery(sources, &[], &[])
+}
+
+pub fn load_federated_with_delivery(
+    sources: &[SyncedSource],
+    harnesses: &[HarnessRecord],
+    observations: &[DeliveryObservation],
+) -> Result<WorkspaceSnapshot> {
+    let mut seed = WorkspaceSnapshot {
+        harnesses: harnesses.to_vec(),
+        delivery_observations: observations.to_vec(),
+        ..WorkspaceSnapshot::default()
+    };
     let mut seen = BTreeSet::new();
     for source in sources {
         if !seen.insert(&source.id) {
@@ -76,7 +88,19 @@ impl Intake<'_> {
             })
             .collect();
         for (relative, path) in &files {
-            let Some(Place { owner, document }) = self.places.file(relative) else {
+            let instruction = || {
+                let id = format!("{}{relative}", self.prefix);
+                let declared = seed
+                    .harnesses
+                    .iter()
+                    .any(|h| h.instruction_files.contains(&id));
+                (declared && !relative.ends_with(".awp")).then_some(Place {
+                    owner: Owner::Workspace,
+                    document: Some(DocumentKind::StandingRule),
+                })
+            };
+            let Some(Place { owner, document }) = self.places.file(relative).or_else(instruction)
+            else {
                 continue;
             };
             if matches!(owner, Owner::Adviser(slug) if !seats.contains(slug)) {

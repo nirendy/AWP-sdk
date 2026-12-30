@@ -58,6 +58,10 @@ tenets:
     type: size
     prevents: A step that nobody can finish.
     mode: ratchet
+    status: proposed
+    baseline: limits.yaml
+    review_when: After trial.
+    confidence: 2
     runs_at: [edit, commit]
     check: Count the lines.
     tenets:
@@ -159,10 +163,14 @@ fn records_join_the_lineage_through_aliases_reexports_and_visions() {
             .all(|item| item.symbol != "old-rule")
     );
     let guard = &snapshot.guards[0];
+    assert_eq!(guard.status, PremiseStatus::Proposed);
+    assert_eq!(guard.baseline.as_deref(), Some("limits.yaml"));
+    assert_eq!(guard.review_when.as_deref(), Some("After trial."));
+    assert_eq!(guard.confidence, Some(2));
     assert_eq!(guard.id.as_str(), "garden#guard:step-length");
     assert_eq!(
-        (guard.mode, guard.runs_at.as_str()),
-        (GuardMode::Block, "edit, commit")
+        (&guard.mode, guard.runs_at.as_str()),
+        (&GuardMode::Ratchet, "edit, commit")
     );
     assert_eq!(
         guard.serves,

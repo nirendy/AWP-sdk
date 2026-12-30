@@ -1,0 +1,6 @@
+guards:
+  - id: note-size
+    status: proposed
+    mode: ratchet
+    baseline: note-lengths.txt
+    prevents: Longer notes on each edit.

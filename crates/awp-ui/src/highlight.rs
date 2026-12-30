@@ -22,7 +22,7 @@ const DECLARATIONS: [&str; 12] = [
     "overlay",
 ];
 
-const FIELDS: [&str; 49] = [
+const FIELDS: [&str; 50] = [
     "statement",
     "when_false",
     "priority",
@@ -47,6 +47,7 @@ const FIELDS: [&str; 49] = [
     "prevents",
     "mode",
     "runs_at",
+    "baseline",
     "serves",
     "tensions",
     "title",
@@ -74,7 +75,7 @@ const FIELDS: [&str; 49] = [
     "compiles_to",
 ];
 
-const VALUES: [&str; 27] = [
+const VALUES: [&str; 28] = [
     "all",
     "any",
     "accepted",
@@ -91,6 +92,7 @@ const VALUES: [&str; 27] = [
     "block",
     "warn",
     "audit",
+    "ratchet",
     "prompt",
     "router",
     "reference",

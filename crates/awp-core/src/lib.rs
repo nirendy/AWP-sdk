@@ -2,6 +2,7 @@ mod analysis;
 mod catalog;
 pub use catalog::*;
 mod coverage;
+mod delivery;
 mod diagnostics;
 mod ide;
 mod ids;
@@ -12,6 +13,7 @@ mod snapshot;
 mod span;
 
 pub use analysis::*;
+pub use delivery::*;
 pub use diagnostics::*;
 pub use ide::*;
 pub use ids::*;

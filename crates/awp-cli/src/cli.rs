@@ -33,6 +33,25 @@ enum Command {
         #[command(flatten)]
         view: View,
     },
+    #[command(about = "Show what reaches an agent and why")]
+    Delivery {
+        #[command(flatten)]
+        workspace: Workspace,
+        #[arg(
+            long,
+            value_name = "ID",
+            help = "Profile, loadout, project, adviser or harness"
+        )]
+        receiver: Option<String>,
+        #[arg(
+            long,
+            value_name = "ID",
+            help = "Choose a harness from the workspace manifest"
+        )]
+        harness: Option<String>,
+        #[arg(long, help = "Print JSON")]
+        json: bool,
+    },
     #[command(about = "Fetch every source of a manifest")]
     Sync {
         #[arg(help = "Workspace manifest (.yaml)")]
@@ -166,8 +185,8 @@ impl Source {
 
 pub fn try_run_cli_from_args(args: &[String]) -> Option<Result<()>> {
     match args.get(1)?.as_str() {
-        "check" | "sync" | "compile" | "graph" | "what-if" | "measure" | "refs" | "rename"
-        | "import-external" | "lsp" | "--help" | "-h" | "--version" | "-V" => {
+        "check" | "delivery" | "sync" | "compile" | "graph" | "what-if" | "measure" | "refs"
+        | "rename" | "import-external" | "lsp" | "--help" | "-h" | "--version" | "-V" => {
             Some(run(args, &mut stdout().lock()))
         }
         _ => None,
@@ -190,6 +209,18 @@ fn run(args: &[String], out: &mut impl Write) -> Result<()> {
         Command::Check { workspace, view } => {
             commands::check(workspace.input(), &view.scopes.chosen, view.json, out)
         }
+        Command::Delivery {
+            workspace,
+            receiver,
+            harness,
+            json,
+        } => crate::delivery::print(
+            workspace.input(),
+            receiver.as_deref(),
+            harness.as_deref(),
+            json,
+            out,
+        ),
         Command::Sync { manifest, json } => commands::sync(&manifest, json, out),
         Command::Compile {
             workspace,

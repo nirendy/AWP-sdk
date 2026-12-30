@@ -1,4 +1,4 @@
-use super::facts;
+use super::{facts, inspector::scrolled, tree::listed_count};
 use crate::scope::Filter;
 use crate::session::{Panes, Session};
 use crate::state::{Action, Section};
@@ -7,14 +7,15 @@ use awp_core::{
     WorkflowId, WorkspaceSnapshot,
 };
 use awp_ui::{
-    IconKind, LineageScope, LoadoutScope, Theme, UiEvent, ViewFilter, adviser_overview,
-    budget_overview, decision_overview, decision_view, document_page, empty_state, global_overview,
-    glossary_view, guard_overview, guard_view, lineage_canvas, loadout_overview, loadout_panel,
-    overlay_overview, overlay_view, patch_series_view, project_overview, skill_page, skill_rail,
-    skills_overview, term_view, tr, workflow_catalog, workflow_overview, workflow_view,
-    workflows_in,
+    IconKind, LineageScope, LoadoutScope, NavKey, TREE_ROW, Theme, TreeItem, UiEvent, ViewFilter,
+    adviser_overview, budget_overview, decision_overview, decision_view, document_page,
+    empty_state, global_overview, glossary_view, guard_overview, guard_view, harness_card,
+    harness_overview, labels, lineage_canvas, loadout_overview, loadout_panel, overlay_overview,
+    overlay_view, patch_series_view, pill_button, project_overview, skill_page, skill_rail,
+    skills_overview, term_view, tr, tr_delivery, tree_row, what_if_panel, workflow_catalog,
+    workflow_overview, workflow_view, workflows_in,
 };
-use egui::{ScrollArea, Ui};
+use egui::{Rect, ScrollArea, Ui, Vec2};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum View {
@@ -30,6 +31,7 @@ pub enum View {
     Facts(AnyEntityId),
     Overview(Section),
     Document(FileId),
+    Harness(String),
     Missing,
 }
 
@@ -84,18 +86,35 @@ pub fn visual(
     ui: &mut Ui,
     session: &mut Session,
     (section, filter): (Section, &Filter),
+    keys: &[NavKey],
     theme: &Theme,
     actions: &mut Vec<Action>,
 ) {
-    let keep = |scope: &awp_core::Scope| filter.holds(scope);
+    let keep = |scope: &awp_core::Scope| filter.holds_scope(scope);
     let kept = ViewFilter {
         keep: &keep,
-        focus: &filter.picked,
+        focus: filter.focus(),
+        reach: filter.reach(),
     };
-    let view = match session.document() {
-        Some(document) => View::Document(document.id.clone()),
-        None => view_of(&session.snapshot, session.selected(), (section, filter)),
+    let view = if let Some(document) = session.document() {
+        View::Document(document.id.clone())
+    } else if let Some(harness) = session.opened_harness() {
+        View::Harness(harness.id.clone())
+    } else {
+        view_of(&session.snapshot, session.selected(), (section, filter))
     };
+    let is_overview = session.is_empty_handed();
+    if is_overview && matches!(listed_count(&session.snapshot, section, filter), (0, 1..)) {
+        let (title, hint) = (tr_delivery!(hidden_all), tr_delivery!(hidden_all_hint));
+        empty_state(ui, IconKind::Filter, title, hint, theme);
+        ui.vertical_centered(|ui| {
+            let icon = Some(IconKind::Vision);
+            if pill_button(ui, icon, tr_delivery!(show_all), false, theme).clicked() {
+                actions.push(Action::Filter(Filter::default()));
+            }
+        });
+        return;
+    }
     let event = if let View::Lineage(lineage) = &view {
         let mut state = std::mem::take(&mut session.lineage);
         let falsified = session.falsified.as_ref();
@@ -112,7 +131,10 @@ pub fn visual(
             session.document().map(|document| document.id.as_str()),
         );
         let shown = ScrollArea::vertical().id_salt(salt).auto_shrink(false);
-        let event = shown.show(ui, |ui| page(ui, session, (&view, kept), &mut panes, theme));
+        let event = shown.show(ui, |ui| {
+            ui.scroll_with_delta(scrolled(keys));
+            page(ui, session, (&view, kept), &mut panes, theme)
+        });
         session.panes = panes;
         event.inner
     };
@@ -142,7 +164,11 @@ fn page(
         }
         View::Skill(id) => skill_page(ui, snapshot, id, theme),
         View::Facts(id) => facts::card_for(ui, snapshot, id, theme),
+        View::Overview(Section::WhatIf) => {
+            what_if_panel(ui, snapshot, filter, session.falsified.as_ref(), theme)
+        }
         View::Overview(section) => summary(ui, snapshot, (*section, filter), panes, theme),
+        View::Harness(id) => harness_card(ui, snapshot, snapshot.harness(id)?, theme),
         View::Document(id) => document(ui, snapshot, id, panes, theme),
         View::Lineage(_) | View::Missing => {
             let (title, hint) = (tr!(missing_scope), tr!(missing_scope_hint));
@@ -161,7 +187,11 @@ fn summary(
 ) -> Option<UiEvent> {
     match section {
         Section::Global => global_overview(ui, snapshot, filter, &mut panes.global, theme),
-        Section::Loadouts => loadout_overview(ui, snapshot, filter, &mut panes.loadouts, theme),
+        Section::Loadouts | Section::Profiles => {
+            loadout_overview(ui, snapshot, filter, &mut panes.loadouts, theme)
+        }
+        Section::Harnesses => harness_overview(ui, snapshot, filter, theme),
+        Section::Documents => documents(ui, snapshot, filter, theme),
         Section::Skills => skills_overview(ui, snapshot, filter, &mut panes.skills, theme),
         Section::Advisers => adviser_overview(ui, snapshot, filter, &mut panes.advisers, theme),
         Section::Projects => project_overview(ui, snapshot, filter, &mut panes.projects, theme),
@@ -172,11 +202,57 @@ fn summary(
             let state = (&mut panes.overlays, &mut panes.upstream);
             overlay_overview(ui, snapshot, filter, state, theme)
         }
-        Section::Guards | Section::Tenets => {
+        Section::Guards => {
             let event = guard_overview(ui, snapshot, filter, theme);
             budget_overview(ui, snapshot, filter, theme).or(event)
         }
+        Section::Tenets | Section::WhatIf | Section::Findings | Section::Changes => None,
     }
+}
+
+fn documents(
+    ui: &mut Ui,
+    snapshot: &WorkspaceSnapshot,
+    filter: ViewFilter<'_>,
+    theme: &Theme,
+) -> Option<UiEvent> {
+    let documents = snapshot.documents.iter();
+    let documents = documents.filter(|item| Section::Documents.lists(item));
+    let mut documents: Vec<_> = documents
+        .filter(|item| filter.holds(item.id.as_str(), &item.scope))
+        .collect();
+    documents.sort_by_key(|item| (labels::document_kind(item.kind), &item.id));
+    if documents.is_empty() {
+        let (title, hint) = (tr_delivery!(no_documents), tr_delivery!(no_documents_hint));
+        empty_state(ui, IconKind::Document, title, hint, theme);
+        return None;
+    }
+    let mut event = None;
+    for document in documents {
+        let size = Vec2::new(ui.available_width(), TREE_ROW);
+        let rect = Rect::from_min_size(ui.cursor().min, size);
+        if !ui.is_rect_visible(rect) {
+            ui.allocate_space(size);
+            continue;
+        }
+        let kind = labels::document_kind(document.kind);
+        let item = TreeItem {
+            icon: IconKind::Document,
+            label: &document.title,
+            trailing: Some(kind),
+            depth: 0,
+            is_open: None,
+            is_active: false,
+            is_focused: false,
+            is_strong: true,
+        };
+        let id = ui.make_persistent_id(("document", document.id.as_str()));
+        let row = tree_row(ui, id, item, theme).response;
+        if row.on_hover_text(&document.relative_path).clicked() {
+            event = Some(UiEvent::OpenDocument(document.id.clone()));
+        }
+    }
+    event
 }
 
 fn document(

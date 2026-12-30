@@ -91,6 +91,12 @@ impl Studio {
 
     pub fn shown_entity(&self) -> Option<&AnyEntityId> {
         let session = self.session.as_ref()?;
+        if self.shows_group() {
+            let state = session.panes.groups.get(&self.group_target()?);
+            let picked = state.and_then(|state| state.picked());
+            let picked = picked.and_then(|key| session.entity_named(key));
+            return picked.or_else(|| session.selected());
+        }
         if !(self.lists_rows() && self.section == Section::Tenets) {
             return session.selected();
         }

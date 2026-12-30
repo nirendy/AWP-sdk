@@ -26,6 +26,7 @@ pub fn symbol_kind(kind: SymbolKind) -> &'static str {
         SymbolKind::Profile => tr!(kind_profile),
         SymbolKind::Overlay => tr!(kind_overlay),
         SymbolKind::Project => tr!(kind_project),
+        SymbolKind::Policy => tr_relations!(policy),
         SymbolKind::SoftwarePatch => tr_relations!(software_patch),
         SymbolKind::Adviser => tr!(kind_adviser),
     }
@@ -48,6 +49,7 @@ pub fn symbol_kinds(kind: SymbolKind) -> &'static str {
         SymbolKind::Profile => tr!(profiles),
         SymbolKind::Overlay => tr!(overlays),
         SymbolKind::Project => tr_remote!(scope_projects),
+        SymbolKind::Policy => tr_relations!(policies),
         SymbolKind::SoftwarePatch => tr_relations!(software_patches),
         SymbolKind::Adviser => tr_remote!(scope_advisers),
     }

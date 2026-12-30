@@ -3,7 +3,19 @@ use super::*;
 pub(super) fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]) {
     use SymbolKind::*;
     match kind {
-        Module | Project | Adviser => (&[], &[]),
+        Module | Policy | Adviser => (&[], &[]),
+        Project => (
+            &[],
+            &[
+                "title",
+                "description",
+                "depends_on",
+                "related_to",
+                "repositories",
+                "loadouts",
+                "profiles",
+            ],
+        ),
         Vision => (
             &["statement"],
             &[
@@ -112,7 +124,7 @@ pub(super) fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'
             ],
         ),
         Workflow => (&["step"], &["title", "goal", "use", "from", "terms"]),
-        Loadout => (&["include"], &["use"]),
+        Loadout => (&[], &["include", "use", "policies"]),
         Profile => (&["harness", "include"], &["always_on_budget"]),
         Overlay => (
             &["upstream", "pin", "path", "mode", "compiles_to"],
@@ -177,6 +189,27 @@ impl Parser {
             match key.text.as_str() {
                 "use" | "drop" | "prove" | "from" | "serves" | "tensions" | "include" => {
                     values = self.names(&stops)?;
+                }
+                "depends_on" | "related_to" | "loadouts" | "profiles" | "repositories"
+                | "policies" => {
+                    if self.at(Kind::Colon) {
+                        self.bump();
+                    }
+                    if self.at(Kind::ListOpen) {
+                        self.bump();
+                        while !self.at(Kind::ListClose) {
+                            values.push(if self.at(Kind::Text) {
+                                self.literal()?
+                            } else {
+                                self.symbol(true)?
+                            });
+                        }
+                        self.bump();
+                    } else if self.at(Kind::Text) {
+                        values = self.literals()?;
+                    } else {
+                        values = self.names(&stops)?;
+                    }
                 }
                 "compiles_to" | "bug_premise" => values.push(self.symbol(true)?),
                 "related" | "imports" | "terms" => values = self.names(&stops)?,
@@ -297,6 +330,12 @@ impl Parser {
             && let Some(over) = fields.list("over").first()
         {
             fields.prose.push(over.span.clone());
+        }
+        if kind == SymbolKind::Loadout
+            && fields.list("include").is_empty()
+            && fields.list("policies").is_empty()
+        {
+            return self.fail("Missing include or policies in loadout");
         }
         for &key in required {
             if !fields.values.contains_key(key) {

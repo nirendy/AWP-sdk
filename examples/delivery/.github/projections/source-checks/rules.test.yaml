@@ -1,0 +1,27 @@
+format: projections.rule-tests
+version: 0
+cases:
+  - name: An article cites a reviewed source
+    extraction:
+      protocolVersion: 0
+      schema: architecture/v0
+      entities:
+        - {id: article, kind: article, label: Article}
+        - {id: source, kind: reviewed-source, label: Source}
+      relationships:
+        - {id: cite, kind: cites, from: article, to: source}
+    expect:
+      cite-reviewed-sources: {outcome: pass}
+  - name: An article cites an unreviewed source
+    extraction:
+      protocolVersion: 0
+      schema: architecture/v0
+      entities:
+        - {id: article, kind: article, label: Article}
+        - {id: source, kind: draft, label: Draft}
+      relationships:
+        - {id: cite, kind: cites, from: article, to: source}
+    expect:
+      cite-reviewed-sources:
+        outcome: violation
+        violations: [{from: article, to: source}]

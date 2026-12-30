@@ -179,6 +179,7 @@ entities! {
     Loadout(LoadoutId) => "loadout",
     Profile(ProfileId) => "profile",
     Overlay(OverlayId) => "overlay",
+    Policy(PolicyId) => "policy",
     Project(ProjectId) => "project",
     Adviser(AdviserId) => "adviser",
     SoftwarePatch(SoftwarePatchId) => "software_patch",
@@ -246,4 +247,60 @@ fn validate_canonical(value: &str, kind: SymbolKind) -> Result<(), InvalidId> {
         return Err(error);
     }
     Ok(())
+}
+
+pub(crate) fn resolve_named<'a, T: 'a>(
+    candidates: impl Iterator<Item = &'a T>,
+    canonical: impl Fn(&T) -> &str,
+    module: &str,
+    name: &str,
+) -> Result<&'a T, crate::DiagnosticCode> {
+    let exact = name.contains('#');
+    let (qualified, symbol) = name
+        .rsplit_once('.')
+        .map_or((None, name), |(m, n)| (Some(m), n));
+    let slug = kebab_slug(symbol);
+    let mut found = None;
+    let mut ambiguous = false;
+    for item in candidates {
+        let id = canonical(item);
+        if exact {
+            if id == name {
+                return Ok(item);
+            }
+            continue;
+        }
+        let (owner, kind_slug) = id.split_once('#').unwrap();
+        if qualified.is_some_and(|m| m != owner) || kind_slug.split_once(':').unwrap().1 != slug {
+            continue;
+        }
+        if owner == module || qualified.is_some() {
+            return Ok(item);
+        }
+        ambiguous |= found.replace(item).is_some();
+    }
+    if ambiguous {
+        return Err(crate::DiagnosticCode::DuplicateSymbol {
+            symbol: name.into(),
+        });
+    }
+    found.ok_or_else(|| crate::DiagnosticCode::UnresolvedSymbol {
+        symbol: name.into(),
+    })
+}
+
+impl ProjectId {
+    pub fn resolve<'a>(
+        &self,
+        candidates: impl Iterator<Item = &'a Self>,
+        name: &str,
+    ) -> Option<&'a Self> {
+        resolve_named(
+            candidates,
+            Self::as_str,
+            self.as_str().split_once('#').unwrap().0,
+            name,
+        )
+        .ok()
+    }
 }

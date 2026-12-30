@@ -38,9 +38,9 @@ pub struct DeliveryOutput {
 }
 
 struct Columns {
-    source: Rect,
+    source: Option<Rect>,
     installed: Rect,
-    loaded: Rect,
+    loaded: Option<Rect>,
     tokens: Rect,
     on_demand: Rect,
     item: Rect,
@@ -51,7 +51,8 @@ impl Columns {
         let widths = match row.width() {
             wide if wide > 860.0 => [130.0, 180.0, 110.0, 80.0, 96.0],
             middle if middle > 640.0 => [94.0, 150.0, 82.0, 62.0, 80.0],
-            _ => [74.0, 122.0, 72.0, 54.0, 74.0],
+            small if small > 480.0 => [0.0, 122.0, 72.0, 54.0, 74.0],
+            _ => [0.0, 84.0, 0.0, 50.0, 74.0],
         };
         let mut right = row.right() - 10.0;
         let mut next = |width: f32| {
@@ -65,9 +66,9 @@ impl Columns {
         let [source, installed, loaded, tokens, on_demand] = widths;
         let on_demand = next(on_demand);
         let tokens = next(tokens);
-        let loaded = next(loaded);
+        let loaded = (loaded > 0.0).then(|| next(loaded));
         let installed = next(installed);
-        let source = next(source);
+        let source = (source > 0.0).then(|| next(source));
         Self {
             source,
             installed,
@@ -137,18 +138,20 @@ fn mark(ui: &Ui, rect: Rect, (icon, text, color): (IconKind, &str, Color32)) -> 
 
 fn installed(ui: &Ui, rect: Rect, item: &DeliveryItem, theme: &Theme) {
     let mut rest = rect;
-    if let Some(revision) = &item.installed_rev {
+    let status = status_mark(item.status, theme);
+    let has_room = status.is_none() || rect.width() > 100.0;
+    if let Some(revision) = item.installed_rev.as_ref().filter(|_| has_room) {
         let galley = elided(
             ui.painter(),
             short(revision),
             FontId::monospace(11.5),
             theme.text,
-            rect.width() * 0.5,
+            rect.width() * if status.is_some() { 0.5 } else { 1.0 },
         );
         *rest.left_mut() += galley.size().x + 8.0;
         paint_left(ui.painter(), rect.left_center(), galley);
     }
-    if let Some(found) = status_mark(item.status, theme) {
+    if let Some(found) = status {
         mark(ui, rest, found);
     } else if item.installed_rev.is_none() {
         cell(ui, rect, tr_delivery!(unknown), theme.text_faint, false);
@@ -198,19 +201,17 @@ fn item_cells(ui: &Ui, row: Rect, left: f32, item: &DeliveryItem, theme: &Theme)
         *name.left_mut() += mark(ui, name, over) + 8.0;
     }
     let patched = is_patched.then(|| patch_mark(ui, name, item.skill_patches.len(), theme));
-    match &item.source_rev {
-        Some(revision) => cell(ui, columns.source, short(revision), theme.text_dim, true),
-        None => cell(
-            ui,
-            columns.source,
-            tr_delivery!(unknown),
-            theme.text_faint,
-            false,
-        ),
+    if let Some(source) = columns.source {
+        match &item.source_rev {
+            Some(revision) => cell(ui, source, short(revision), theme.text_dim, true),
+            None => cell(ui, source, tr_delivery!(unknown), theme.text_faint, false),
+        }
     }
     installed(ui, columns.installed, item, theme);
-    let (loaded, color) = loaded_name(item.loaded_state, theme);
-    cell(ui, columns.loaded, loaded, color, false);
+    if let Some(place) = columns.loaded {
+        let (loaded, color) = loaded_name(item.loaded_state, theme);
+        cell(ui, place, loaded, color, false);
+    }
     number(ui, columns.tokens, item.owned_tokens, theme);
     number(ui, columns.on_demand, item.on_demand_tokens, theme);
     patched
@@ -307,12 +308,14 @@ fn header(ui: &mut Ui, theme: &Theme) {
     let mut item = columns.item;
     *item.left_mut() += 24.0;
     for (place, text) in [
-        (item, tr_delivery!(item)),
+        (Some(item), tr_delivery!(item)),
         (columns.source, tr_delivery!(source)),
-        (columns.installed, tr_delivery!(installed)),
+        (Some(columns.installed), tr_delivery!(installed)),
         (columns.loaded, tr_delivery!(loaded)),
     ] {
-        cell(ui, place, text, theme.text_faint, false);
+        if let Some(place) = place {
+            cell(ui, place, text, theme.text_faint, false);
+        }
     }
     for (place, text) in [
         (columns.tokens, tr_delivery!(tokens)),

@@ -4,6 +4,7 @@ use awp_core::{
     AnyEntityId, DiffLine, GlossaryUsage, InstructionSurface, OverlapRuling, RelationIndex, Span,
     SurfaceFinding, SurfaceReport, WorkspaceSnapshot,
 };
+use awp_workspace::ProjectGraph;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Default)]
@@ -11,6 +12,7 @@ pub struct Insights {
     pub findings: Vec<Finding>,
     pub surfaces: SurfaceReport,
     pub relations: RelationIndex,
+    pub graph: ProjectGraph,
 }
 
 impl Insights {
@@ -19,6 +21,7 @@ impl Insights {
             findings: delivery_findings(snapshot),
             surfaces: awp_workspace::analyze_surfaces(snapshot),
             relations: awp_workspace::relation_index(snapshot),
+            graph: awp_workspace::project_graph(snapshot),
         }
     }
 }

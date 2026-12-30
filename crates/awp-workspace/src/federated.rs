@@ -1,6 +1,6 @@
 use crate::{
     layout::{Owner, PROFILE, Place, Places},
-    load::{build, directory, posix, utf8, walk},
+    load::{build, directory, posix, utf8, visited},
 };
 use anyhow::{Context, Result, bail};
 use awp_core::*;
@@ -38,6 +38,53 @@ pub fn load_configured(
         delivery_observations: observations.to_vec(),
         ..WorkspaceSnapshot::default()
     };
+    read_sources(sources, &mut seed, &mut |_, _, _| {})?;
+    Ok(build(seed))
+}
+
+#[derive(Debug, Clone)]
+pub struct SkippedPath {
+    pub source: SourceId,
+    pub path: PathBuf,
+    pub reason: SkipReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipReason {
+    IgnoredDirectory,
+    LinkOrSpecialFile,
+    OutsideLayout,
+    InvalidUtf8,
+    MissingAdviserProfile,
+    InvalidOwner,
+}
+
+pub fn inspect_sources(
+    sources: &[SyncedSource],
+    harnesses: &[HarnessRecord],
+    surfaces: &[InstructionSurface],
+) -> Result<Vec<SkippedPath>> {
+    let mut seed = WorkspaceSnapshot {
+        harnesses: harnesses.to_vec(),
+        surfaces: surfaces.to_vec(),
+        ..Default::default()
+    };
+    let mut skipped = Vec::new();
+    read_sources(sources, &mut seed, &mut |source, path, reason| {
+        skipped.push(SkippedPath {
+            source: source.clone(),
+            path: path.into(),
+            reason,
+        })
+    })?;
+    Ok(skipped)
+}
+
+fn read_sources(
+    sources: &[SyncedSource],
+    seed: &mut WorkspaceSnapshot,
+    skip: &mut impl FnMut(&SourceId, &str, SkipReason),
+) -> Result<()> {
     let mut seen = BTreeSet::new();
     for source in sources {
         if !seen.insert(&source.id) {
@@ -62,9 +109,9 @@ pub fn load_configured(
             places: Places::new(&source.layout)?,
             owners: Owners::new(&source.id),
         }
-        .read(root, &mut seed)?;
+        .read(root, seed, |path, reason| skip(&source.id, path, reason))?;
     }
-    Ok(build(seed))
+    Ok(())
 }
 
 fn awaits_first_sync(source: &SyncedSource) -> bool {
@@ -81,15 +128,26 @@ struct Intake<'a> {
 }
 
 impl Intake<'_> {
-    fn read(mut self, root: PathBuf, seed: &mut WorkspaceSnapshot) -> Result<()> {
+    fn read(
+        mut self,
+        root: PathBuf,
+        seed: &mut WorkspaceSnapshot,
+        mut skip: impl FnMut(&str, SkipReason),
+    ) -> Result<()> {
         let mut files = Vec::new();
-        for entry in walk(&root) {
+        let mut entries = walkdir::WalkDir::new(&root).sort_by_file_name().into_iter();
+        while let Some(entry) = entries.next() {
             let entry = entry?;
             let relative = posix(entry.path().strip_prefix(&root)?)?;
-            if entry.file_type().is_dir() {
+            if !visited(&entry) {
+                entries.skip_current_dir();
+                skip(&relative, SkipReason::IgnoredDirectory);
+            } else if entry.file_type().is_dir() {
                 self.folder(&relative, seed)?;
             } else if entry.file_type().is_file() {
                 files.push((relative, entry.into_path()));
+            } else {
+                skip(&relative, SkipReason::LinkOrSpecialFile);
             }
         }
         let seats: BTreeSet<_> = files
@@ -119,15 +177,18 @@ impl Intake<'_> {
             };
             let Some(Place { owner, document }) = self.places.file(relative).or_else(instruction)
             else {
+                skip(relative, SkipReason::OutsideLayout);
                 continue;
             };
             if matches!(owner, Owner::Adviser(slug) if !seats.contains(slug)) {
+                skip(relative, SkipReason::MissingAdviserProfile);
                 continue;
             }
             let id = self.file_id(relative)?;
             let path = utf8(path)?;
             let bytes = fs::read(path).with_context(|| format!("Cannot read {path}"))?;
             let Ok(content) = String::from_utf8(bytes) else {
+                skip(relative, SkipReason::InvalidUtf8);
                 seed.diagnostics.push(Diagnostic {
                     severity: DiagnosticSeverity::Warning,
                     code: DiagnosticCode::SyntaxError {
@@ -145,6 +206,7 @@ impl Intake<'_> {
                 self.register(owner, relative, seed)?;
             }
             let Some(scope) = self.owners.scope(owner) else {
+                skip(relative, SkipReason::InvalidOwner);
                 continue;
             };
             if let Some(kind) = document {
@@ -188,6 +250,8 @@ impl Intake<'_> {
                 if !seed.projects.iter().any(|p| p.id == id) =>
             {
                 seed.projects.push(Project {
+                    depends_on: Vec::new(),
+                    related_to: Vec::new(),
                     description: Default::default(),
                     category: Default::default(),
                     status: Default::default(),
@@ -214,6 +278,7 @@ impl Intake<'_> {
                 })
             }
             (Owner::Loadout(slug), Some(Scope::Loadout(id))) => seed.loadouts.push(Loadout {
+                policies: Vec::new(),
                 id,
                 symbol: slug.to_owned(),
                 module: self.owners.module.clone(),

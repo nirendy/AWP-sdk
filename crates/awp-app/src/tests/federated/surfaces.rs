@@ -55,6 +55,7 @@ impl Stage {
     fn list_surfaces(&mut self) {
         self.size = Vec2::new(1440.0, 900.0);
         self.act(Action::Section(Section::Surfaces));
+        self.act(Action::Tab(CenterTab::Visual));
         self.act(Action::Focus(Pane::Workbench));
         self.frame(Vec::new());
     }
@@ -190,6 +191,7 @@ fn a_late_review_and_a_doubted_bug_join_the_findings_of_the_view_they_concern() 
     stage.act(Action::Ui(UiEvent::Falsify(Some(bug))));
     assert_eq!(stage.on("2027-01-01"), early + 1);
     stage.act(Action::Section(Section::SoftwarePatches));
+    stage.act(Action::Tab(CenterTab::Visual));
     assert!(stage.shows(tr_relations!(ready_to_retire)));
     assert!(stage.shows(tr_relations!(retire_what_if)));
 }
@@ -266,6 +268,7 @@ fn a_patch_declared_in_the_workspace_file_opens_its_details_from_every_list() {
     opens_details(&mut stage);
 
     stage.act(Action::Section(Section::SoftwarePatches));
+    stage.act(Action::Tab(CenterTab::Visual));
     stage.press_text("Quiet");
     opens_details(&mut stage);
 }

@@ -128,6 +128,7 @@ fn stage_chart(steps: &[&WorkflowStep], edges: &[Edge<'_>], theme: &Theme) -> Ch
         to: edge.to,
         color: edge_color(edge.kind, theme),
         is_dashed: matches!(edge.kind, "optional" | "loop-back" | "retry"),
+        is_mutual: false,
         label: edge.text(),
     });
     Chart {

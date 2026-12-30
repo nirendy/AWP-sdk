@@ -140,7 +140,8 @@ impl Studio {
         };
     }
 
-    pub(super) fn poll_preview(&mut self) {
+    pub(super) fn poll_preview(&mut self, ctx: &egui::Context) {
+        self.poll_impacts();
         let Some(result) = self.preparing.as_ref().and_then(Task::poll) else {
             return;
         };
@@ -148,7 +149,10 @@ impl Studio {
         self.publish.preparing = false;
         let result = result.unwrap_or_else(|Stopped| Err(tr_remote!(worker_stopped).to_owned()));
         match result {
-            Ok(previews) => self.publish.previews = previews,
+            Ok(previews) => {
+                self.publish.previews = previews;
+                self.weigh_drafts(ctx);
+            }
             Err(detail) => {
                 self.publish = PublishModalState::default();
                 self.notice = Some(Notice::PreviewFailed(detail));
@@ -160,6 +164,7 @@ impl Studio {
         match action {
             PublishAction::Close => {
                 self.preparing = None;
+                self.weighing = None;
                 self.publish = PublishModalState::default();
             }
             PublishAction::Confirm { source_id, message } => {

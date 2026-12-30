@@ -40,6 +40,13 @@ impl Resolver<'_> {
             path.push(id.to_string());
             self.guards(&Scope::Loadout(id.clone()), &path);
             self.add_ons(&loadout.add_ons, &path);
+            for policy in loadout
+                .policies
+                .iter()
+                .filter_map(|id| self.snapshot.policy(id))
+            {
+                self.policy(policy, &path);
+            }
             for skill in &loadout.skills {
                 self.skill(skill, Some(id), &path);
             }
@@ -55,6 +62,30 @@ impl Resolver<'_> {
                     .rev()
                     .map(|id| (id, path.clone())),
             );
+        }
+    }
+
+    fn policy(&mut self, projection: &PolicyProjection, parent: &[String]) {
+        let path = branch(parent, projection.id.as_str());
+        let file = self.snapshot.file(&projection.rules_file);
+        for rule in &projection.rules {
+            let id = format!("{}/{}", projection.id, rule.id);
+            let location = file.map(|f| {
+                let range = f
+                    .content
+                    .find(&rule.id)
+                    .map_or(0..0, |start| start..start + rule.id.len());
+                span(f, range)
+            });
+            if rule.status.approval_group() != ApprovalGroup::InForce {
+                self.omit(&id, "Policy rule is not approved", location.as_ref(), &path);
+                continue;
+            }
+            let mut item = Item::new(&id, DeliveryKind::Policy, location.as_ref());
+            item.name = &rule.description;
+            item.text(&rule.description);
+            item.owned = Some(awp_lang::estimate_tokens(&rule.description) as u64);
+            self.add(item, &path);
         }
     }
 

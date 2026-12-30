@@ -1,6 +1,6 @@
 use awp_core::{
-    AnyEntityId, DeliveryReceiver, FileId, OverlapRuling, PremiseId, QuickFix, Scope, Span,
-    SurfaceFinding, SymbolKind,
+    AnyEntityId, DeliveryReceiver, FileId, NavigationTarget, OverlapRuling, PremiseId, QuickFix,
+    Scope, Span, SurfaceFinding, SymbolKind,
 };
 
 mod base_view;
@@ -20,10 +20,12 @@ mod en;
 mod en_delivery;
 mod en_relations;
 mod en_remote;
+mod en_studio;
 mod en_views;
 mod facts;
 mod glossary_map;
 mod glossary_view;
+mod group_page;
 mod grouping;
 mod guard_view;
 mod highlight;
@@ -43,17 +45,26 @@ mod overlay_view;
 mod overviews;
 mod page_views;
 mod patch_view;
+mod policies_view;
+mod project_map;
+mod projects_table;
 mod publish;
+mod publish_impact;
 mod reasons_view;
 mod record;
 mod relations_view;
 mod remote;
 mod responsibility;
 mod scope_cards;
+mod search_view;
+mod settings_view;
 mod software_view;
+mod sources_view;
 mod standing;
+mod studio_parts;
 mod surface_compare;
 mod surfaces_view;
+mod tab_strip;
 mod theme;
 mod tiles;
 mod tree_row;
@@ -80,6 +91,7 @@ pub use delivery_why::{
 pub use editor::{EditorOptions, EditorOutput, awp_editor, awp_editor_for, skill_preview};
 pub use facts::{lazily, masonry};
 pub use glossary_view::{GlossaryFilter, GlossaryState, avoid_hits, glossary_view, term_view};
+pub use group_page::{GroupData, GroupPage, GroupRow, GroupState, group_page};
 pub use guard_view::{guard_overview, guard_view};
 pub use highlight::{HighlightKind, highlight_kind_for_path};
 pub use icons::{IconKind, icon_button, paint_icon};
@@ -97,18 +109,30 @@ pub use overviews::{
     skills_overview, workflows_in,
 };
 pub use page_views::{document_page, skill_page};
+pub use policies_view::{policy_card, policy_links, policy_overview};
+pub use project_map::{LinkKind, ProjectLink};
+pub use projects_table::{Organize, Personal, ProjectRow, ProjectsPage, ProjectsState};
 pub use publish::{PublishAction, PublishModalState, diff_viewer, publish_modal};
+pub use publish_impact::{Impact, TokenImpact};
 pub use reasons_view::{ReasonSort, ReasonsState, reason_modes, reasons_overview};
 pub use relations_view::{RelationLine, RelationLink, relation_lines, relation_list};
 pub use remote::{lock_badge, remote_status_pill, scope_badge};
 pub use scope_cards::{AdviserGroup, adviser_card, project_card};
+pub use search_view::{Found, FoundFile, FoundLine, SearchPage, SearchState, search_view};
+pub use settings_view::{
+    OutputChoice, Setting, SettingsAction, SettingsPage, TEXT_SIZES, ValueSource, settings_view,
+};
 pub use software_view::{Retiring, retirement_reason, software_patch_card, software_patches_view};
+pub use sources_view::{
+    SkippedRow, SourceRow, SourcesAction, SourcesData, SourcesPage, sources_view,
+};
 pub use standing::Standing;
 pub use surface_compare::{is_about, is_rulable};
 pub use surfaces_view::{
     Surfaces, SurfacesPage, SurfacesState, finding_name, surface_facts, surface_source,
     surfaces_view,
 };
+pub use tab_strip::{TabAction, TabLabel, tab_strip};
 pub use theme::{
     SyntaxPalette, Theme, ThemeKind, apply_theme, configure_fonts, cr, lerp_color, lighten,
     paint_backdrop, theme_for, vgradient, with_alpha,
@@ -152,6 +176,8 @@ pub enum UiEvent {
     },
     OpenFinding(SurfaceFinding),
     Rule(OverlapRuling),
+    Open(NavigationTarget),
+    Organize(Organize),
 }
 
 #[cfg(test)]

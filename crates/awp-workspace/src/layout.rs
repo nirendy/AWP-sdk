@@ -9,7 +9,12 @@ pub(crate) const PROJECT_WORKFLOW: &str = "workflow.json";
 pub(crate) const CATALOG_ADVISERS: &str = "advisers.json";
 pub(crate) const CATALOG_POLICY: &str = "policy.json";
 pub(crate) const CATALOG_HOSTS: &str = "fleet-hosts.json";
-pub(crate) const LOADOUT_MANIFEST: &str = ".awp/loadout.json";
+pub(crate) fn is_loadout_manifest(path: &str) -> bool {
+    matches!(
+        path.rsplit('/').next(),
+        Some("loadout.json" | "loadout.yaml" | "loadout.yml")
+    )
+}
 pub(crate) const CATALOG_INDEX: &str = "catalog.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +90,7 @@ impl Places {
                     document: None,
                 });
         }
-        if crate::vault::is_patch_file(path.as_ref()) {
+        if crate::vault::is_patch_file(path.as_ref()) || crate::ingest::is_policy(path) {
             let owner =
                 owned(&self.projects, path).map_or(Owner::Global, |(slug, _)| Owner::Project(slug));
             return Some(Place {
@@ -179,7 +184,9 @@ impl Places {
     fn loadout<'a>(&self, path: &'a str) -> Option<Place<'a>> {
         let (slug, rest) = owned(&self.loadouts, path)?;
         let document = match rest {
-            LOADOUT_MANIFEST => None,
+            _ if is_loadout_manifest(rest) && !rest.trim_start_matches(".awp/").contains('/') => {
+                None
+            }
             "patches/index.json" => Some(DocumentKind::PatchSeries),
             "patches/checks.json" => Some(DocumentKind::Verification),
             _ if rest.starts_with("patches/") && rest.ends_with(".patch") => {

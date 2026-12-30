@@ -3,7 +3,7 @@ use super::{
     read,
     shelf::{Shelf, members, members_of},
 };
-use crate::{layout::LOADOUT_MANIFEST, position::span, safe_path::SKILL};
+use crate::{layout::is_loadout_manifest, position::span, safe_path::SKILL};
 use awp_core::*;
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Composer<'a> {
     pub catalog: &'a Catalog<'a>,
     pub manifests: &'a BTreeMap<LoadoutId, &'a SourceFile>,
+    pub policies: &'a [PolicyProjection],
     pub skills: &'a [Skill],
 }
 
@@ -22,15 +23,16 @@ pub(super) struct Composed {
 
 struct Parts {
     nested: Vec<LoadoutId>,
+    policies: Vec<PolicyId>,
     add_ons: Vec<String>,
     skills: Vec<SkillId>,
 }
 
 pub(super) fn manifest<'a>(files: &[&'a SourceFile]) -> Option<&'a SourceFile> {
-    files.iter().copied().find(|file| {
-        let folder = file.id.as_str().strip_suffix(LOADOUT_MANIFEST);
-        folder.is_some_and(|folder| folder.ends_with('/'))
-    })
+    files
+        .iter()
+        .copied()
+        .find(|file| is_loadout_manifest(file.id.as_str()))
 }
 
 impl<'a> Composer<'a> {
@@ -50,6 +52,7 @@ impl<'a> Composer<'a> {
             };
             loadout.nested_loadouts = parts.nested;
             loadout.add_ons = parts.add_ons;
+            loadout.policies = parts.policies;
             for id in parts.skills {
                 if !loadout.skills.contains(&id) {
                     loadout.skills.push(id);
@@ -62,7 +65,11 @@ impl<'a> Composer<'a> {
 
     fn parts(&self, loadout: &Loadout, shelf: &mut Shelf<'_>) -> Option<Parts> {
         let source = self.manifests.get(&loadout.id)?;
-        let value = read::json(source, &mut shelf.diagnostics)?;
+        let value = if source.id.as_str().ends_with(".json") {
+            read::json(source, &mut shelf.diagnostics)?
+        } else {
+            read::yaml(source, &mut shelf.diagnostics)?
+        };
         let about = value.get("loadout").unwrap_or(&value);
         let from = members_start(source);
         let mut add_ons: Vec<String> = Vec::new();
@@ -71,7 +78,22 @@ impl<'a> Composer<'a> {
                 add_ons.push(add_on.to_owned());
             }
         }
+        let mut policies = Vec::new();
+        for name in read::strings(about, "policies") {
+            let range = read::quoted(&source.content, 0, &name).unwrap_or_default();
+            match resolve_policy(self.policies, &loadout.module, &name) {
+                Ok(id) => {
+                    shelf.references.push(SymbolReference {
+                        symbol_id: id.clone().into(),
+                        span: span(source, range),
+                    });
+                    policies.push(id);
+                }
+                Err(code) => shelf.diagnostics.push(read::warning(source, range, code)),
+            }
+        }
         Some(Parts {
+            policies,
             nested: shelf.bind(source, &loadout.module, from, &members(about)),
             skills: add_ons
                 .iter()

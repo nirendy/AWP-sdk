@@ -26,6 +26,12 @@ pub fn keywords() -> &'static [&'static str] {
         "scope",
         "global",
         "project",
+        "depends_on",
+        "related_to",
+        "loadouts",
+        "profiles",
+        "repositories",
+        "policies",
         "repo",
         "bug_premise",
         "summary",
@@ -338,7 +344,8 @@ impl Parser {
             SymbolKind::Vision => VisionId::canonical(module, &name.text).into(),
             SymbolKind::Decision => DecisionId::canonical(module, &name.text).into(),
             SymbolKind::SoftwarePatch => SoftwarePatchId::canonical(module, &name.text).into(),
-            SymbolKind::Project | SymbolKind::Adviser => {
+            SymbolKind::Project => ProjectId::canonical(module, &name.text).into(),
+            SymbolKind::Policy | SymbolKind::Adviser => {
                 return self.fail(format!("{kind} declarations must be imported"));
             }
             SymbolKind::Premise => {

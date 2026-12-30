@@ -8,6 +8,8 @@ pub(crate) enum Kind {
     Open,
     Close,
     Colon,
+    ListOpen,
+    ListClose,
     Arrow,
     End,
 }
@@ -63,6 +65,8 @@ pub(crate) fn lex(file: &SourceFile) -> (Vec<Token>, Vec<Diagnostic>) {
             '{' => Kind::Open,
             '}' => Kind::Close,
             ':' => Kind::Colon,
+            '[' => Kind::ListOpen,
+            ']' => Kind::ListClose,
             '-' if scanner.rest().starts_with('>') => {
                 scanner.advance('>');
                 Kind::Arrow

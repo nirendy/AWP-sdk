@@ -46,14 +46,14 @@ pub fn sidebar(
             Some(Step::Into(key)) => {
                 let entered = rows().find(|row| row.stop.key == key);
                 match entered.map(|row| &row.target) {
-                    Some(Target::Place(place)) if *place == studio.section.place() => {
+                    Some(Target::Place(place)) if *place == studio.browsed().place() => {
                         studio.sidebar.put(section_key(place.sections()[0]));
                     }
                     Some(Target::Place(place)) => actions.push(Action::Place(*place)),
                     _ => {}
                 }
             }
-            Some(Step::Out) => studio.sidebar.put(place_key(studio.section.place())),
+            Some(Step::Out) => studio.sidebar.put(place_key(studio.browsed().place())),
             Some(Step::Peek) => studio.peek = !studio.peek,
             Some(Step::Escape) if studio.peek => studio.peek = false,
             Some(Step::Escape) if studio.layout.showing(Pane::Sidebar) == Showing::Drawer => {
@@ -72,6 +72,7 @@ pub fn sidebar(
     ui.spacing_mut().item_spacing.y = 1.0;
     let label = RichText::new(tr_delivery!(places)).size(11.0);
     ui.label(label.color(theme.text_faint));
+    let place = studio.browsed().place();
     let mut draw = |ui: &mut Ui, row: &mut Row| {
         let is_here = studio.sidebar.is_at(&row.stop.key);
         let size = Vec2::new(ui.available_width(), TREE_ROW);
@@ -106,6 +107,7 @@ pub fn sidebar(
         } else if response.clicked() {
             studio.pane = Pane::Sidebar;
             open(row, false, &mut folds, actions);
+            actions.extend(response.double_clicked().then_some(Action::Keep));
             studio.sidebar.put(row.stop.key.clone());
         }
     };
@@ -114,7 +116,6 @@ pub fn sidebar(
     }
     ui.add_space(4.0);
     ui.separator();
-    let place = studio.section.place();
     if lines.is_empty() {
         empty_state(ui, place.icon(), place.title(), place.question(), theme);
     }
@@ -186,6 +187,7 @@ fn open(row: &Row, moves: bool, folds: &mut Vec<(String, bool)>, actions: &mut V
         true => Action::Focus(Pane::Workbench),
         false => Action::CloseDrawer,
     });
+    actions.extend(moves.then_some(Action::Keep));
 }
 
 pub fn empty_workspace(ui: &mut Ui, is_federated: bool, is_syncing: bool, theme: &Theme) {

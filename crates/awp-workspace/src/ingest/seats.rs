@@ -78,11 +78,31 @@ pub(super) fn project(project: &mut Project, folder: &Folder<'_>, shelf: &mut Sh
     project.description = field("description").unwrap_or_default();
     project.category = field("project_category");
     project.status = field("status");
-    project.repositories = read::strings(&front, "repositories");
-    project.overview_file = folder
+    let overview = folder
         .documents(DocumentKind::Overview)
-        .find(|f| read::file_name(&f.id) == "overview.md")
-        .map(|f| f.id.clone());
+        .find(|f| read::file_name(&f.id) == "overview.md");
+    project.overview_file = overview.map(|f| f.id.clone());
+    let extra = overview
+        .and_then(|file| {
+            read::yaml_slice(
+                file,
+                Markdown::split(&file.content).front?,
+                &mut shelf.diagnostics,
+            )
+        })
+        .unwrap_or_default();
+    let links = |key| {
+        let mut values = read::strings(&front, key);
+        for value in read::strings(&extra, key) {
+            if !values.contains(&value) {
+                values.push(value);
+            }
+        }
+        values
+    };
+    project.depends_on = links("depends_on");
+    project.related_to = links("related_to");
+    project.repositories = links("repositories");
     project.has_decisions = folder.documents(DocumentKind::Decision).next().is_some();
     project.has_specs = folder
         .documents(DocumentKind::ProjectSpec)
@@ -94,6 +114,7 @@ pub(super) fn project(project: &mut Project, folder: &Folder<'_>, shelf: &mut Sh
         .map(Into::into)
         .collect();
     project.name = read::text(&front, &["title"])
+        .or_else(|| read::text(&extra, &["title"]))
         .or_else(|| {
             bindings
                 .get("project")
@@ -121,6 +142,7 @@ pub(super) fn project(project: &mut Project, folder: &Folder<'_>, shelf: &mut Sh
     project.has_guards = folder.has_records("guards");
     project.has_budgets = folder.documents(DocumentKind::Budget).next().is_some();
     if let Some(source) = entity
+        .or(overview)
         .or(manifest)
         .or(adapter)
         .or(folder.files.first().copied())

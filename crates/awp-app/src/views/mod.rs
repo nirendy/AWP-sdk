@@ -2,6 +2,7 @@ mod changes;
 mod facts;
 mod finding_groups;
 mod findings;
+mod group;
 mod inspector;
 mod menu;
 mod peek;
@@ -9,12 +10,12 @@ mod rows;
 mod sidebar;
 mod status_bar;
 mod title_bar;
+mod tools;
 mod tree;
 mod view_as;
 mod visual;
 mod workbench;
 
-#[cfg(test)]
 pub use finding_groups::SurfaceFilter;
 pub use findings::{finding_count, finding_event};
 pub use inspector::{inspector, use_at_cursor};

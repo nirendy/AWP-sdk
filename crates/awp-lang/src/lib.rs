@@ -6,6 +6,7 @@ mod glossary;
 mod graph;
 mod lexer;
 mod parser;
+mod project;
 mod rating;
 mod resolve;
 

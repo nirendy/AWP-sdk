@@ -33,6 +33,7 @@ pub(crate) struct Line {
     pub to: usize,
     pub color: Color32,
     pub is_dashed: bool,
+    pub is_mutual: bool,
     pub label: String,
 }
 
@@ -299,6 +300,10 @@ fn paint_line(
         let bend = Vec2::new(((end.x - start.x) * 0.5).max(20.0), 0.0);
         [start, start + bend, end - bend, end]
     };
+    let points = match line.is_mutual && !is_back {
+        true => points.map(|point| point - Vec2::new(0.0, NODE.y * 0.3)),
+        false => points,
+    };
     let stroke = Stroke::new(1.6_f32, with_alpha(line.color, fade));
     let curve = CubicBezierShape::from_points_stroke(points, false, Color32::TRANSPARENT, stroke);
     let middle = curve.sample(0.5);
@@ -307,6 +312,9 @@ fn paint_line(
         painter.extend(Shape::dashed_line(&path, stroke, 6.0, 4.0));
     } else {
         painter.add(curve);
+    }
+    if line.is_mutual {
+        return middle;
     }
     let tip = points[3];
     let back = (points[2] - tip).normalized();

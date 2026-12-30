@@ -259,8 +259,27 @@ fn print_omissions<'a>(
     Ok(())
 }
 
-pub(crate) fn compile(input: Input, dir: &Path, out: &mut impl Write) -> Result<()> {
-    let snapshot = compilable(input, out)?;
+pub(crate) fn compile(
+    input: Input,
+    dir: Option<&Path>,
+    target: Option<&str>,
+    check: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let (snapshot, manifest) = input.load_with_manifest()?;
+    if snapshot.stats.error_count > 0 {
+        print_diagnostics(&snapshot, out)?;
+    }
+    let resolved;
+    let dir = if let Some(dir) = dir {
+        dir
+    } else {
+        resolved = awp_remote::resolve_compile_target(&snapshot, manifest.as_ref(), target)?;
+        &resolved
+    };
+    if check {
+        return drift(&snapshot, dir, out);
+    }
     let report = compile_to_dir(&snapshot, dir)?;
     print_omissions(omissions(&snapshot, None), &mut std::io::stderr().lock())?;
     for path in report.written {
@@ -269,8 +288,8 @@ pub(crate) fn compile(input: Input, dir: &Path, out: &mut impl Write) -> Result<
     Ok(())
 }
 
-pub(crate) fn drift(input: Input, dir: &Path, out: &mut impl Write) -> Result<()> {
-    let report = check_drift(&compilable(input, out)?, dir)?;
+fn drift(snapshot: &WorkspaceSnapshot, dir: &Path, out: &mut impl Write) -> Result<()> {
+    let report = check_drift(snapshot, dir)?;
     for entry in &report.entries {
         let state = match entry.state {
             DriftState::Missing => "missing",
@@ -437,14 +456,6 @@ pub(crate) fn rename(
     save_files(&renamed, &files)?;
     writeln!(out, "Files changed: {}", files.len())?;
     Ok(())
-}
-
-fn compilable(input: Input, out: &mut impl Write) -> Result<WorkspaceSnapshot> {
-    let snapshot = input.load()?;
-    if snapshot.stats.error_count > 0 {
-        print_diagnostics(&snapshot, out)?;
-    }
-    Ok(snapshot)
 }
 
 pub(crate) fn single<'a>(

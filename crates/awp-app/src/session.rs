@@ -1,13 +1,14 @@
 use crate::loading::Loaded;
 use awp_core::{
-    AnyEntityId, CompiledSkill, FileId, LoadoutId, PremiseId, QuickFix, RemoteKind,
+    AnyEntityId, CompiledSkill, FileId, GroupTarget, LoadoutId, PremiseId, QuickFix, RemoteKind,
     RemoteSourceStatus, RuleDocument, Scope, SourceFile, Span, SymbolInfo, SymbolKind, SyncState,
     WorkspaceSnapshot,
 };
 use awp_remote::WorkspaceManifest;
 use awp_ui::{
-    DecisionState, DeliveryState, GlossaryState, LineageState, OverlayState, OverviewState,
-    ReasonsState, SurfacesState, UpstreamBases, WorkflowState, tr_remote,
+    DecisionState, DeliveryState, GlossaryState, GroupState, LineageState, OverlayState,
+    OverviewState, ReasonsState, SearchState, SurfacesState, UpstreamBases, WorkflowState,
+    tr_remote,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,8 +17,11 @@ use std::{
 };
 
 mod delivery;
+mod groups;
+mod held;
 mod insight;
 mod live;
+mod output;
 mod proposal;
 mod refresh;
 mod ruling;
@@ -26,12 +30,12 @@ use delivery::Deliveries;
 #[cfg(test)]
 pub use delivery::delivery_findings;
 pub use delivery::{Finding, FindingKind, harness_choices};
+use groups::Groups;
+pub use held::Held;
 pub use insight::{Compared, Insights};
 use live::Live;
 pub use proposal::PendingProposal;
 pub use refresh::Refreshed;
-
-const OUTPUT_DIRECTORY: &str = "dist";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SaveReport {
@@ -42,6 +46,7 @@ pub struct SaveReport {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileProblem {
+    Stale,
     Blocked(usize),
     Failed(String),
 }
@@ -67,6 +72,8 @@ pub struct Panes {
     pub upstream: UpstreamBases,
     pub reasons: ReasonsState,
     pub surfaces: SurfacesState,
+    pub search: SearchState,
+    pub groups: BTreeMap<GroupTarget, GroupState>,
 }
 
 pub struct Session {
@@ -97,6 +104,8 @@ pub struct Session {
     replaced: BTreeMap<FileId, usize>,
     deliveries: Deliveries,
     insights: Insights,
+    groups: Groups,
+    output: Option<String>,
     revision: u64,
 }
 
@@ -140,6 +149,8 @@ impl Session {
             deliveries: Deliveries::default(),
             insights: Insights::default(),
             compared: None,
+            groups: Groups::default(),
+            output: None,
             revision: 0,
             snapshot,
         };
@@ -174,6 +185,7 @@ impl Session {
         session.proposals = previous.proposals;
         session.delivery = previous.delivery;
         session.deliveries = previous.deliveries;
+        session.output = previous.output;
         session.revision = previous.revision + 1;
         session.trust_insights();
         session
@@ -185,6 +197,16 @@ impl Session {
 
     pub fn manifest(&self) -> Option<&WorkspaceManifest> {
         self.manifest.as_ref()
+    }
+
+    pub fn manifest_text(&self) -> Option<&str> {
+        self.manifest_text.as_deref()
+    }
+
+    fn has_stale_manifest(&self) -> bool {
+        self.manifest_text().is_some_and(|loaded| {
+            fs::read(&self.location).map_or(true, |on_disk| on_disk != loaded.as_bytes())
+        })
     }
 
     pub fn statuses(&self, syncing: bool) -> Vec<RemoteSourceStatus> {
@@ -441,16 +463,22 @@ impl Session {
     }
 
     pub fn compile(&mut self) -> Result<Compiled, CompileProblem> {
+        if self.has_stale_manifest() {
+            return Err(CompileProblem::Stale);
+        }
         self.settle();
         let errors = self.snapshot.stats.error_count;
         if errors > 0 {
             return Err(CompileProblem::Blocked(errors));
         }
-        let Some(root) = self.snapshot.root_path.as_deref() else {
+        if !self.has_local_source() {
             let detail = tr_remote!(compile_needs_local).to_owned();
             return Err(CompileProblem::Failed(detail));
-        };
-        let directory = Path::new(root).join(OUTPUT_DIRECTORY);
+        }
+        let manifest = self.manifest.as_ref();
+        let output = self.output.as_deref();
+        let directory = awp_remote::resolve_compile_target(&self.snapshot, manifest, output);
+        let directory = directory.map_err(|error| CompileProblem::Failed(format!("{error:#}")))?;
         let report = awp_workspace::compile_to_dir(&self.snapshot, &directory)
             .map_err(|error| CompileProblem::Failed(format!("{error:#}")))?;
         let written: BTreeSet<_> = report.written.into_iter().collect();

@@ -1,6 +1,6 @@
-use crate::place::{CenterTab, Pane, Place};
+use crate::place::{CenterTab, Pane, Place, Section};
 use crate::state::{Action, Studio};
-use awp_ui::NavKey;
+use awp_ui::{NavKey, TabAction};
 use egui::{Context, Event, FocusDirection, Key, Modifiers, Popup, os::OperatingSystem};
 
 const PLACES: [Key; 6] = [
@@ -18,8 +18,18 @@ const ARROWS: [Key; 4] = [
     Key::ArrowRight,
 ];
 
+pub const VIM: &str = "vim";
+
+const VIM_KEYS: [(Key, Key); 4] = [
+    (Key::H, Key::ArrowLeft),
+    (Key::J, Key::ArrowDown),
+    (Key::K, Key::ArrowUp),
+    (Key::L, Key::ArrowRight),
+];
+
 #[derive(Default)]
 pub struct Keyboard {
+    pub is_vim: bool,
     pane: Pane,
     is_ours: bool,
     is_blocked: bool,
@@ -31,6 +41,23 @@ fn has_arrow(ctx: &Context) -> bool {
             |event| matches!(event, Event::Key { key, pressed: true, .. } if ARROWS.contains(key)),
         )
     })
+}
+
+fn letters_to_arrows(ctx: &Context) {
+    ctx.input_mut(|input| {
+        for event in &mut input.events {
+            let Event::Key {
+                key,
+                modifiers: Modifiers::NONE,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            let bound = VIM_KEYS.iter().find(|(letter, _)| letter == key);
+            *key = bound.map_or(*key, |(_, arrow)| *arrow);
+        }
+    });
 }
 
 impl Keyboard {
@@ -53,6 +80,9 @@ impl Keyboard {
         if !is_free || !had_keys {
             return Vec::new();
         }
+        if self.is_vim {
+            letters_to_arrows(ctx);
+        }
         if has_arrow(ctx) {
             ctx.memory_mut(|memory| memory.move_focus(FocusDirection::None));
         }
@@ -64,7 +94,19 @@ pub fn shortcuts(ctx: &Context, studio: &Studio) -> Vec<Action> {
     let shift = Modifiers::SHIFT;
     let command = Modifiers::COMMAND;
     let edits_words = ctx.os() == OperatingSystem::Mac && ctx.text_edit_focused();
+    let tabs = Modifiers::CTRL;
     let mut bound = vec![
+        (command | shift, Key::F, Action::Section(Section::Search)),
+        (command | shift, Key::T, Action::Tabs(TabAction::Reopen)),
+        (tabs | shift, Key::Tab, Action::Tabs(TabAction::Next(false))),
+        (tabs, Key::Tab, Action::Tabs(TabAction::Next(true))),
+        (command, Key::W, Action::Tabs(TabAction::CloseActive)),
+        (
+            command,
+            Key::Backslash,
+            Action::Tabs(TabAction::ToggleCompare),
+        ),
+        (command, Key::Comma, Action::Section(Section::Settings)),
         (command | shift, Key::S, Action::SaveAll),
         (command | shift, Key::L, Action::ChooseView),
         (command | shift, Key::P, Action::Palette),
@@ -96,11 +138,16 @@ pub fn shortcuts(ctx: &Context, studio: &Studio) -> Vec<Action> {
         bound.push((command | shift, Key::E, Action::Tab(previous)));
         bound.push((command, Key::E, Action::Tab(next)));
     }
-    ctx.input_mut(|input| {
+    let pressed: Vec<_> = ctx.input_mut(|input| {
         let pressed = bound.into_iter();
         let pressed = pressed.filter(|(modifiers, key, _)| input.consume_key(*modifiers, *key));
         pressed.map(|(_, _, action)| action).collect()
-    })
+    });
+    let switches = |action: &Action| matches!(action, Action::Tabs(TabAction::Next(_)));
+    if pressed.iter().any(switches) {
+        ctx.memory_mut(|memory| memory.move_focus(FocusDirection::None));
+    }
+    pressed
 }
 
 fn neighbours(studio: &Studio) -> Option<(CenterTab, CenterTab)> {

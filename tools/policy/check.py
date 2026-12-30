@@ -34,7 +34,10 @@ ROOT = {
 CRATE_PATH = re.compile(
     r'crates/(awp-[a-z]+)/((?:src|tests|benches)/(?:[a-z0-9_]+/)*[a-z0-9_]+\.rs|Cargo\.toml)'
 )
-EXAMPLE_PATH = re.compile(r'examples/[a-z0-9_/-]+\.(?:awp|md|yaml|json|txt)')
+EXAMPLE_PATH = re.compile(
+    r'examples/(?:[a-z0-9_/-]+\.(?:awp|md|yaml|json|txt)'
+    r'|[a-z0-9_/-]+/\.github/projections/[a-z0-9_-]+/(?:projection\.json|rules(?:\.test)?\.yaml))'
+)
 ID_FIELDS = {
     f'{kind}_id': f'{kind.title()}Id'
     for kind in (
@@ -42,7 +45,7 @@ ID_FIELDS = {
         'module file source project adviser'
     ).split()
 }
-UI_COPY = {Path(f'crates/awp-ui/src/{name}.rs') for name in ('en', 'en_delivery', 'en_relations', 'en_remote', 'en_views')}
+UI_COPY = {Path(f'crates/awp-ui/src/{name}.rs') for name in ('en', 'en_delivery', 'en_relations', 'en_remote', 'en_studio', 'en_views')}
 DISPLAY_CALL = re.compile(
     rb'(?:\b(?:label|button|small_button|link|hint_text|on_hover_text|heading|checkbox|selectable_label|'
     rb'collapsing|menu_button|radio|radio_value|run_native)|(?:RichText|Label|Button|Window)::new)$'
@@ -100,7 +103,7 @@ def check_source(path, crate, bodies):
                     yield f'{at}: same implementation as {bodies[body]}'
                 bodies[body] = at
         if check_copy and node.type in {'string_literal', 'raw_string_literal'} and display_copy(node):
-            yield f'{at}: put display copy in awp-ui/src/en.rs or en_delivery.rs or en_relations.rs or en_remote.rs or en_views.rs and use tr!(key)'
+            yield f'{at}: put display copy in awp-ui/src/en.rs or en_delivery.rs or en_relations.rs or en_remote.rs or en_studio.rs or en_views.rs and use tr!(key)'
 
 
 def check_manifest(path, crate, workspace, allowed):

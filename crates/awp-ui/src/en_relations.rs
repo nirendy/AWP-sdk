@@ -1,5 +1,7 @@
 #[macro_export]
 macro_rules! tr_relations {
+    (policy) => { "Policy" };
+    (policies) => { "Policies" };
     (uses) => {
         "Uses"
     };

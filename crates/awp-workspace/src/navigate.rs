@@ -144,7 +144,18 @@ fn details(snapshot: &WorkspaceSnapshot, id: &AnyEntityId) -> Vec<(String, Strin
 fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -> Option<()> {
     out.add("id", id);
     match id {
-        AnyEntityId::Module(_) | AnyEntityId::Project(_) | AnyEntityId::Adviser(_) => {}
+        AnyEntityId::Module(_) | AnyEntityId::Adviser(_) => {}
+        AnyEntityId::Project(id) => {
+            let project = snapshot.project(id)?;
+            out.list("depends_on", &project.depends_on);
+            out.list("related_to", &project.related_to);
+        }
+        AnyEntityId::Policy(id) => {
+            let policy = snapshot.policy(id)?;
+            out.add("native_checker", &policy.native_checker);
+            out.add("rules", policy.rules.len());
+            out.list("shared_in_loadouts", &policy.shared_in_loadouts);
+        }
         AnyEntityId::SoftwarePatch(id) => {
             let patch = snapshot.software_patch(id)?;
             out.add("target_software", &patch.target_software);
@@ -243,6 +254,7 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
             out.list("use", &loadout.use_principles);
             out.list("use", &loadout.use_bundles);
             out.list("include", &loadout.skills);
+            out.list("policies", &loadout.policies);
         }
         AnyEntityId::Profile(id) => {
             let profile = snapshot.profile(id)?;

@@ -6,10 +6,13 @@ mod keyboard;
 mod layout;
 mod loading;
 mod place;
+mod ready;
 mod scope;
 mod session;
-mod settings;
+pub mod session_store;
+pub mod settings;
 mod state;
+mod tabs;
 mod task;
 mod views;
 

@@ -1,7 +1,7 @@
 use awp_core::{AnyEntityId, WorkspaceSnapshot};
 use awp_ui::{
-    IconKind, Retiring, Theme, UiEvent, adviser_card, card, labels, project_card, section_header,
-    software_patch_card, symbol_row,
+    IconKind, Retiring, Theme, UiEvent, adviser_card, card, labels, policy_card, project_card,
+    section_header, software_patch_card, symbol_row,
 };
 use egui::Ui;
 
@@ -21,6 +21,9 @@ pub fn card_for(
         }
         AnyEntityId::Adviser(id) => {
             return adviser_card(ui, snapshot.adviser(id)?, snapshot, theme);
+        }
+        AnyEntityId::Policy(id) => {
+            return policy_card(ui, (snapshot, retiring.today), id, theme);
         }
         _ => {}
     }

@@ -5,6 +5,7 @@ mod document;
 mod loadouts;
 mod markdown_skill;
 mod patches;
+mod policies;
 mod read;
 mod seats;
 mod shelf;
@@ -20,6 +21,7 @@ use awp_core::*;
 use catalog::Catalog;
 use loadouts::Composer;
 pub(crate) use markdown_skill::Markdown;
+pub(crate) use policies::is_policy;
 pub(crate) use read::{confidence, yaml};
 use seats::Folder;
 use shelf::Shelf;
@@ -28,11 +30,14 @@ use std::{collections::BTreeMap, mem::take};
 pub(crate) fn holds_records(source: &SourceFile) -> bool {
     let name = read::file_name(&source.id);
     is_imported(&source.id)
+        && !is_policy(source.id.as_str())
+        && !crate::layout::is_loadout_manifest(source.id.as_str())
         && !name.ends_with(".json")
         && !(matches!(source.scope, Scope::Adviser(_)) && [PROFILE, SEAT_WORKFLOWS].contains(&name))
 }
 
 pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Citations) {
+    policies::import(seed);
     let files: BTreeMap<_, _> = seed.files.iter().map(|file| (&file.id, file)).collect();
     let mut scopes: BTreeMap<&Scope, Vec<&SourceFile>> = BTreeMap::new();
     for file in files.values() {
@@ -83,6 +88,7 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Cit
         loadout.skills = skills.remove(&scope).unwrap_or_default();
         loadout.nested_loadouts.clear();
         loadout.add_ons.clear();
+        loadout.policies.clear();
         let files = scopes.get(&scope).map_or(&[][..], Vec::as_slice);
         let manifest = loadouts::manifest(files);
         if let Some(first) = manifest.or(files.first().copied()) {
@@ -94,6 +100,7 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Cit
     }
     let composed = Composer {
         catalog: &catalog,
+        policies: &seed.policies,
         manifests: &manifests,
         skills: &seed.skills,
     }
@@ -192,6 +199,14 @@ fn source_module(sources: &[RemoteSourceStatus], file: &FileId) -> ModuleId {
 }
 
 pub(crate) fn settle(snapshot: &mut WorkspaceSnapshot) {
+    for policy in &mut snapshot.policies {
+        policy.shared_in_loadouts = snapshot
+            .loadouts
+            .iter()
+            .filter(|l| l.policies.contains(&policy.id))
+            .map(|l| l.id.clone())
+            .collect();
+    }
     let scopes: BTreeMap<AnyEntityId, &Scope> = snapshot
         .projects
         .iter()

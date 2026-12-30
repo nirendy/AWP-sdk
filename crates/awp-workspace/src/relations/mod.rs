@@ -33,6 +33,13 @@ pub fn relation_index(snapshot: &WorkspaceSnapshot) -> RelationIndex {
         }
     }
     for project in &snapshot.projects {
+        let links = crate::projects::declared(snapshot, project);
+        for id in links.depends_on {
+            link(project.id.clone().into(), RelationKind::Uses, id.into());
+        }
+        for id in links.related_to {
+            link(project.id.clone().into(), RelationKind::Related, id.into());
+        }
         for name in &project.bound_profiles {
             if let Ok(profile) = crate::delivery::bound_profile(snapshot, &project.id, name) {
                 link(

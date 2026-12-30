@@ -14,6 +14,8 @@ use std::{
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceManifest {
     #[serde(default)]
+    pub output_targets: Vec<awp_core::OutputTarget>,
+    #[serde(default)]
     pub surfaces: Vec<InstructionSurface>,
     #[serde(default)]
     pub overlap_rulings: Vec<OverlapRuling>,
@@ -108,7 +110,13 @@ fn structured_globs() -> Vec<String> {
         "**/profile.yaml",
         "**/workflows.yaml",
         "**/methods.yaml",
-        "**/.awp/loadout.json",
+        "**/loadout.json",
+        "**/loadout.yaml",
+        "**/policies/*.yaml",
+        "**/policy-rules.yaml",
+        "**/.github/projections/*/projection.json",
+        "**/.github/projections/*/rules.yaml",
+        "**/.github/projections/*/rules.test.yaml",
         "**/marketplace.json",
         "**/workflow.json",
         "**/catalog/catalog.json",
@@ -153,14 +161,16 @@ fn structured_globs() -> Vec<String> {
 
 impl WorkspaceManifest {
     pub fn snapshot(&self, sources: &[SyncedSource]) -> Result<WorkspaceSnapshot> {
-        awp_workspace::load_configured(
+        let mut snapshot = awp_workspace::load_configured(
             sources,
             &self.harnesses,
             &self.delivery_observations,
             &self.surfaces,
             &self.overlap_rulings,
             &self.software_patches,
-        )
+        )?;
+        snapshot.output_targets.clone_from(&self.output_targets);
+        Ok(snapshot)
     }
 }
 

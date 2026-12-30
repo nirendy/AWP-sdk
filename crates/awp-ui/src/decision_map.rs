@@ -58,6 +58,7 @@ impl Builder<'_> {
             to,
             color,
             is_dashed,
+            is_mutual: false,
             label: String::new(),
         });
     }

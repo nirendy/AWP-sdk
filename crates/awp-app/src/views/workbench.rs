@@ -1,18 +1,23 @@
 use super::changes::{changes, file_proposals};
 use super::findings::findings;
 use super::inspector::scrolled;
+use super::menu::{Entry, menu};
 use super::peek::{Peeked, Subject};
-use super::{sidebar::empty_workspace, visual::visual};
+use super::{group::group, sidebar::empty_workspace, tools::tool, visual::visual};
 use crate::layout::Showing;
 use crate::session::{Session, harness_choices};
 use crate::state::{Action, CenterTab, Pane, Section, Studio};
-use awp_core::{AnyEntityId, Scope};
+use awp_core::{AnyEntityId, NavigationTarget, Scope};
 use awp_ui::{
-    DeliveryOutput, DeliveryPage, EditorOptions, IconKind, NavKey, Theme, UiEvent, awp_editor_for,
-    badge, claim_pane, delivery_view, highlight_kind_for_path, icon_button, labels, lock_badge,
-    pill_button, scope_badge, skill_preview, tr, tr_delivery, tr_remote,
+    DeliveryOutput, DeliveryPage, EditorOptions, IconKind, NavKey, TabAction, TabLabel, Theme,
+    UiEvent, awp_editor_for, badge, claim_pane, delivery_view, highlight_kind_for_path,
+    icon_button, labels, lock_badge, part_name, pill_button, scope_badge, skill_preview, tab_strip,
+    tr, tr_delivery, tr_remote, tr_studio,
 };
 use egui::{Align, CursorIcon, Label, Layout, RichText, ScrollArea, Sense, Ui};
+
+const BESIDE: f32 = 640.0;
+const ONE_ROW: f32 = 820.0;
 
 pub fn workbench(
     ui: &mut Ui,
@@ -30,7 +35,181 @@ pub fn workbench(
     if ui.input(|input| input.pointer.any_pressed()) && ui.rect_contains_pointer(space) {
         studio.pane = Pane::Workbench;
     }
+    strip(ui, studio, theme, actions);
+    let active = studio.tabs.active;
+    let Some(beside) = studio.tabs.beside else {
+        return ui
+            .push_id(active, |ui| side(ui, studio, keys, theme, actions))
+            .inner;
+    };
+    let is_right = studio.tabs.is_right;
+    let is_wide = ui.available_width() >= BESIDE;
+    let whole = ui.available_rect_before_wrap();
+    let frame = |first: bool| {
+        let gap = if is_wide == first { 6 } else { 0 };
+        let margin = match (is_wide, first) {
+            (true, true) => egui::Margin {
+                right: gap,
+                ..egui::Margin::ZERO
+            },
+            (true, false) => egui::Margin {
+                left: 6,
+                ..egui::Margin::ZERO
+            },
+            (false, true) => egui::Margin {
+                bottom: 6,
+                ..egui::Margin::ZERO
+            },
+            (false, false) => egui::Margin {
+                top: 6,
+                ..egui::Margin::ZERO
+            },
+        };
+        egui::Frame::new().inner_margin(margin)
+    };
+    let mut peeked = None;
+    let mut show = |ui: &mut Ui, studio: &mut Studio, is_first: bool| {
+        if is_first == is_right {
+            other(ui, studio, beside, theme, actions);
+        } else {
+            let shown = ui.push_id(active, |ui| side(ui, studio, keys, theme, actions));
+            peeked = shown.inner;
+        }
+    };
+    let ratio = studio.tabs.ratio;
+    let panel = match is_wide {
+        true => egui::Panel::left("awp_compare")
+            .default_size(whole.width() * ratio)
+            .size_range(260.0..=(whole.width() - 260.0)),
+        false => egui::Panel::top("awp_compare_stacked")
+            .default_size(whole.height() * ratio)
+            .size_range(120.0..=(whole.height() - 120.0).max(120.0)),
+    };
+    let first = panel
+        .resizable(true)
+        .frame(frame(true))
+        .show(ui, |ui| show(ui, studio, true));
+    let size = first.response.rect.size() / whole.size();
+    let ratio = if is_wide { size.x } else { size.y };
+    studio.tabs.ratio = ratio.clamp(0.1, 0.9);
+    egui::CentralPanel::default()
+        .frame(frame(false))
+        .show(ui, |ui| show(ui, studio, false));
+    peeked
+}
+
+fn other(ui: &mut Ui, studio: &mut Studio, id: u64, theme: &Theme, actions: &mut Vec<Action>) {
+    let space = ui.max_rect();
+    let is_pressed = ui.input(|input| input.pointer.any_pressed());
+    let is_pressed = is_pressed && ui.rect_contains_pointer(space);
+    let mut asked = Vec::new();
+    ui.push_id(id, |ui| {
+        studio.beside(|studio| {
+            studio.is_beside = true;
+            side(ui, studio, &[], theme, &mut asked);
+            studio.is_beside = false;
+        })
+    });
+    if is_pressed || !asked.is_empty() {
+        actions.push(Action::Tabs(TabAction::Open(id)));
+    }
+    actions.extend(asked);
+}
+
+fn strip(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (is_forward, icon, label, action) in [
+            (false, IconKind::Back, tr_delivery!(back), Action::Back),
+            (
+                true,
+                IconKind::Forward,
+                tr_delivery!(forward),
+                Action::Forward,
+            ),
+        ] {
+            ui.add_enabled_ui(studio.history.can_travel(is_forward), |ui| {
+                if icon_button(ui, icon, 26.0, false, label, theme).clicked() {
+                    actions.push(action);
+                }
+            });
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let is_shown = studio.layout.showing(Pane::Inspector) != Showing::Hidden;
+            let label = tr_delivery!(toggle_inspector);
+            if icon_button(ui, IconKind::Panel, 26.0, is_shown, label, theme).clicked() {
+                actions.push(Action::Toggle(Pane::Inspector));
+            }
+            let labels = studio.tab_labels();
+            compare(ui, studio, &labels, theme, actions);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let shown = (studio.tabs.active, studio.tabs.beside);
+                let action = tab_strip(ui, &labels, shown, theme);
+                actions.extend(action.map(Action::Tabs));
+            });
+        });
+    });
+    ui.add_space(2.0);
+}
+
+fn compare(
+    ui: &mut Ui,
+    studio: &Studio,
+    labels: &[TabLabel],
+    theme: &Theme,
+    actions: &mut Vec<Action>,
+) {
+    let is_split = studio.tabs.beside.is_some();
+    let label = match is_split {
+        true => tr_studio!(compare_end),
+        false => tr_studio!(compare),
+    };
+    let button = icon_button(ui, IconKind::Split, 26.0, is_split, label, theme);
+    if is_split {
+        if button.clicked() {
+            actions.push(Action::Tabs(TabAction::EndCompare));
+        }
+        return;
+    }
+    egui::Popup::menu(&button)
+        .id(egui::Id::unique("awp-compare"))
+        .show(|ui| {
+            ui.set_width(260.0);
+            let harnesses = studio.other_harnesses().into_iter().map(|harness| {
+                let session = studio.session.as_ref();
+                let name = harness.as_ref().zip(session);
+                let name = name.map(|(id, session)| part_name(&session.snapshot, id));
+                let name = name.unwrap_or_else(|| tr_delivery!(no_harness).to_owned());
+                Entry::Choice(IconKind::Bolt, name, Action::CompareHarness(harness))
+            });
+            let others = labels.iter().filter(|tab| tab.id != studio.tabs.active);
+            let others = others.map(|tab| {
+                let action = Action::Tabs(TabAction::Compare(tab.id));
+                Entry::Choice(tab.icon, tab.title.clone(), action)
+            });
+            let entries: Vec<_> = harnesses.chain(others).collect();
+            let title = match entries.is_empty() {
+                true => tr_studio!(compare_none),
+                false => tr_studio!(compare_with),
+            };
+            let title = Entry::Label(title);
+            let entries: Vec<_> = std::iter::once(title).chain(entries).collect();
+            actions.extend(menu(ui, "compare", &entries, theme));
+        });
+}
+
+fn side(
+    ui: &mut Ui,
+    studio: &mut Studio,
+    keys: &[NavKey],
+    theme: &Theme,
+    actions: &mut Vec<Action>,
+) -> Option<Peeked> {
     header(ui, studio, theme, actions);
+    if studio.section.tool().is_some() {
+        tool(ui, studio, keys, theme, actions);
+        return None;
+    }
     if studio.is_page() {
         if studio.section == Section::Findings {
             return findings(ui, studio, keys, theme, actions);
@@ -38,10 +217,27 @@ pub fn workbench(
         changes(ui, studio, keys, theme, actions);
         return None;
     }
+    body(ui, studio, keys, theme, actions)
+}
+
+fn body(
+    ui: &mut Ui,
+    studio: &mut Studio,
+    keys: &[NavKey],
+    theme: &Theme,
+    actions: &mut Vec<Action>,
+) -> Option<Peeked> {
     let tab = studio.shown_tab();
     let today = studio.today();
     let is_syncing = studio.is_syncing();
-    let is_focused = studio.pane == Pane::Workbench;
+    let is_focused = studio.pane == Pane::Workbench && !studio.is_beside;
+    let beside = studio.tabs.beside.filter(|_| studio.is_beside);
+    let shown = (beside.unwrap_or(studio.tabs.active), tab);
+    let target = studio.group_target();
+    let open_views = match studio.shows_group() {
+        true => studio.open_views(),
+        false => Vec::new(),
+    };
     let session = studio.session.as_mut()?;
     if session.snapshot.files.is_empty() {
         empty_workspace(ui, session.manifest().is_some(), is_syncing, theme);
@@ -61,10 +257,29 @@ pub fn workbench(
     if keys.contains(&NavKey::Escape) {
         studio.peek = false;
     }
+    if let Some(target) = target.filter(|_| tab == CenterTab::Group) {
+        let own = (&studio.personal, open_views.as_slice());
+        let shown = (&target, today.as_str());
+        let output = group(ui, session, shown, own, (keys, is_focused), theme);
+        actions.extend(output.event.map(Action::Ui));
+        actions.extend(output.keeps.then_some(Action::Keep));
+        studio.peek = (output.explain || studio.peek != output.peek) && !output.escape;
+        let (row, key) = output.focused.filter(|_| is_focused)?;
+        let subject = match session.entity_named(&key) {
+            Some(id) => Subject::Entity(id.clone()),
+            None if target == awp_core::GroupTarget::AllSurfaces => Subject::Surface(key),
+            None => Subject::Note(key, Vec::new()),
+        };
+        return Some(Peeked {
+            row,
+            is_beside: false,
+            subject,
+        });
+    }
     let scope = (studio.section, &studio.filter);
     let edits = keys.contains(&NavKey::Open);
     match tab {
-        CenterTab::Effective | CenterTab::Visual => {
+        CenterTab::Group | CenterTab::Effective | CenterTab::Visual => {
             let walk = (keys, is_focused, today.as_str());
             let output = visual(ui, session, scope, walk, theme, actions);
             actions.extend(output.event.map(Action::Ui));
@@ -83,7 +298,7 @@ pub fn workbench(
                 subject,
             });
         }
-        CenterTab::Source => source(ui, session, (edits, is_focused), theme, actions),
+        CenterTab::Source => source(ui, session, (edits, is_focused, shown), theme, actions),
         CenterTab::Compiled => compiled(ui, session, keys, theme),
         CenterTab::Split => {
             let width = ui.available_width();
@@ -119,7 +334,7 @@ pub fn workbench(
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    source(ui, session, (edits, is_focused), theme, actions)
+                    source(ui, session, (edits, is_focused, shown), theme, actions)
                 });
         }
     }
@@ -148,62 +363,63 @@ fn trail(studio: &Studio) -> Vec<(String, Action)> {
             None => UiEvent::Select(symbol.id.clone()),
         };
         trail.push((symbol.label().to_owned(), Action::Ui(open)));
+    } else if let Some(file) = session
+        .active_source()
+        .filter(|_| studio.shows_loose_file())
+    {
+        let target = NavigationTarget::Document(file.id.clone());
+        let open = Action::Ui(UiEvent::Open(target));
+        trail.push((file.id.to_string(), open));
     }
     trail
 }
 
-fn header(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec<Action>) {
+fn header(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) {
+    let tabs = studio.tabs();
+    let has_tabs = !studio.is_page() && tabs.len() > 1;
+    let is_wide = ui.available_width() >= ONE_ROW;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        for (is_forward, icon, label, action) in [
-            (false, IconKind::Back, tr_delivery!(back), Action::Back),
-            (
-                true,
-                IconKind::Forward,
-                tr_delivery!(forward),
-                Action::Forward,
-            ),
-        ] {
-            ui.add_enabled_ui(studio.history.can_travel(is_forward), |ui| {
-                if icon_button(ui, icon, 26.0, false, label, theme).clicked() {
-                    actions.push(action);
-                }
-            });
-        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let is_shown = studio.layout.showing(Pane::Inspector) != Showing::Hidden;
-            let label = tr_delivery!(toggle_inspector);
-            if icon_button(ui, IconKind::Panel, 26.0, is_shown, label, theme).clicked() {
-                actions.push(Action::Toggle(Pane::Inspector));
-            }
             if studio.is_outside_view() {
-                badge(ui, tr_delivery!(outside_view), theme.warn, theme);
+                badge(ui, tr_delivery!(outside_view), theme.warn, theme)
+            }
+            if let Some(session) = studio.session.as_ref().filter(|_| has_tabs) {
+                owner(ui, session, theme, actions);
+            }
+            if has_tabs && is_wide {
+                for tab in tabs.iter().rev() {
+                    center_tab(ui, studio, *tab, theme, actions);
+                }
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 crumbs(ui, studio, theme, actions);
             });
         });
     });
-    let tabs = studio.tabs();
-    if studio.is_page() || tabs.len() < 2 {
-        ui.add_space(2.0);
-        return;
-    }
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let shown = studio.shown_tab();
-        for tab in tabs {
-            let icon = Some(tab.icon());
-            if pill_button(ui, icon, tab.title(), tab == shown, theme).clicked() {
-                actions.push(Action::Tab(tab));
+    if has_tabs && !is_wide {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for tab in tabs {
+                center_tab(ui, studio, tab, theme, actions);
             }
-        }
-        if let Some(session) = &studio.session {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                owner(ui, session, theme, actions);
-            });
-        }
-    });
+        });
+    }
+    ui.add_space(2.0);
+}
+
+fn center_tab(
+    ui: &mut Ui,
+    studio: &Studio,
+    tab: CenterTab,
+    theme: &Theme,
+    actions: &mut Vec<Action>,
+) {
+    let is_shown = tab == studio.shown_tab();
+    let button = pill_button(ui, Some(tab.icon()), tab.title(), is_shown, theme);
+    if button.on_hover_text(tab.hint()).clicked() {
+        actions.push(Action::Tab(tab));
+    }
 }
 
 fn crumbs(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) {
@@ -283,7 +499,7 @@ fn effective(
 fn source(
     ui: &mut Ui,
     session: &mut Session,
-    (edits, is_focused): (bool, bool),
+    (edits, is_focused, (tab, view)): (bool, bool, (u64, CenterTab)),
     theme: &Theme,
     actions: &mut Vec<Action>,
 ) {
@@ -345,8 +561,9 @@ fn source(
         kind,
         read_only,
         focus: edits || (is_focused && line.is_some()),
+        view: view as u64,
     };
-    let shared = egui::UiBuilder::new().scope_id(egui::Id::unique("awp-source"));
+    let shared = egui::UiBuilder::new().scope_id(egui::Id::unique(("awp-source", tab)));
     let output = ui
         .scope_builder(shared, |ui| {
             awp_editor_for(ui, &salt, &mut text, &diagnostics, line, options, theme)
@@ -354,6 +571,7 @@ fn source(
         .inner;
     if output.changed {
         session.type_text(&id, text, ui.ctx());
+        actions.push(Action::Keep);
     }
     actions.extend(output.event.map(Action::Ui));
 }

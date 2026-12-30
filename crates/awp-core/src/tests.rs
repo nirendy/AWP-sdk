@@ -69,6 +69,7 @@ fn nested_bundle_defaults_respect_skill_drops_and_stay_in_their_loadout() {
         ],
         skills: vec![skill],
         loadouts: vec![Loadout {
+            policies: Vec::new(),
             id: loadout_id.clone(),
             symbol: "Review".into(),
             module,

@@ -4,6 +4,8 @@ use awp_core::{AnyEntityId, DeliveryReceiver, DeliveryReport, HarnessRecord, Spa
 use awp_core::{DeliveryItem, WorkspaceSnapshot};
 use std::collections::{BTreeMap, BTreeSet};
 
+const REMEMBERED: usize = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FindingKind {
     Unresolved,
@@ -33,35 +35,14 @@ struct Asked {
 
 #[derive(Default)]
 pub(super) struct Deliveries {
-    opened_harness: Option<String>,
-    choices: BTreeMap<String, Option<String>>,
-    current: Option<(Asked, Result<DeliveryReport, String>)>,
+    pub(super) opened_harness: Option<String>,
+    pub(super) choices: BTreeMap<String, Option<String>>,
+    resolved: Vec<(Asked, Result<DeliveryReport, String>)>,
     known: Option<u64>,
     learning: Option<(u64, Task<Insights>)>,
 }
 
-pub fn harness_choices(
-    snapshot: &WorkspaceSnapshot,
-    receiver: &DeliveryReceiver,
-) -> Vec<Option<String>> {
-    let known = |id: &String| snapshot.harness(id).is_some();
-    let declared: Vec<_> = match receiver {
-        DeliveryReceiver::Harness(id) => return vec![Some(id.clone())],
-        DeliveryReceiver::Profile(id) => snapshot
-            .profile(id)
-            .map(|profile| profile.harnesses.iter().filter(|id| known(id)).cloned())
-            .into_iter()
-            .flatten()
-            .map(Some)
-            .collect(),
-        _ => Vec::new(),
-    };
-    if !declared.is_empty() {
-        return declared;
-    }
-    let every = snapshot.harnesses.iter().map(|item| Some(item.id.clone()));
-    [None].into_iter().chain(every).collect()
-}
+pub use awp_workspace::harness_choices;
 
 fn asked_about(snapshot: &WorkspaceSnapshot) -> Vec<(DeliveryReceiver, Option<String>)> {
     let mut asked = Vec::new();
@@ -194,22 +175,30 @@ impl Session {
         }
     }
 
+    fn asked(&self) -> Option<Asked> {
+        Some(Asked {
+            receiver: self.receiver()?,
+            harness: self.chosen_harness(),
+            revision: self.revision,
+        })
+    }
+
     pub fn resolve_deliveries(&mut self) {
-        if let Some(receiver) = self.receiver() {
-            let asked = Asked {
-                harness: self.chosen_harness(),
-                revision: self.revision,
-                receiver,
-            };
-            let current = self.deliveries.current.as_ref();
-            if current.is_none_or(|(known, _)| *known != asked) {
-                let harness = asked.harness.as_deref();
-                let report =
-                    awp_workspace::resolve_delivery(&self.snapshot, &asked.receiver, harness);
-                let report = report.map_err(|error| format!("{error:#}"));
-                self.deliveries.current = Some((asked, report));
-            }
+        let Some(asked) = self.asked() else {
+            return;
+        };
+        let resolved = &mut self.deliveries.resolved;
+        if resolved.iter().any(|(known, _)| *known == asked) {
+            return;
         }
+        let harness = asked.harness.as_deref();
+        let report = awp_workspace::resolve_delivery(&self.snapshot, &asked.receiver, harness);
+        let report = report.map_err(|error| format!("{error:#}"));
+        let is_same =
+            |known: &Asked| (&known.receiver, &known.harness) == (&asked.receiver, &asked.harness);
+        resolved.retain(|(known, _)| !is_same(known));
+        resolved.truncate(REMEMBERED - 1);
+        resolved.insert(0, (asked, report));
     }
 
     pub(super) fn poll_insights(&mut self, ctx: &egui::Context) {
@@ -246,16 +235,22 @@ impl Session {
 
     pub fn delivered(&self) -> Option<&Result<DeliveryReport, String>> {
         let receiver = self.receiver()?;
-        let (asked, report) = self.deliveries.current.as_ref()?;
-        (asked.receiver == receiver).then_some(report)
+        let harness = self.chosen_harness();
+        let mut resolved = self.deliveries.resolved.iter();
+        let same = resolved
+            .clone()
+            .find(|(asked, _)| (&asked.receiver, &asked.harness) == (&receiver, &harness));
+        let same = same.or_else(|| resolved.find(|(asked, _)| asked.receiver == receiver));
+        same.map(|(_, report)| report)
     }
 
     pub fn jump_to_difference(&mut self, is_forward: bool) -> bool {
         self.resolve_deliveries();
-        let receiver = self.receiver();
-        let current = self.deliveries.current.as_ref();
-        let current = current.filter(|(asked, _)| Some(&asked.receiver) == receiver.as_ref());
-        match current {
+        let Some(asked) = self.asked() else {
+            return false;
+        };
+        let mut resolved = self.deliveries.resolved.iter();
+        match resolved.find(|(known, _)| *known == asked) {
             Some((_, Ok(report))) => self.delivery.jump(report, is_forward),
             _ => false,
         }

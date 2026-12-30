@@ -12,6 +12,10 @@ fn is_delivery_subject(id: &AnyEntityId) -> bool {
     )
 }
 
+fn has_group(id: &AnyEntityId) -> bool {
+    matches!(id, AnyEntityId::Project(_) | AnyEntityId::Loadout(_))
+}
+
 impl Studio {
     pub fn tabs(&self) -> Vec<CenterTab> {
         let Some(session) = &self.session else {
@@ -25,6 +29,7 @@ impl Studio {
             && session.active_source().is_some()
             && session.selected_symbol().is_none_or(is_placed);
         let is_offered = |tab: &CenterTab| match tab {
+            CenterTab::Group => self.group_target().is_some(),
             CenterTab::Effective => session.receiver().is_some(),
             CenterTab::Visual => true,
             CenterTab::Split | CenterTab::Source => has_source,
@@ -46,6 +51,15 @@ impl Studio {
 
     pub fn shows_delivery(&self) -> bool {
         !self.is_page() && self.shown_tab() == CenterTab::Effective
+    }
+
+    pub fn shows_loose_file(&self) -> bool {
+        let session = self.session.as_ref();
+        session.is_some_and(Session::is_empty_handed) && self.tab == CenterTab::Source
+    }
+
+    pub fn shows_group(&self) -> bool {
+        !self.is_page() && self.shown_tab() == CenterTab::Group
     }
 
     pub fn lists_rows(&self) -> bool {
@@ -77,6 +91,15 @@ impl Studio {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        if section.tool().is_some() {
+            self.section = section;
+            self.peek = false;
+            self.pane = Pane::Workbench;
+            if let (Section::Search, Some(session)) = (section, &mut self.session) {
+                session.panes.search.asks_focus = true;
+            }
+            return;
+        }
         self.section = section;
         self.sidebar.put(crate::views::section_key(section));
         self.show_overview();
@@ -85,7 +108,10 @@ impl Studio {
     fn show_overview(&mut self) {
         self.split_compiled = false;
         if self.tab != CenterTab::Split {
-            self.tab = CenterTab::Visual;
+            self.tab = match self.section.group() {
+                Some(_) => CenterTab::Group,
+                None => CenterTab::Visual,
+            };
         }
         if let Some(session) = &mut self.session {
             session.clear_selection();
@@ -110,7 +136,7 @@ impl Studio {
         };
         self.apply(UiEvent::Select(id));
         self.section = section;
-        self.tab = CenterTab::Visual;
+        self.tab = CenterTab::Group;
         self.split_compiled = false;
     }
 
@@ -124,7 +150,10 @@ impl Studio {
         if !is_listed {
             self.section = Section::holding(id.kind()).unwrap_or(self.section);
         }
-        if is_delivery_subject(&id) && session.receiver().is_none() {
+        let is_new = session.selected() != Some(&id);
+        if has_group(&id) && is_new && !self.tab.shows_source() {
+            self.tab = CenterTab::Group;
+        } else if is_delivery_subject(&id) && session.receiver().is_none() {
             self.tab = CenterTab::Effective;
         }
         session.select(id);
@@ -248,9 +277,12 @@ impl Studio {
             UiEvent::OpenFinding(finding) => {
                 session.panes.surfaces.point_at(finding);
                 self.open_section(Section::Surfaces);
+                self.tab = CenterTab::Visual;
                 self.pane = Pane::Workbench;
             }
             UiEvent::Rule(ruling) => self.rule(&ruling),
+            UiEvent::Open(target) => self.open_target(target),
+            UiEvent::Organize(change) => self.organize(change),
         }
     }
 

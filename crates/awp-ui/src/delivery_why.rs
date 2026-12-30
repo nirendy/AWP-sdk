@@ -4,6 +4,7 @@ use crate::delivery_rows::{
 use crate::delivery_view::{heading, loaded_name, opened, short, status_mark};
 use crate::facts::{Link, fact, links};
 use crate::icons::{IconKind, paint_icon};
+use crate::policies_view::policy_links;
 use crate::standing::{Standing, standing_badges};
 use crate::theme::Theme;
 use crate::view_filter::Index;
@@ -129,6 +130,20 @@ fn skill_patches(
     links(ui, title, patches.collect(), theme)
 }
 
+fn policy_of(
+    ui: &mut Ui,
+    snapshot: &WorkspaceSnapshot,
+    item: &DeliveryItem,
+    theme: &Theme,
+) -> Option<UiEvent> {
+    let (id, _) = item.id.rsplit_once('/')?;
+    let policy = snapshot
+        .policies
+        .iter()
+        .find(|item| item.id.as_str() == id)?;
+    policy_links(ui, snapshot, std::slice::from_ref(&policy.id), theme)
+}
+
 #[derive(Default)]
 pub struct WhyHere {
     pub source: Option<UiEvent>,
@@ -164,6 +179,7 @@ pub fn why_here(
             item_facts(ui, limit, item, theme);
             guard_state(ui, snapshot, &item.id, theme);
             patched = skill_patches(ui, snapshot, item, theme);
+            patched = policy_of(ui, snapshot, item, theme).or(patched);
         }
         RowKind::LeftOut(count) => {
             let text = format!(tr_delivery!(left_out_fmt), count = count);

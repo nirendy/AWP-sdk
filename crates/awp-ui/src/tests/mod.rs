@@ -4,6 +4,7 @@ mod externals;
 mod fixture;
 mod pages;
 mod remote;
+mod studio;
 mod surfaces;
 mod views;
 
@@ -18,6 +19,7 @@ struct Stage {
     ctx: egui::Context,
     theme: Theme,
     time: f64,
+    size: Vec2,
 }
 
 impl Stage {
@@ -28,6 +30,7 @@ impl Stage {
             ctx,
             theme,
             time: 0.0,
+            size: Vec2::new(1000.0, 700.0),
         }
     }
 
@@ -42,7 +45,7 @@ impl Stage {
     ) -> (R, Vec<(String, Pos2)>) {
         self.time += 0.05;
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
             ..Default::default()

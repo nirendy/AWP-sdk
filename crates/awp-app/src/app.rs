@@ -4,16 +4,21 @@ use crate::settings::Settings;
 use crate::state::{Action, Leave, Notice, Pane, Place, Section, Studio};
 use crate::views;
 use awp_ui::{
-    IconKind, NavKey, PaletteEntry, PaletteState, Theme, ThemeKind, UiEvent, apply_theme,
-    command_palette_modal, configure_fonts, document_entries, empty_state, import_modal,
-    import_targets, paint_backdrop, publish_modal, symbol_entries, tr, tr_delivery, tr_views,
-    with_alpha,
+    IconKind, NavKey, PaletteEntry, PaletteState, SettingsAction, Theme, ThemeKind, UiEvent,
+    apply_theme, command_palette_modal, configure_fonts, document_entries, empty_state,
+    import_modal, import_targets, paint_backdrop, publish_modal, symbol_entries, tr, tr_delivery,
+    tr_studio, tr_views, with_alpha,
 };
 use egui::{
     Area, Color32, Frame, Id, Margin, Order, Panel, Popup, Pos2, Rect, Sense, Stroke, Ui, Vec2,
     ViewportCommand,
 };
 use std::path::PathBuf;
+
+mod memory;
+mod preferences;
+
+use memory::Memory;
 
 const SIDEBAR: f32 = 264.0;
 const INSPECTOR: f32 = 320.0;
@@ -25,6 +30,7 @@ pub struct StudioApp {
     theme: Theme,
     palette: PaletteState,
     keyboard: Keyboard,
+    memory: Memory,
 }
 
 impl StudioApp {
@@ -35,29 +41,39 @@ impl StudioApp {
         settings_path: Option<PathBuf>,
     ) -> Self {
         configure_fonts(ctx);
-        let theme = apply_theme(ctx, settings.theme);
+        let theme = apply_theme(ctx, settings.preferences.theme);
         let mut studio = Studio::default();
         studio.request_open(root, ctx);
-        Self {
+        let app = Self {
             studio,
             settings,
             settings_path,
             theme,
             palette: PaletteState::default(),
             keyboard: Keyboard::default(),
-        }
+            memory: Memory::default(),
+        };
+        app.use_text_size(ctx);
+        app
     }
 
     pub fn show(&mut self, root: &mut Ui) {
         let ctx = root.ctx().clone();
         if let Some(workspace) = self.studio.poll(&ctx) {
+            self.recall(&workspace);
             self.settings.workspace = Some(workspace);
             self.save_settings();
         }
-        if ctx.input(|input| input.viewport().close_requested()) && !self.studio.request_close() {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        if ctx.input(|input| input.viewport().close_requested()) {
+            self.remember(&ctx, true);
+            if !self.studio.request_close() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
         }
-        self.studio.sync_view();
+        self.restore_session();
+        self.studio.follow(None);
+        self.show_preferences(&ctx);
+        self.studio.sync_view(&ctx);
         self.studio.layout.width = ctx.content_rect().width();
         if self.studio.layout.showing(self.studio.pane) == Showing::Hidden {
             self.studio.pane = Pane::Workbench;
@@ -106,6 +122,7 @@ impl StudioApp {
             self.run(action, &ctx);
         }
         self.studio.fetch_upstream(&ctx);
+        self.remember(&ctx, false);
     }
 
     fn panels(&mut self, root: &mut Ui, keys: &[NavKey], actions: &mut Vec<Action>) {
@@ -154,7 +171,8 @@ impl StudioApp {
                 });
             peeked = shown.inner.or(peeked);
         }
-        if studio.layout.showing(Pane::Inspector) == Showing::Docked {
+        let has_details = studio.section.tool().is_none();
+        if has_details && studio.layout.showing(Pane::Inspector) == Showing::Docked {
             Panel::right("awp_inspector")
                 .resizable(true)
                 .default_size(INSPECTOR)
@@ -206,7 +224,15 @@ impl StudioApp {
     pub fn run(&mut self, action: Action, ctx: &egui::Context) {
         let is_travel = matches!(action, Action::Back | Action::Forward);
         let before = self.studio.here().filter(|_| !is_travel);
+        let renames = matches!(action, Action::Ui(UiEvent::ApplyQuickFix(_)));
+        let active = self.studio.tabs.active;
+        let left = self.studio.copy_view();
         self.perform(action, ctx);
+        let has_moved = active != self.studio.tabs.active;
+        if has_moved {
+            release_text_focus(ctx);
+        }
+        self.studio.follow(left.filter(|_| !renames && !has_moved));
         if let (Some(before), Some(after)) = (before, self.studio.here()) {
             self.studio.peeks_uses &= before == after;
             self.studio.history.left(before, &after);
@@ -219,17 +245,22 @@ impl StudioApp {
             Action::Save => self.studio.save_active(ctx),
             Action::SaveAll => self.studio.save_all(ctx),
             Action::Compile => self.studio.compile(),
-            Action::Theme(kind) => {
-                self.theme = apply_theme(ctx, kind);
-                self.settings.theme = kind;
-                self.save_settings();
-            }
+            Action::Theme(kind) => self.change_setting(SettingsAction::Theme(kind), ctx),
+            Action::Settings(change) => self.change_setting(change, ctx),
+            Action::Output(id) => self.choose_output(id),
+            Action::Tabs(action) => self.studio.act_on_tabs(action),
+            Action::CompareHarness(harness) => self.studio.compare_harness(harness),
+            Action::Keep => self.studio.keep_tab(),
             Action::Palette => self.palette.toggle(),
             Action::Place(place) => {
+                self.studio.bring_place(place);
                 self.studio.open_place(place);
                 self.studio.layout.show(self.studio.pane);
             }
-            Action::Section(section) => self.studio.open_section(section),
+            Action::Section(section) => {
+                self.studio.bring_section(section);
+                self.studio.open_section(section);
+            }
             Action::Tab(tab) => {
                 self.studio.tab = tab;
                 self.studio.peek = false;
@@ -279,7 +310,10 @@ impl StudioApp {
                 self.studio.notice = Some(Notice::Unsaved(leave, vec![file]));
             }
             Action::Publish(action) => self.studio.act_on_publish(action, ctx),
-            Action::Ui(event) => self.studio.apply(event),
+            Action::Ui(event) => {
+                self.studio.bring_event(&event);
+                self.studio.apply(event);
+            }
         }
     }
 
@@ -319,6 +353,10 @@ impl eframe::App for StudioApp {
     fn ui(&mut self, root: &mut Ui, _frame: &mut eframe::Frame) {
         self.show(root);
     }
+
+    fn on_exit(&mut self) {
+        self.remember(&egui::Context::default(), true);
+    }
 }
 
 fn peek_of_uses(studio: &Studio, peeked: Option<views::Peeked>, space: Rect) -> views::Peeked {
@@ -334,6 +372,15 @@ fn peek_of_uses(studio: &Studio, peeked: Option<views::Peeked>, space: Rect) -> 
         row: peeked.as_ref().map_or(top, |peeked| peeked.row),
         is_beside: peeked.is_some_and(|peeked| peeked.is_beside),
         subject,
+    }
+}
+
+fn release_text_focus(ctx: &egui::Context) {
+    let is_pressed = ctx.input(|input| input.pointer.any_down());
+    let focused = ctx.memory(|memory| memory.focused());
+    let is_pane = |id: &Id| Pane::ALL.iter().any(|pane| pane.id() == *id);
+    if let Some(id) = focused.filter(|id| !is_pressed && !is_pane(id)) {
+        ctx.memory_mut(|memory| memory.surrender_focus(id));
     }
 }
 
@@ -440,7 +487,14 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
         detail: place.question().to_owned(),
         icon: place.icon(),
     });
-    let sections = [Section::Surfaces, Section::SoftwarePatches];
+    let sections = [
+        Section::Surfaces,
+        Section::SoftwarePatches,
+        Section::Policies,
+        Section::Search,
+        Section::Sources,
+        Section::Settings,
+    ];
     let sections = sections.map(|section| PaletteEntry {
         value: Action::Section(section),
         title: section.title().to_owned(),
@@ -453,8 +507,26 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
         detail: tr_delivery!(harness).to_owned(),
         icon: IconKind::Bolt,
     });
+    let outputs = session.outputs().iter().map(|item| PaletteEntry {
+        value: Action::Output(Some(item.id.clone())),
+        title: format!(tr_studio!(compile_to_fmt), name = item.label),
+        detail: item.path.display().to_string(),
+        icon: IconKind::Compile,
+    });
+    let views = studio
+        .personal
+        .views
+        .iter()
+        .map(|(name, target)| PaletteEntry {
+            value: Action::Ui(UiEvent::Open(target.clone())),
+            title: name.clone(),
+            detail: tr_studio!(saved_views).to_owned(),
+            icon: IconKind::Pin,
+        });
     symbols
         .chain(documents)
+        .chain(views)
+        .chain(outputs)
         .chain(harnesses)
         .chain(places)
         .chain(sections)

@@ -13,9 +13,9 @@ use awp_ui::{
     decision_overview, decision_view, document_page, empty_state, global_overview, glossary_view,
     guard_overview, guard_view, harness_card, harness_overview, labels, lineage_canvas,
     loadout_overview, loadout_panel, overlay_overview, overlay_view, patch_series_view,
-    pill_button, project_overview, reason_modes, reasons_overview, skill_page, skill_rail,
-    skills_overview, software_patches_view, surfaces_view, term_view, tr, tr_delivery, tree_row,
-    what_if_panel, workflow_catalog, workflow_overview, workflow_view, workflows_in,
+    pill_button, policy_overview, project_overview, reason_modes, reasons_overview, skill_page,
+    skill_rail, skills_overview, software_patches_view, surfaces_view, term_view, tr, tr_delivery,
+    tree_row, what_if_panel, workflow_catalog, workflow_overview, workflow_view, workflows_in,
 };
 use egui::{Rect, ScrollArea, Ui, Vec2};
 
@@ -74,6 +74,7 @@ pub fn view_of(
         AnyEntityId::SoftwarePatch(_)
         | AnyEntityId::Project(_)
         | AnyEntityId::Adviser(_)
+        | AnyEntityId::Policy(_)
         | AnyEntityId::Module(_) => View::Facts(id.clone()),
     }
 }
@@ -265,6 +266,7 @@ fn summary(
             let state = (&mut panes.overlays, &mut panes.upstream);
             overlay_overview(ui, snapshot, filter, state, theme)
         }
+        Section::Policies => policy_overview(ui, (snapshot, today), filter, theme),
         Section::Guards => {
             let event = guard_overview(ui, snapshot, filter, theme);
             budget_overview(ui, snapshot, filter, theme).or(event)
@@ -274,7 +276,10 @@ fn summary(
         | Section::Surfaces
         | Section::SoftwarePatches
         | Section::Findings
-        | Section::Changes => None,
+        | Section::Changes
+        | Section::Search
+        | Section::Sources
+        | Section::Settings => None,
     }
 }
 

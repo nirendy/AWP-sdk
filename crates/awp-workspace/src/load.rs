@@ -20,7 +20,9 @@ pub struct LoadOptions {
 
 pub fn load_workspace(options: &LoadOptions) -> Result<WorkspaceSnapshot> {
     let root = directory(&options.root)?;
-    let mut files = read_files(&root, "", |path| is_awp(path) || vault::is_patch_file(path))?;
+    let mut files = read_files(&root, "", |path| {
+        is_awp(path) || vault::is_patch_file(path) || path.to_str().is_some_and(ingest::is_policy)
+    })?;
     if let Some(vault) = &options.vault {
         files.extend(read_files(&directory(vault)?, "vault/", vault::is_record)?);
     }
@@ -40,7 +42,13 @@ pub(crate) fn rebuild(snapshot: &WorkspaceSnapshot, files: Vec<SourceFile>) -> W
         root_path: snapshot.root_path.clone(),
         files,
         documents: snapshot.documents.clone(),
-        projects: snapshot.projects.clone(),
+        projects: snapshot
+            .projects
+            .iter()
+            .filter(|p| is_imported(&p.span.file))
+            .cloned()
+            .collect(),
+        output_targets: snapshot.output_targets.clone(),
         loadouts: snapshot
             .loadouts
             .iter()
@@ -133,7 +141,7 @@ pub(crate) fn walk(root: &Path) -> impl Iterator<Item = walkdir::Result<DirEntry
         .filter_entry(visited)
 }
 
-fn visited(entry: &DirEntry) -> bool {
+pub(crate) fn visited(entry: &DirEntry) -> bool {
     entry.depth() == 0
         || !entry.file_type().is_dir()
         || !IGNORED_DIRECTORIES
@@ -183,7 +191,7 @@ fn owner_root<'a>(workspace: Option<&'a str>, owner: &'a SourceFile) -> Option<&
         })
 }
 
-pub(crate) fn digest(bytes: &[u8]) -> String {
+pub fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 

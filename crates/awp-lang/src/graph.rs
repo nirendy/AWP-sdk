@@ -85,6 +85,7 @@ pub fn dependency_edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<RelationEdge> 
         links!(loadout, Uses, loadout.use_principles);
         links!(loadout, Uses, loadout.use_bundles);
         links!(loadout, Includes, loadout.skills);
+        links!(loadout, Includes, loadout.policies);
     }
     for profile in &snapshot.profiles {
         links!(profile, Includes, profile.loadouts);

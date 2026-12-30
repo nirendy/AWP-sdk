@@ -45,7 +45,9 @@ pub(super) fn copied_example_with(more: &[&str]) -> (Scratch, Stage) {
         _ => line.to_owned(),
     });
     let path = scratch.0.join("delivery.yaml");
-    let more = more.iter().map(|line| spaced(line));
+    let more = more
+        .iter()
+        .map(|line| spaced(line).replace("_patch/", "_patch:"));
     write(&path, &lines.chain(more).collect::<Vec<_>>().join("\n"));
     let mut stage = Stage::open(path, None);
     stage.settle();
@@ -148,7 +150,7 @@ fn the_keyboard_alone_finds_a_drifted_skill_explains_it_and_returns_to_it() {
             .ends_with("writing.awp")
     );
     assert_eq!(slug(open.selected().unwrap().as_str()), DRIFTED);
-    let uses = open.references();
+    let uses = open.references(open.selected().unwrap());
     let uses = uses.iter().filter_map(|span| open.enclosing(span));
     let uses: Vec<_> = uses.map(SymbolInfo::label).collect();
     assert_eq!(uses, ["Review", "Notes"]);

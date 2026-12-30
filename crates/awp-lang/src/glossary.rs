@@ -244,3 +244,20 @@ impl Prose {
         diagnostics
     }
 }
+
+pub fn whole_word_ranges(text: &str, words: &[String]) -> Vec<(usize, std::ops::Range<usize>)> {
+    let folded = Folded::new(text.char_indices(), text.len());
+    let mut matches = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        if word.is_empty() {
+            continue;
+        }
+        for (start, _) in folded.text.match_indices(word) {
+            let end = start + word.len();
+            if folded.is_whole(start, end) {
+                matches.push((index, folded.offsets[start]..folded.offsets[end]));
+            }
+        }
+    }
+    matches
+}

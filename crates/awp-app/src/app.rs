@@ -1,7 +1,7 @@
 use crate::keyboard::{Keyboard, shortcuts};
 use crate::layout::Showing;
 use crate::settings::Settings;
-use crate::state::{Action, Leave, Notice, Pane, Place, Studio};
+use crate::state::{Action, Leave, Notice, Pane, Place, Section, Studio};
 use crate::views;
 use awp_ui::{
     IconKind, NavKey, PaletteEntry, PaletteState, Theme, ThemeKind, UiEvent, apply_theme,
@@ -71,7 +71,12 @@ impl StudioApp {
             actions.extend(shortcuts(&ctx, &self.studio));
         }
         let is_blocked = has_form || self.palette.open || self.studio.session.is_none();
-        let keys = self.keyboard.read(&ctx, self.studio.pane, is_blocked);
+        let mut keys = self.keyboard.read(&ctx, self.studio.pane, is_blocked);
+        if self.studio.peeks_uses {
+            let closes = |key: &NavKey| matches!(key, NavKey::Escape | NavKey::Peek);
+            self.studio.peeks_uses = !keys.iter().any(closes);
+            keys.retain(|key| !closes(key));
+        }
         paint_backdrop(
             &ctx.layer_painter(egui::LayerId::background()),
             ctx.viewport_rect(),
@@ -81,7 +86,7 @@ impl StudioApp {
         if self.palette.open {
             let entries = palette_entries(&self.studio);
             let chosen = command_palette_modal(&ctx, &mut self.palette, &entries, &self.theme);
-            let opens_item = matches!(chosen, Some(Action::Ui(_)));
+            let opens_item = matches!(chosen, Some(Action::Ui(_) | Action::Section(_)));
             actions.extend(chosen);
             actions.extend(opens_item.then_some(Action::Focus(Pane::Workbench)));
         }
@@ -185,11 +190,16 @@ impl StudioApp {
                 }
             }
         }
-        if let Some(peeked) = peeked.filter(|_| studio.peek) {
+        let peeked = match studio.peeks_uses {
+            true => Some(peek_of_uses(studio, peeked, space)),
+            false => peeked.filter(|_| studio.peek),
+        };
+        if let Some(peeked) = peeked {
             let mut around = root.ctx().content_rect();
             around.set_top(space.top());
             around.set_bottom(space.bottom());
-            views::peek(root.ctx(), studio, &peeked, around, &theme);
+            let event = views::peek(root.ctx(), studio, &peeked, around, &theme);
+            actions.extend(event.map(Action::Ui));
         }
     }
 
@@ -198,6 +208,7 @@ impl StudioApp {
         let before = self.studio.here().filter(|_| !is_travel);
         self.perform(action, ctx);
         if let (Some(before), Some(after)) = (before, self.studio.here()) {
+            self.studio.peeks_uses &= before == after;
             self.studio.history.left(before, &after);
         }
     }
@@ -226,6 +237,12 @@ impl StudioApp {
             Action::Back => self.studio.travel(false),
             Action::Forward => self.studio.travel(true),
             Action::Jump(is_forward) => self.jump(is_forward),
+            Action::Definition => self.studio.open_definition(),
+            Action::Usages => self.studio.open_usages(),
+            Action::PeekUsages => {
+                self.studio.peeks_uses = !self.studio.peeks_uses;
+                self.studio.peek = false;
+            }
             Action::Cycle(is_forward) => {
                 let studio = &mut self.studio;
                 studio.pane = studio.layout.next(studio.pane, is_forward);
@@ -301,6 +318,22 @@ impl StudioApp {
 impl eframe::App for StudioApp {
     fn ui(&mut self, root: &mut Ui, _frame: &mut eframe::Frame) {
         self.show(root);
+    }
+}
+
+fn peek_of_uses(studio: &Studio, peeked: Option<views::Peeked>, space: Rect) -> views::Peeked {
+    let subject = match studio.pointed().id {
+        Some(id) => views::PeekSubject::Relations(id),
+        None => views::PeekSubject::Note(
+            tr_delivery!(select_row).to_owned(),
+            vec![tr_delivery!(select_row_hint).to_owned()],
+        ),
+    };
+    let top = Rect::from_min_size(space.min, Vec2::new(space.width(), 72.0));
+    views::Peeked {
+        row: peeked.as_ref().map_or(top, |peeked| peeked.row),
+        is_beside: peeked.is_some_and(|peeked| peeked.is_beside),
+        subject,
     }
 }
 
@@ -407,6 +440,13 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
         detail: place.question().to_owned(),
         icon: place.icon(),
     });
+    let sections = [Section::Surfaces, Section::SoftwarePatches];
+    let sections = sections.map(|section| PaletteEntry {
+        value: Action::Section(section),
+        title: section.title().to_owned(),
+        detail: section.place().title().to_owned(),
+        icon: section.icon(),
+    });
     let harnesses = session.snapshot.harnesses.iter().map(|item| PaletteEntry {
         value: Action::Ui(UiEvent::OpenHarness(item.id.clone())),
         title: item.name.clone(),
@@ -417,6 +457,7 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
         .chain(documents)
         .chain(harnesses)
         .chain(places)
+        .chain(sections)
         .chain(commands)
         .chain(ThemeKind::ALL.map(theme_entry))
         .collect()

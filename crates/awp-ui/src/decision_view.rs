@@ -1,14 +1,16 @@
 use crate::chart::{Press, chart};
-use crate::decision_map::{DecisionMap, status_color};
+use crate::decision_map::DecisionMap;
 use crate::facts::{Link, fact, lazily, links, masonry, tenets};
 use crate::icons::IconKind;
 use crate::markdown::markdown_preview;
+use crate::reasons_view::{ReasonSort, ranked, sort_picker};
 use crate::remote::scope_badge;
+use crate::standing::{Standing, standing_badges};
 use crate::theme::Theme;
 use crate::view_filter::{Index, ViewFilter};
 use crate::widgets::{badge, card, empty_state, meta, pill_button, search_field, section_header};
 use crate::workflow_text::body;
-use crate::{UiEvent, labels, tr, tr_remote, tr_views};
+use crate::{UiEvent, labels, tr, tr_relations, tr_remote, tr_views};
 use awp_core::{AnyEntityId, Decision, DecisionId, DecisionStatus, WorkspaceSnapshot};
 use egui::{RichText, Ui};
 use std::collections::BTreeMap;
@@ -31,6 +33,7 @@ pub struct DecisionState {
     pub search: String,
     pub focus: Option<AnyEntityId>,
     pub is_map_hidden: bool,
+    pub sort: ReasonSort,
 }
 
 impl DecisionFilter {
@@ -53,7 +56,7 @@ fn upstream<'a>(snapshot: &'a WorkspaceSnapshot, decision: &Decision) -> Vec<&'a
 
 fn decision_card(
     ui: &mut Ui,
-    snapshot: &WorkspaceSnapshot,
+    (snapshot, today): (&WorkspaceSnapshot, &str),
     index: &Index<'_>,
     (decision, is_open): (&Decision, bool),
     theme: &Theme,
@@ -68,8 +71,21 @@ fn decision_card(
             if pill_button(ui, icon, &decision.title, is_open, theme).clicked() {
                 event = Some(UiEvent::Select(id.clone()));
             }
-            let color = status_color(decision.status, theme);
-            badge(ui, labels::decision_status(decision.status), color, theme);
+            let standing = Standing::from(decision);
+            standing_badges(ui, &standing, today, theme);
+            for (value, name) in [
+                (standing.priority, tr_views!(priority_fmt)),
+                (standing.confidence, tr_views!(confidence_fmt)),
+            ] {
+                if let Some(value) = value {
+                    badge(
+                        ui,
+                        &name.replace("{value}", &value.to_string()),
+                        theme.accent,
+                        theme,
+                    );
+                }
+            }
             if !decision.area.is_empty() {
                 badge(ui, &decision.area, theme.accent2, theme);
             }
@@ -89,6 +105,8 @@ fn decision_card(
                 .size(13.0)
                 .color(theme.text),
         );
+        let date = decision.review_by.as_deref().unwrap_or_default();
+        fact(ui, tr_relations!(review_by), date, theme);
         let review = decision.review_trigger.as_deref().unwrap_or_default();
         fact(ui, tr_views!(review_when), review, theme);
         let sides = (&decision.serves[..], &decision.tensions[..]);
@@ -125,13 +143,13 @@ fn decision_card(
 
 pub fn decision_view(
     ui: &mut Ui,
-    snapshot: &WorkspaceSnapshot,
+    (snapshot, today): (&WorkspaceSnapshot, &str),
     id: &DecisionId,
     theme: &Theme,
 ) -> Option<UiEvent> {
     let decision = snapshot.decision(id)?;
     let index = Index::new(snapshot);
-    let mut event = decision_card(ui, snapshot, &index, (decision, true), theme);
+    let mut event = decision_card(ui, (snapshot, today), &index, (decision, true), theme);
     let above = upstream(snapshot, decision);
     let others = snapshot.decisions.iter();
     let below: Vec<_> = others
@@ -159,7 +177,7 @@ pub fn decision_view(
 
 pub fn decision_overview(
     ui: &mut Ui,
-    snapshot: &WorkspaceSnapshot,
+    (snapshot, today): (&WorkspaceSnapshot, &str),
     filter: ViewFilter<'_>,
     state: &mut DecisionState,
     theme: &Theme,
@@ -195,6 +213,7 @@ pub fn decision_overview(
             state.is_map_hidden = is_shown;
         }
     });
+    ui.horizontal_wrapped(|ui| sort_picker(ui, &mut state.sort, theme));
     let search = state.search.trim().to_lowercase();
     let shown: Vec<_> = held
         .into_iter()
@@ -227,22 +246,16 @@ pub fn decision_overview(
                 || tenets.any(|tenet| tenet == id)
         })
     };
-    let mut areas: BTreeMap<&str, Vec<&Decision>> = BTreeMap::new();
-    for item in shown.into_iter().filter(|item| is_near(item)) {
-        areas.entry(&item.area).or_default().push(item);
-    }
-    for (area, items) in areas {
+    let near: Vec<_> = shown.into_iter().filter(|item| is_near(item)).collect();
+    for (group, items) in ranked(near, state.sort, |item| Standing::from(*item)) {
         ui.add_space(6.0);
-        let title = if area.is_empty() {
-            tr_views!(no_area)
-        } else {
-            area
-        };
+        let title = labels::approval_group(group);
         section_header(ui, IconKind::Decision, title, Some(items.len()), theme);
         let chosen = masonry(ui, (items.len(), CARD_WIDTH), |ui, place| {
             let item = items[place];
             lazily(ui, item.id.as_str(), |ui| {
-                decision_card(ui, snapshot, &index, (item, false), theme)
+                let shown = (snapshot, today);
+                decision_card(ui, shown, &index, (item, false), theme)
             })
         });
         event = chosen.or(event);

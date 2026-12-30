@@ -1,4 +1,4 @@
-use crate::session::{Finding, delivery_findings};
+use crate::session::Insights;
 use awp_core::{
     FileDiff, FileId, PublishBlockReason, PublishMode, PublishPreview, PublishResult,
     PublishWarning, SourceId, SourceOrigin, SyncedSource, WorkspaceSnapshot,
@@ -56,8 +56,9 @@ impl From<anyhow::Error> for Problem {
 pub struct Loaded {
     pub location: PathBuf,
     pub manifest: Option<WorkspaceManifest>,
+    pub manifest_text: Option<String>,
     pub snapshot: WorkspaceSnapshot,
-    pub findings: Vec<Finding>,
+    pub insights: Insights,
 }
 
 fn names_manifest(path: &Path) -> bool {
@@ -75,8 +76,8 @@ pub fn load(path: &Path) -> Result<Loaded, Problem> {
         _ => Problem::Unreadable(path.to_owned()),
     })?;
     if names_manifest(path) {
-        let manifest = awp_remote::load_manifest(path)?;
-        return federated(path, manifest, awp_remote::load_cached_sources);
+        let opened = awp_remote::read_manifest(path)?;
+        return federated(path, opened, awp_remote::load_cached_sources);
     }
     if !metadata.is_dir() {
         return Err(Problem::NotDirectory(path.to_owned()));
@@ -88,7 +89,8 @@ pub fn load(path: &Path) -> Result<Loaded, Problem> {
     Ok(Loaded {
         location: snapshot.root_path.clone().unwrap_or_default().into(),
         manifest: None,
-        findings: delivery_findings(&snapshot),
+        manifest_text: None,
+        insights: Insights::of(&snapshot),
         snapshot,
     })
 }
@@ -110,29 +112,26 @@ fn tools(manifest: &WorkspaceManifest) -> ToolOverrides {
 }
 
 pub fn sync(path: &Path) -> Result<Loaded, Problem> {
-    let manifest = awp_remote::load_manifest(path)?;
-    let writer = writer(&manifest);
+    let opened = awp_remote::read_manifest(path)?;
+    let writer = writer(&opened.0);
     let _writing = writer.lock();
-    federated(path, manifest, |manifest| {
+    federated(path, opened, |manifest| {
         awp_remote::sync_manifest_with_tools(manifest, &tools(manifest))
     })
 }
 
 fn federated(
     path: &Path,
-    manifest: WorkspaceManifest,
+    (manifest, text): (WorkspaceManifest, String),
     read: fn(&WorkspaceManifest) -> anyhow::Result<Vec<SyncedSource>>,
 ) -> Result<Loaded, Problem> {
-    let snapshot = awp_workspace::load_federated_with_delivery(
-        &read(&manifest)?,
-        &manifest.harnesses,
-        &manifest.delivery_observations,
-    )?;
+    let snapshot = manifest.snapshot(&read(&manifest)?)?;
     let location = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     Ok(Loaded {
         location,
         manifest: Some(manifest),
-        findings: delivery_findings(&snapshot),
+        manifest_text: Some(text),
+        insights: Insights::of(&snapshot),
         snapshot,
     })
 }

@@ -20,6 +20,7 @@ pub fn premise(symbol: &str) -> Premise {
     Premise {
         priority: Default::default(),
         confidence: Default::default(),
+        review_by: None,
         review_when: None,
         id: PremiseId::canonical(&module(), symbol),
         symbol: symbol.into(),
@@ -39,6 +40,7 @@ pub fn principle(symbol: &str, grounding: GroundingMode, from: &[&str]) -> Princ
         status: Default::default(),
         priority: Default::default(),
         confidence: Default::default(),
+        review_by: None,
         review_when: None,
         standalone: false,
         id: PrincipleId::canonical(&module(), symbol),
@@ -104,6 +106,7 @@ pub fn snapshot() -> WorkspaceSnapshot {
             bundle("Outer", &["First"], &["Inner"], &["Shared"]),
         ],
         falsifications: vec![FalsificationReport {
+            ready_to_retire: vec![],
             premise_id: PremiseId::canonical(&module(), "Low"),
             falls_count: 1,
             weakened_count: 1,

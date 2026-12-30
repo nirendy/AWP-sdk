@@ -26,7 +26,8 @@ impl Resolver {
             .map(|s| (s.id.clone(), s))
             .collect();
         for info in existing.values_mut() {
-            if let Some(file) = files.get(&info.span.file) {
+            let file = info.span.as_ref().and_then(|span| files.get(&span.file));
+            if let Some(file) = file {
                 info.scope = file.scope.clone();
             }
         }
@@ -44,7 +45,7 @@ impl Resolver {
                         symbol: item.symbol.clone(),
                         module: item.module.clone(),
                         summary: item.$summary.clone(),
-                        span: seed_span(file, &item.span, &item.symbol),
+                        span: Some(seed_span(file, &item.span, &item.symbol)),
                         scope: file.map(|file| file.scope.clone()).unwrap_or_default(),
                     });
                     resolver.register(info)
@@ -52,6 +53,25 @@ impl Resolver {
                 snapshot.$items.sort_by(|a, b| a.id.cmp(&b.id));
             };
         }
+        let mut patches = std::mem::take(&mut snapshot.software_patches);
+        patches.retain(|patch| {
+            let (module, slug) = patch.id.as_str().split_once('#').unwrap();
+            let symbol = slug.trim_start_matches("software_patch:");
+            resolver.register(SymbolInfo {
+                display_name: Some(patch.name.clone()),
+                kind: SymbolKind::SoftwarePatch,
+                id: patch.id.clone().into(),
+                module: ModuleId::new(module),
+                symbol: symbol.into(),
+                summary: patch.why.clone(),
+                span: patch.span.as_ref().map(|span| {
+                    let file = files.get(&span.file).copied();
+                    seed_span(file, span, symbol)
+                }),
+                scope: snapshot.patch_owner(patch),
+            })
+        });
+        snapshot.software_patches = patches;
         seed!(visions, statement);
         seed!(decisions, summary, title);
         seed!(premises, statement);
@@ -79,7 +99,7 @@ impl Resolver {
                                 symbol: item.slug.clone(),
                                 module: ModuleId::new(id.as_str().split_once('#').unwrap().0),
                                 summary: item.name.clone(),
-                                span: seed_span(file, &item.span, &item.slug),
+                                span: Some(seed_span(file, &item.span, &item.slug)),
                                 scope: file.map_or(&item.scope, |file| &file.scope).clone(),
                             }
                         });
@@ -96,12 +116,7 @@ impl Resolver {
 
     fn register(&mut self, info: SymbolInfo) -> bool {
         if self.symbols.contains_key(&info.id) {
-            self.diagnostics.push(error(
-                &info.span,
-                DiagnosticCode::DuplicateSymbol {
-                    symbol: info.symbol,
-                },
-            ));
+            self.report_duplicate(&info);
             return false;
         }
         let slug = kebab_slug(&info.symbol);
@@ -122,20 +137,24 @@ impl Resolver {
             candidates.push(info.id.clone());
         }
         if ambiguous {
-            self.diagnostics.push(error(
-                &info.span,
-                DiagnosticCode::DuplicateSymbol {
-                    symbol: info.symbol.clone(),
-                },
-            ));
+            self.report_duplicate(&info);
         }
         self.symbols.insert(info.id.clone(), info);
         true
     }
 
+    fn report_duplicate(&mut self, info: &SymbolInfo) {
+        let symbol = info.symbol.clone();
+        let duplicate = DiagnosticCode::DuplicateSymbol { symbol };
+        let found = info.span.as_ref().map(|span| error(span, duplicate));
+        self.diagnostics.extend(found);
+    }
+
     pub fn declare(&mut self, item: &Declaration, scope: &Scope) -> bool {
         let summary = [
             "statement",
+            "why",
+            "summary",
             "rule",
             "check",
             "definition",
@@ -151,7 +170,9 @@ impl Resolver {
         self.register(SymbolInfo {
             display_name: match item.id.kind() {
                 SymbolKind::Term => item.fields.text("label"),
-                SymbolKind::Skill | SymbolKind::Workflow => item.fields.text("title"),
+                SymbolKind::Decision | SymbolKind::Skill | SymbolKind::Workflow => {
+                    item.fields.text("title")
+                }
                 _ => None,
             },
             id: item.id.clone(),
@@ -159,7 +180,7 @@ impl Resolver {
             module: item.module.clone(),
             symbol: item.name.text.clone(),
             summary,
-            span: item.name.span.clone(),
+            span: Some(item.name.span.clone()),
             scope: scope.clone(),
         })
     }
@@ -169,6 +190,16 @@ impl Resolver {
         local: &ModuleId,
         name: &Token,
         kinds: &[SymbolKind],
+    ) -> Option<AnyEntityId> {
+        self.lookup_preferred(local, name, kinds, None)
+    }
+
+    fn lookup_preferred(
+        &mut self,
+        local: &ModuleId,
+        name: &Token,
+        kinds: &[SymbolKind],
+        preferred: Option<SymbolKind>,
     ) -> Option<AnyEntityId> {
         let (module, symbol) = name
             .text
@@ -186,7 +217,10 @@ impl Resolver {
             ));
             return None;
         };
-        let mut matches = candidates.iter().filter(|id| kinds.contains(&id.kind()));
+        let preferred = preferred.filter(|kind| candidates.iter().any(|id| id.kind() == *kind));
+        let mut matches = candidates.iter().filter(|id| {
+            kinds.contains(&id.kind()) && preferred.is_none_or(|kind| id.kind() == kind)
+        });
         let Some(id) = matches.next() else {
             self.diagnostics.push(error(
                 &span,
@@ -281,17 +315,125 @@ impl Resolver {
                     .collect()
             };
         }
+        for token in fields.list("terms") {
+            self.lookup(&module, token, &[SymbolKind::Term]);
+        }
+        let preferred = match id.kind() {
+            SymbolKind::Principle => Some(SymbolKind::Premise),
+            SymbolKind::Guard => Some(SymbolKind::Principle),
+            _ => None,
+        };
+        let mut tenets = |key: &str| {
+            fields
+                .list(key)
+                .iter()
+                .filter_map(|token| {
+                    self.lookup_preferred(
+                        &module,
+                        token,
+                        &[
+                            SymbolKind::Premise,
+                            SymbolKind::Vision,
+                            SymbolKind::Principle,
+                        ],
+                        preferred,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
         match id {
-            AnyEntityId::Vision(_)
-            | AnyEntityId::Decision(_)
-            | AnyEntityId::Module(_)
-            | AnyEntityId::Project(_)
-            | AnyEntityId::Adviser(_) => {
+            AnyEntityId::Vision(id) => {
+                snapshot.vision_parents.insert(id.clone(), tenets("from"));
+                snapshot.visions.push(Vision {
+                    id,
+                    module,
+                    symbol,
+                    span,
+                    statement: fields.text("statement").unwrap(),
+                    owner: fields.text("owner"),
+                    priority: fields.priority,
+                    confidence: fields.confidence,
+                    review_by: fields.text("review_by"),
+                    review_when: fields.text("review_when"),
+                    status: fields.status.unwrap_or_default(),
+                });
+            }
+            AnyEntityId::Decision(id) => {
+                let status = match fields.status.unwrap_or_default() {
+                    PremiseStatus::Accepted => DecisionStatus::Accepted,
+                    PremiseStatus::Proposed => DecisionStatus::Proposed,
+                    PremiseStatus::Experimental => DecisionStatus::Experimental,
+                    PremiseStatus::Superseded => DecisionStatus::Superseded,
+                    PremiseStatus::Deprecated => DecisionStatus::Deprecated,
+                    _ => DecisionStatus::Unspecified,
+                };
+                snapshot.decisions.push(Decision {
+                    id,
+                    span,
+                    title: title(),
+                    symbol,
+                    area: fields.text("area").unwrap_or_default(),
+                    summary: fields.text("summary").unwrap_or_default(),
+                    status,
+                    priority: fields.priority,
+                    confidence: fields.confidence,
+                    review_by: fields.text("review_by"),
+                    review_trigger: fields.text("review_trigger"),
+                    serves: tenets("serves"),
+                    tensions: tenets("tensions"),
+                    upstream: fields
+                        .list("upstream")
+                        .iter()
+                        .filter_map(|token| {
+                            self.lookup(&module, token, &[SymbolKind::Decision])
+                                .map(|id| id.to_string())
+                        })
+                        .collect(),
+                    spec_file: None,
+                    body_lines: 0,
+                    module,
+                });
+            }
+            AnyEntityId::SoftwarePatch(id) => {
+                let bug_premise = fields.list("bug_premise").first().and_then(|token| {
+                    match self.lookup(&module, token, &[SymbolKind::Premise])? {
+                        AnyEntityId::Premise(id) => Some(id),
+                        _ => unreachable!(),
+                    }
+                });
+                let info = self.symbols.get_mut(&id.clone().into());
+                let info = info.expect("declared patch");
+                let inherited = match &info.scope {
+                    Scope::Project(project) => SoftwarePatchScope::Project {
+                        project: project.clone(),
+                    },
+                    _ => SoftwarePatchScope::Global,
+                };
+                let patch = SoftwarePatch {
+                    id,
+                    name: symbol,
+                    target_software: fields.text("target_software").unwrap(),
+                    why: fields.text("why").unwrap(),
+                    until: fields.text("until"),
+                    bug_premise,
+                    priority: fields.priority,
+                    confidence: fields.confidence,
+                    review_by: fields.text("review_by"),
+                    status: fields.status.unwrap_or_default(),
+                    scope: fields.patch_scope.unwrap_or(inherited),
+                    file: Some(span.file.clone()),
+                    span: Some(span),
+                };
+                info.scope = snapshot.patch_owner(&patch);
+                snapshot.software_patches.push(patch);
+            }
+            AnyEntityId::Module(_) | AnyEntityId::Project(_) | AnyEntityId::Adviser(_) => {
                 unreachable!()
             }
             AnyEntityId::Premise(id) => snapshot.premises.push(Premise {
                 priority: fields.priority,
                 confidence: fields.confidence,
+                review_by: fields.text("review_by"),
                 review_when: fields.text("review_when"),
                 id,
                 module,
@@ -302,26 +444,40 @@ impl Resolver {
                 status: fields.status.unwrap_or_default(),
                 owner: fields.text("owner"),
             }),
-            AnyEntityId::Principle(id) => snapshot.principles.push(Principle {
-                from_visions: Default::default(),
-                from_principles: Default::default(),
-                status: fields.status.unwrap_or_default(),
-                priority: fields.priority,
-                confidence: fields.confidence,
-                review_when: fields.text("review_when"),
-                standalone: fields.values.contains_key("standalone"),
-                id,
-                symbol,
-                span,
-                rule: fields.text("rule").unwrap(),
-                grounding: fields.grounding.unwrap_or(GroundingMode::All),
-                from: ids!("from", Premise),
-                prefers: fields.text("prefers"),
-                over: fields.text("over"),
-                frame: fields.frame.unwrap_or(FramingMode::Balanced),
-                reference: fields.text("ref"),
-                module,
-            }),
+            AnyEntityId::Principle(id) => {
+                let mut from = Vec::new();
+                let mut from_visions = Vec::new();
+                let mut from_principles = Vec::new();
+                for parent in tenets("from") {
+                    match parent {
+                        AnyEntityId::Premise(id) => from.push(id),
+                        AnyEntityId::Vision(id) => from_visions.push(id),
+                        AnyEntityId::Principle(id) => from_principles.push(id),
+                        _ => unreachable!(),
+                    }
+                }
+                snapshot.principles.push(Principle {
+                    from_visions,
+                    from_principles,
+                    status: fields.status.unwrap_or_default(),
+                    priority: fields.priority,
+                    confidence: fields.confidence,
+                    review_by: fields.text("review_by"),
+                    review_when: fields.text("review_when"),
+                    standalone: fields.values.contains_key("standalone"),
+                    id,
+                    symbol,
+                    span,
+                    rule: fields.text("rule").unwrap(),
+                    grounding: fields.grounding.unwrap_or(GroundingMode::All),
+                    from,
+                    prefers: fields.text("prefers"),
+                    over: fields.text("over"),
+                    frame: fields.frame.unwrap_or(FramingMode::Balanced),
+                    reference: fields.text("ref"),
+                    module,
+                });
+            }
             AnyEntityId::Outcome(id) => snapshot.outcomes.push(Outcome {
                 id,
                 symbol,
@@ -343,8 +499,8 @@ impl Resolver {
                 });
             }
             AnyEntityId::Term(id) => snapshot.terms.push(Term {
-                related: Default::default(),
-                imports: Default::default(),
+                related: fields.strings("related"),
+                imports: fields.strings("imports"),
                 status: Default::default(),
                 id,
                 module,
@@ -355,15 +511,27 @@ impl Resolver {
                 symbol,
             }),
             AnyEntityId::Guard(id) => {
-                let serves: Vec<_> = ids!("serves", Principle);
-                let tensions: Vec<_> = ids!("tensions", Principle);
+                let serves_tenets = tenets("serves");
+                let tensions_tenets = tenets("tensions");
+                let principles = |ids: &[AnyEntityId]| {
+                    ids.iter()
+                        .filter_map(|id| match id {
+                            AnyEntityId::Principle(id) => Some(id.clone()),
+                            _ => None,
+                        })
+                        .collect()
+                };
+                let serves = principles(&serves_tenets);
+                let tensions = principles(&tensions_tenets);
                 snapshot.guards.push(Guard {
+                    priority: fields.priority,
                     status: fields.status.unwrap_or_default(),
                     confidence: fields.confidence,
+                    review_by: fields.text("review_by"),
                     review_when: fields.text("review_when"),
                     baseline: fields.text("baseline"),
-                    serves_tenets: serves.iter().cloned().map(Into::into).collect(),
-                    tensions_tenets: tensions.iter().cloned().map(Into::into).collect(),
+                    serves_tenets,
+                    tensions_tenets,
                     id,
                     symbol,
                     span,

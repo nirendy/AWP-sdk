@@ -125,6 +125,7 @@ fn principle(module: &ModuleId, symbol: &str) -> Principle {
         status: Default::default(),
         priority: Default::default(),
         confidence: Default::default(),
+        review_by: None,
         review_when: None,
         standalone: false,
         id: PrincipleId::canonical(module, symbol),

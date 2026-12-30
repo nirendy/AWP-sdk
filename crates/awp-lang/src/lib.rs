@@ -14,8 +14,9 @@ use awp_core::*;
 pub use analyze::analyze;
 pub use compile::compile_skill;
 pub use diagnostics::diagnostic_message;
-pub use graph::{compile_graph_json, what_if_false};
-pub use parser::keywords;
+pub use glossary::whole_word_ranges;
+pub use graph::{compile_graph_json, dependency_edges, what_if_false};
+pub use parser::{declaration_fields, keywords};
 pub use rating::rate_skill;
 
 pub trait AttachmentResolver {

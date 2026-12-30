@@ -11,7 +11,8 @@ pub fn plan_rename(
     let target = snapshot
         .symbol(id)
         .with_context(|| format!("No declaration for {id}"))?;
-    if is_imported(&target.span.file) {
+    let declared = target.span.as_ref();
+    if declared.is_none_or(|span| is_imported(&span.file)) {
         bail!("{id} is an imported record. Rename it at its source.");
     }
     if new_name == target.symbol {

@@ -2,6 +2,9 @@ use super::canvas::decision;
 use super::*;
 use crate::chart::layers;
 use crate::patch_view::{Mark, mark_of};
+use crate::reasons_view::ranked;
+
+pub const TODAY: &str = "2030-06-15";
 
 fn term(label: &str, related: &[&str], status: Option<&str>) -> Term {
     Term {
@@ -44,10 +47,17 @@ fn glossary() -> WorkspaceSnapshot {
 #[test]
 fn glossary_filters_combine_and_the_map_links_related_labels() {
     let snapshot = glossary();
+    let relations = RelationIndex::default();
     let mut state = GlossaryState::default();
     let shown = |state: &mut GlossaryState| {
         let texts = Stage::new().texts(|ui, theme| {
-            glossary_view(ui, &snapshot, ViewFilter::everything(), state, theme)
+            glossary_view(
+                ui,
+                (&snapshot, &relations),
+                ViewFilter::everything(),
+                state,
+                theme,
+            )
         });
         ["Bed", "Row", "Alone"].map(|name| texts.iter().filter(|text| *text == name).count())
     };
@@ -63,7 +73,7 @@ fn glossary_filters_combine_and_the_map_links_related_labels() {
     let row = TermId::canonical(&module(), "Row");
     let bed = TermId::canonical(&module(), "Bed");
     let event = Stage::new().press(("Bed", 2), |ui, theme| {
-        term_view(ui, &snapshot, &row, theme)
+        term_view(ui, (&snapshot, &relations), &row, theme)
     });
     assert_eq!(event, Some(UiEvent::Select(bed.into())));
 }
@@ -212,13 +222,13 @@ fn a_decision_opens_its_spec_and_tenets_and_the_overview_filters_by_status() {
         scope: Scope::Global,
         display_name: None,
         summary: String::new(),
-        span: span(0, 1),
+        span: Some(span(0, 1)),
     };
     snapshot.symbols = [&low, &high].map(known).into();
     snapshot.decisions = vec![plan, later];
     let press = |text: &str| {
         Stage::new().press((text, 1), |ui, theme| {
-            decision_view(ui, &snapshot, &id, theme)
+            decision_view(ui, (&snapshot, TODAY), &id, theme)
         })
     };
     assert_eq!(press("low"), Some(UiEvent::Select(low)));
@@ -232,7 +242,13 @@ fn a_decision_opens_its_spec_and_tenets_and_the_overview_filters_by_status() {
         ..Default::default()
     };
     let texts = Stage::new().texts(|ui, theme| {
-        decision_overview(ui, &snapshot, ViewFilter::everything(), &mut state, theme)
+        decision_overview(
+            ui,
+            (&snapshot, TODAY),
+            ViewFilter::everything(),
+            &mut state,
+            theme,
+        )
     });
     let has = |name: &str| texts.iter().any(|text| text == name);
     assert!(has("Later") && !has("Plan"));
@@ -397,7 +413,7 @@ fn a_workflow_step_opens_the_external_overlay_without_an_installed_skill() {
         scope: Scope::Global,
         display_name: None,
         summary: String::new(),
-        span: span(0, 1),
+        span: Some(span(0, 1)),
     });
     let mut state = WorkflowState::default();
     let event = Stage::new().press(("sort", 1), |ui, theme| {
@@ -488,4 +504,28 @@ fn project_loadouts_limit_overlay_tabs_and_contract_interactions() {
     let filtered = show("link");
     assert!(filtered.contains(&[tr_views!(agreements), "1"].join(" · ")));
     assert!(filtered.contains(&[tr_views!(other_add_ons), "0"].join(" · ")));
+}
+
+#[test]
+fn a_ranking_puts_the_surest_first_and_unrated_reasons_last() {
+    let mut reasons = ["unrated", "low", "high", "gone"].map(super::fixture::premise);
+    for (reason, confidence) in reasons.iter_mut().zip([None, Some(10), Some(90), Some(99)]) {
+        reason.confidence = confidence;
+        reason.status = PremiseStatus::Accepted;
+    }
+    reasons[1].review_by = Some(TODAY.into());
+    reasons[3].status = PremiseStatus::Falsified;
+    let names = |sort| {
+        let groups = ranked(reasons.iter().collect(), sort, |item| Standing::from(*item));
+        let items = groups.iter().flat_map(|(_, items)| items);
+        items.map(|item| item.symbol.clone()).collect::<Vec<_>>()
+    };
+    let kept = ["unrated", "low", "high", "gone"];
+    assert_eq!(names(ReasonSort::Default), kept);
+    let surest = ["high", "low", "unrated", "gone"];
+    assert_eq!(names(ReasonSort::Confidence), surest);
+    let due = ["low", "unrated", "high", "gone"];
+    assert_eq!(names(ReasonSort::ReviewDue), due);
+    let low = Standing::from(&reasons[1]);
+    assert!(!low.is_overdue(TODAY) && low.is_overdue("2030-06-16"));
 }

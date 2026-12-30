@@ -336,3 +336,93 @@ fn refreshed_permissions_and_revisions_do_not_hide_a_change_of_target() {
     assert!(!main.same_target(&git("docs", "dev")));
     assert!(!main.same_target(&git("other", "main")));
 }
+
+#[test]
+fn rulings_and_manifest_patches_survive_reanalysis_without_masking_new_drift() {
+    use awp_core::{OverlapDecision, RetirementReason, SurfaceFindingKind};
+    use awp_workspace::{analyze_surfaces, reanalyze, software_patch_findings};
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("workspace.yaml");
+    fs::create_dir(dir.path().join("docs")).unwrap();
+    for name in ["guide.md", "copy.md"] {
+        fs::write(dir.path().join("docs").join(name), "Read the draft.").unwrap();
+    }
+    fs::write(
+        dir.path().join("docs/rules.awp"),
+        r#"module rules
+premise Bug { statement "The editor drops text." when_false "All text is kept." status falsified }
+"#,
+    )
+    .unwrap();
+    fs::write(&path,r#"version: 1
+name: Editing
+cache_dir: cache
+sources:
+  - {kind: local, id: docs, label: Editing, path: docs, layout: {awp_roots: ["."]}}
+harnesses:
+  - {id: editor, name: Editor, instruction_files: [guide.md, copy.md]}
+surfaces:
+  - {id: guide, name: Guide, owner: author, file: guide.md, defines: [review]}
+  - {id: copy, name: Copy, owner: reviewer, file: copy.md, defines: [review], origin: built, built_from: guide}
+overlap_rulings:
+  - {left: guide, right: copy, ruling: intended_copy, reason: Shared policy}
+software_patches:
+  - id: rules#software_patch:keep-text
+    name: Keep text
+    scope: {repo: books}
+    target_software: Editor
+    why: Preserve text
+    bug_premise: rules#premise:bug
+    status: accepted
+"#).unwrap();
+    let manifest = load_manifest(&path).unwrap();
+    let mut s = manifest
+        .snapshot(&load_cached_sources(&manifest).unwrap())
+        .unwrap();
+    let report = analyze_surfaces(&s);
+    assert_eq!(report.load_orders["editor"], ["guide", "copy"]);
+    assert!(report.findings.is_empty());
+    assert_eq!(report.rulings[0].decision, OverlapDecision::IntendedCopy);
+    s.files
+        .iter_mut()
+        .find(|f| f.id.as_str() == "copy.md")
+        .unwrap()
+        .content
+        .push('!');
+    let s = reanalyze(&s);
+    let after = analyze_surfaces(&s);
+    assert_eq!(after.findings.len(), 1);
+    assert_eq!(
+        after.findings[0].kind,
+        SurfaceFindingKind::BuiltVsSourceDrift
+    );
+    assert_eq!(
+        software_patch_findings(&s, "2028-01-01", None)[0].reason,
+        RetirementReason::BugFalsified
+    );
+    assert_eq!(s.falsifications[0].ready_to_retire.len(), 1);
+    let named = awp_workspace::resolve_symbol(&s, "keep-text");
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].id, s.software_patches[0].id.clone().into());
+    assert_eq!(named[0].span, None);
+    assert_eq!(named[0].scope, s.patch_owner(&s.software_patches[0]));
+    assert!(awp_workspace::plan_rename(&s, &named[0].id, "Other").is_err());
+
+    let rules = dir.path().join("docs/rules.awp");
+    let twin = "software_patch KeepText { target_software \"Editor\" why \"Again\" }";
+    fs::write(&rules, fs::read_to_string(&rules).unwrap() + twin).unwrap();
+    let sources = load_cached_sources(&manifest).unwrap();
+    let twice = manifest.snapshot(&sources).unwrap();
+    assert_eq!(twice.software_patches, s.software_patches);
+    assert_eq!(twice.stats.error_count, 1, "{:?}", twice.diagnostics);
+
+    let text = fs::read_to_string(&path).unwrap();
+    let rated = |percent: usize| {
+        let line = format!("    why: Preserve text\n    confidence: {percent}\n");
+        fs::write(&path, text.replace("    why: Preserve text\n", &line)).unwrap();
+        load_manifest(&path)
+    };
+    assert!(rated(100).is_ok());
+    let refused = format!("{:#}", rated(101).unwrap_err());
+    assert!(refused.contains("Invalid confidence"), "{refused}");
+}

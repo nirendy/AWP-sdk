@@ -2,9 +2,11 @@ mod citations;
 mod locate;
 mod modules;
 mod record;
+mod software;
+pub(crate) use software::is_patch_file;
 
 use crate::{
-    ingest::{holds_records, yaml},
+    ingest::{confidence, holds_records, yaml},
     position::span,
 };
 use awp_core::*;
@@ -33,7 +35,7 @@ pub(crate) fn is_record(relative: &Path) -> bool {
                     || (name != "guards" && parts.next().is_some_and(|directory| directory == name))
             })
     };
-    ["tenets", "glossary", "guards"].into_iter().any(named)
+    is_patch_file(relative) || ["tenets", "glossary", "guards"].into_iter().any(named)
 }
 
 struct Document<'a> {
@@ -89,6 +91,15 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot) -> Citations {
     let citations = Citations::new(&documents);
     let mut out = Import::default();
     for document in &documents {
+        if is_patch_file(document.source.id.as_str().as_ref()) {
+            software::import(
+                document,
+                &citations,
+                &mut seed.software_patches,
+                &mut out.diagnostics,
+            );
+            continue;
+        }
         out.tenets(document, &citations);
         out.terms(document);
         out.guards(document, &citations);
@@ -137,6 +148,8 @@ impl Record<'_> {
 
     fn status(&self) -> PremiseStatus {
         match self.text(&["status"]).as_deref() {
+            Some("superseded") => PremiseStatus::Superseded,
+            Some("falsified") => PremiseStatus::Falsified,
             Some("accepted") => PremiseStatus::Accepted,
             Some("experimental") => PremiseStatus::Experimental,
             Some("proposed") => PremiseStatus::Proposed,
@@ -147,6 +160,14 @@ impl Record<'_> {
 }
 
 impl Import {
+    fn confidence(&mut self, document: &Document<'_>, record: &Record<'_>) -> Option<u8> {
+        confidence(record.value).unwrap_or_else(|code| {
+            let range = record.range.clone();
+            self.diagnostics.push(document.finding(range, code));
+            None
+        })
+    }
+
     fn tenets(&mut self, document: &Document<'_>, citations: &Citations) {
         for record in document.records("tenets", GUARD_KEY) {
             let Some(id) = citations::tenet_id(&document.module, &record) else {
@@ -160,7 +181,7 @@ impl Import {
             let span = span(document.source, record.range.clone());
             let module = document.module.clone();
             let priority = record.number("priority");
-            let confidence = record.number("confidence");
+            let confidence = self.confidence(document, &record);
             let status = record.status();
             let mut parents = || {
                 record
@@ -180,6 +201,7 @@ impl Import {
                         symbol,
                         module,
                         statement,
+                        review_by: record.text(&["review_by"]),
                         review_when: record.text(&["review_when"]),
                         status,
                         priority,
@@ -196,6 +218,7 @@ impl Import {
                     module,
                     statement,
                     when_false: record.text(&["when_false", "review_when"]),
+                    review_by: record.text(&["review_by"]),
                     review_when: record.text(&["review_when"]),
                     status,
                     owner: record.text(&["owner"]),
@@ -222,6 +245,7 @@ impl Import {
                         from_principles: principles(&parents),
                         priority,
                         confidence,
+                        review_by: record.text(&["review_by"]),
                         review_when: record.text(&["review_when"]),
                         standalone: record
                             .value
@@ -340,6 +364,7 @@ impl Import {
             };
             let serves_tenets = self.tenets_cited(document, &record, citations, "serves");
             let tensions_tenets = self.tenets_cited(document, &record, citations, "tensions");
+            let confidence = self.confidence(document, &record);
             self.guards.push(Guard {
                 id,
                 symbol: record.key.to_owned(),
@@ -352,8 +377,10 @@ impl Import {
                     .into(),
                 status: record.status(),
                 baseline: record.enforcement("baseline"),
+                review_by: record.text(&["review_by"]),
                 review_when: record.text(&["review_when"]),
-                confidence: record.number("confidence"),
+                priority: record.number("priority"),
+                confidence,
                 runs_at: record.list(&["runs_at"]).join(", "),
                 check: record.text(&["check"]),
                 serves: principles(&serves_tenets),

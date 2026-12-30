@@ -1,5 +1,6 @@
 mod changes;
 mod facts;
+mod finding_groups;
 mod findings;
 mod inspector;
 mod menu;
@@ -13,11 +14,11 @@ mod view_as;
 mod visual;
 mod workbench;
 
-pub use findings::finding_count;
-pub use inspector::inspector;
-pub use peek::peek;
 #[cfg(test)]
-pub use peek::{Peeked, Subject as PeekSubject};
+pub use finding_groups::SurfaceFilter;
+pub use findings::{finding_count, finding_event};
+pub use inspector::{inspector, use_at_cursor};
+pub use peek::{Peeked, Subject as PeekSubject, peek};
 #[cfg(test)]
 pub use rows::place_key;
 pub use rows::section_key;
@@ -27,4 +28,5 @@ pub use title_bar::{notice_bar, title_bar};
 #[cfg(test)]
 pub use tree::{Expansion, Folder, Item, groups};
 pub use view_as::view_popup;
+pub use visual::surface_at_cursor;
 pub use workbench::workbench;

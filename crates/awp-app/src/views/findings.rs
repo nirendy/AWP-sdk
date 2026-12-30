@@ -1,177 +1,99 @@
+use super::finding_groups::{Entry, Findings, Group, show_everything};
 use super::peek::{Peeked, Subject};
-use crate::scope::Filter;
-use crate::session::{Finding, FindingKind, Session};
+use crate::session::Session;
 use crate::state::{Action, Pane, Studio};
-use awp_core::{DeliveryReceiver, Diagnostic, WorkspaceSnapshot};
 use awp_ui::{
-    IconKind, NavKey, Step, Stop, Theme, TreeItem, UiEvent, diagnostic_row, empty_state, labels,
-    paint_focus, part_name, receiver_name, tr_delivery, tree_row,
+    IconKind, NavKey, Step, Stop, TREE_ROW, Theme, TreeItem, UiEvent, diagnostic_row, empty_state,
+    paint_focus, tr_delivery, tree_row,
 };
-use egui::{Rect, RichText, ScrollArea, Ui, Vec2};
+use egui::{Rect, ScrollArea, Ui, Vec2};
+use std::collections::HashMap;
 
 const DIAGNOSTIC: f32 = 30.0;
+const HIDDEN: &str = "findings/hidden";
 
-enum Entry<'a> {
-    Title(&'static str, usize),
-    Problem(&'a Diagnostic),
-    Finding(&'a Finding, Vec<&'a DeliveryReceiver>),
+enum Line<'a> {
+    Title(Group, usize, bool),
+    Entry(Entry<'a>),
     Hidden(usize),
 }
 
-fn concerned<'a>(
-    snapshot: &WorkspaceSnapshot,
-    filter: &Filter,
-    finding: &'a Finding,
-) -> Vec<&'a DeliveryReceiver> {
-    let mut receivers: Vec<_> = finding.receivers.iter().collect();
-    if filter.is_open() {
-        return receivers;
-    }
-    let harness = finding.harness.as_ref();
-    let is_chosen = harness.is_some_and(|id| filter.names(&DeliveryReceiver::Harness(id.clone())));
-    let file = finding
-        .span
-        .as_ref()
-        .and_then(|span| snapshot.file(&span.file));
-    let is_owned = file.is_some_and(|file| filter.focus().contains(&file.scope));
-    let reach = filter.reach();
-    let is_loaded = harness.is_none_or(|id| reach.contains(id));
-    let is_reached = |receiver: &DeliveryReceiver| is_loaded && reach.contains(receiver.id());
-    receivers.retain(|item| is_chosen || is_owned || filter.names(item) || is_reached(item));
-    receivers.sort_by_key(|item| (!filter.names(item), !is_reached(item)));
-    receivers
+struct Row<'a> {
+    stop: Stop,
+    line: Line<'a>,
 }
 
-fn entries<'a>(session: &'a Session, filter: &Filter) -> Vec<Entry<'a>> {
-    let snapshot = &session.snapshot;
-    let is_visible = filter.visible_files(snapshot);
-    let (mut problems, others): (Vec<_>, Vec<_>) = snapshot
-        .diagnostics
-        .iter()
-        .partition(|item| is_visible(&item.span.file));
-    problems.sort_by_key(|item| item.severity as u8);
-    let findings = session.findings().iter();
-    let findings = findings.map(|finding| (finding, concerned(snapshot, filter, finding)));
-    let (kept, away): (Vec<_>, Vec<_>) = findings.partition(|(_, found)| !found.is_empty());
-    let (mut unresolved, mut omitted, mut differing) = (Vec::new(), Vec::new(), Vec::new());
-    for (finding, found) in kept {
-        let group = match finding.kind {
-            FindingKind::Unresolved => &mut unresolved,
-            FindingKind::LeftOut => &mut omitted,
-            _ => &mut differing,
-        };
-        group.push(Entry::Finding(finding, found));
-    }
-    let mut entries = Vec::new();
-    for (title, findings) in [
-        (tr_delivery!(unresolved), unresolved),
-        (tr_delivery!(differences), differing),
-        (tr_delivery!(omissions), omitted),
-    ] {
-        if !findings.is_empty() {
-            entries.push(Entry::Title(title, findings.len()));
-            entries.extend(findings);
+fn rows<'a>(session: &'a Session, studio: &Studio) -> Vec<Row<'a>> {
+    let found = Findings::of(session, &studio.filter, &studio.today());
+    let mut rows = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for (group, entries) in found.groups {
+        let is_open = group.is_open(session, entries.len());
+        rows.push(Row {
+            stop: Stop {
+                key: group.key(),
+                depth: 0,
+                is_open: Some(is_open),
+            },
+            line: Line::Title(group, entries.len(), is_open),
+        });
+        for entry in entries.into_iter().filter(|_| is_open) {
+            let mut key = entry.key();
+            let twins = seen.entry(key.clone()).or_default();
+            if *twins > 0 {
+                key = [key.as_str(), &twins.to_string()].join("|");
+            }
+            *twins += 1;
+            rows.push(Row {
+                stop: Stop {
+                    key,
+                    depth: 1,
+                    is_open: None,
+                },
+                line: Line::Entry(entry),
+            });
         }
     }
-    if !problems.is_empty() {
-        entries.push(Entry::Title(tr_delivery!(problems), problems.len()));
-        entries.extend(problems.into_iter().map(Entry::Problem));
+    if found.hidden > 0 {
+        rows.push(Row {
+            stop: Stop {
+                key: HIDDEN.to_owned(),
+                depth: 0,
+                is_open: None,
+            },
+            line: Line::Hidden(found.hidden),
+        });
     }
-    let hidden = others.len() + away.len();
-    if hidden > 0 {
-        entries.push(Entry::Hidden(hidden));
-    }
-    entries
+    rows
 }
 
 pub fn finding_count(studio: &Studio) -> usize {
     studio.session.as_ref().map_or(0, |session| {
-        let entries = entries(session, &studio.filter);
-        let is_finding =
-            |entry: &&Entry<'_>| matches!(entry, Entry::Problem(_) | Entry::Finding(..));
-        entries.iter().filter(is_finding).count()
+        Findings::of(session, &studio.filter, &studio.today()).count()
     })
 }
 
-fn word(kind: FindingKind) -> (&'static str, IconKind) {
-    match kind {
-        FindingKind::Unresolved => (tr_delivery!(unresolved), IconKind::Error),
-        FindingKind::Drifted => (tr_delivery!(drifted), IconKind::Warning),
-        FindingKind::Missing => (tr_delivery!(missing), IconKind::Error),
-        FindingKind::OverLimit => (tr_delivery!(over_limit), IconKind::Warning),
-        FindingKind::LeftOut => (tr_delivery!(left_out), IconKind::Lock),
+fn with_entry<R>(studio: &Studio, read: impl FnOnce(&Session, &Entry<'_>) -> R) -> Option<R> {
+    let session = studio.session.as_ref()?;
+    let key = studio.list.key()?;
+    let rows = rows(session, studio);
+    match &rows.iter().find(|row| row.stop.key == key)?.line {
+        Line::Entry(entry) => Some(read(session, entry)),
+        Line::Title(..) | Line::Hidden(_) => None,
     }
 }
 
-fn title(snapshot: &WorkspaceSnapshot, finding: &Finding) -> String {
-    let name = finding.name.clone();
-    name.unwrap_or_else(|| part_name(snapshot, &finding.item))
-}
-
-fn receivers(
-    snapshot: &WorkspaceSnapshot,
-    finding: &Finding,
-    found: &[&DeliveryReceiver],
-) -> String {
-    let first = found.first();
-    let mut name = first.map_or(String::new(), |item| receiver_name(snapshot, item));
-    if let Some(harness) = &finding.harness {
-        name = [name, part_name(snapshot, harness)].join(" · ");
-    }
-    match found.len() {
-        0 | 1 => name,
-        count => format!(
-            tr_delivery!(more_receivers_fmt),
-            name = name,
-            count = count - 1
-        ),
-    }
-}
-
-fn opened(entry: &Entry<'_>) -> Option<Action> {
-    Some(match entry {
-        Entry::Title(..) => return None,
-        Entry::Hidden(_) => Action::Filter(Filter::default()),
-        Entry::Problem(problem) => Action::Ui(UiEvent::Reveal(problem.span.clone())),
-        Entry::Finding(finding, _) if finding.kind == FindingKind::LeftOut => {
-            Action::Ui(UiEvent::OpenSource {
-                id: finding.item.clone(),
-                span: finding.span.clone()?,
-            })
-        }
-        Entry::Finding(finding, found) => Action::Ui(UiEvent::OpenDelivery {
-            receiver: (*found.first()?).clone(),
-            harness: finding.harness.clone(),
-            item: finding.item.clone(),
-        }),
-    })
-}
-
-fn detail(snapshot: &WorkspaceSnapshot, entry: &Entry<'_>) -> Option<Subject> {
-    Some(match entry {
-        Entry::Problem(problem) => {
-            let place = format!(
-                tr_delivery!(location_fmt),
-                path = problem.span.file,
-                line = problem.span.start_line
-            );
-            Subject::Note(labels::diagnostic(problem), vec![place])
-        }
-        Entry::Finding(finding, found) => {
-            let names = found.iter().map(|item| receiver_name(snapshot, item));
-            let lines = finding.detail.iter().cloned().chain(names).collect();
-            let name = title(snapshot, finding);
-            Subject::Note([&name, word(finding.kind).0].join(" · "), lines)
-        }
-        Entry::Title(..) | Entry::Hidden(_) => return None,
-    })
+fn detail(session: &Session, entry: &Entry<'_>) -> Subject {
+    let (title, lines) = entry.detail(session);
+    Subject::Note(title, lines)
 }
 
 pub fn finding_detail(studio: &Studio) -> Option<Subject> {
-    let session = studio.session.as_ref()?;
-    let place: usize = studio.list.key()?.parse().ok()?;
-    let entries = entries(session, &studio.filter);
-    detail(&session.snapshot, entries.get(place)?)
+    with_entry(studio, detail)
+}
+
+pub fn finding_event(studio: &Studio) -> Option<UiEvent> {
+    with_entry(studio, |session, entry| entry.definition(session)).flatten()
 }
 
 pub fn findings(
@@ -182,30 +104,31 @@ pub fn findings(
     actions: &mut Vec<Action>,
 ) -> Option<Peeked> {
     let session = studio.session.as_ref()?;
-    let snapshot = &session.snapshot;
-    let entries = entries(session, &studio.filter);
-    if entries.is_empty() {
+    let rows = rows(session, studio);
+    if rows.is_empty() {
         let hint = tr_delivery!(no_findings_hint);
         let title = tr_delivery!(no_findings);
         empty_state(ui, IconKind::Check, title, hint, theme);
         return None;
     }
-    let is_stop = |entry: &Entry<'_>| !matches!(entry, Entry::Title(..));
-    let numbered = entries.iter().enumerate();
-    let stops: Vec<_> = numbered
-        .filter(|(_, entry)| is_stop(entry))
-        .map(|(place, _)| Stop {
-            key: place.to_string(),
-            depth: 0,
-            is_open: None,
-        })
-        .collect();
+    let stops: Vec<_> = rows.iter().map(|row| row.stop.clone()).collect();
+    if studio.list.key().is_none()
+        && let Some(first) = stops.get(1)
+    {
+        studio.list.put(first.key.clone());
+    }
+    let mut folds = Vec::new();
     for key in keys {
         match studio.list.step(*key, &stops) {
             Some(Step::Open(key)) => {
-                let entry = key.parse::<usize>().ok().and_then(|at| entries.get(at));
-                actions.extend(entry.and_then(opened));
+                match rows.iter().find(|row| row.stop.key == key).map(|r| &r.line) {
+                    Some(Line::Title(_, _, is_open)) => folds.push((key, !is_open)),
+                    Some(Line::Entry(entry)) => actions.extend(entry.opened().map(Action::Ui)),
+                    Some(Line::Hidden(_)) => actions.push(show_everything()),
+                    None => {}
+                }
             }
+            Some(Step::Fold(key, is_open)) => folds.push((key, is_open)),
             Some(Step::Peek) => studio.peek = !studio.peek,
             Some(Step::Escape) => studio.peek = false,
             _ => {}
@@ -215,17 +138,22 @@ pub fn findings(
     let follow = studio.list.take_follow();
     let is_focused = studio.pane == Pane::Workbench;
     let mut here = None;
+    let mut chosen = None;
     ScrollArea::vertical()
         .id_salt("findings")
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            for (place, entry) in entries.iter().enumerate() {
-                let is_here = studio.list.is_at(&place.to_string());
-                let size = Vec2::new(ui.available_width(), DIAGNOSTIC);
+            for row in &rows {
+                let is_here = studio.list.is_at(&row.stop.key);
+                let height = match row.line {
+                    Line::Entry(Entry::Problem(_)) => DIAGNOSTIC,
+                    _ => TREE_ROW,
+                };
+                let size = Vec2::new(ui.available_width(), height);
                 let rect = Rect::from_min_size(ui.cursor().min, size);
-                if is_here {
-                    here = detail(snapshot, entry).map(|subject| (rect, subject));
+                if is_here && let Line::Entry(entry) = &row.line {
+                    here = Some((rect, detail(session, entry)));
                 }
                 if is_here && follow {
                     ui.scroll_to_rect(rect, None);
@@ -234,13 +162,18 @@ pub fn findings(
                     continue;
                 }
                 let is_ringed = is_here && is_focused;
-                let action = entry_row(ui, snapshot, (place, entry), is_ringed, theme);
-                actions.extend(action);
-                if is_ringed && matches!(entry, Entry::Problem(_)) {
-                    paint_focus(ui, rect, theme);
+                let is_clicked = draw(ui, session, (row, is_ringed), &mut folds, theme, actions);
+                if is_clicked {
+                    chosen = Some(row.stop.key.clone());
                 }
             }
         });
+    if let Some(key) = chosen {
+        studio.list.put(key);
+    }
+    if let Some(session) = &mut studio.session {
+        session.folders.extend(folds);
+    }
     let (row, subject) = here.filter(|_| is_focused)?;
     Some(Peeked {
         row,
@@ -249,54 +182,53 @@ pub fn findings(
     })
 }
 
-fn entry_row(
+fn draw(
     ui: &mut Ui,
-    snapshot: &WorkspaceSnapshot,
-    (place, entry): (usize, &Entry<'_>),
-    is_focused: bool,
+    session: &Session,
+    (row, is_focused): (&Row<'_>, bool),
+    folds: &mut Vec<(String, bool)>,
     theme: &Theme,
-) -> Option<Action> {
-    let (icon, label, trailing) = match entry {
-        Entry::Title(title, count) => {
-            ui.allocate_ui(Vec2::new(ui.available_width(), DIAGNOSTIC), |ui| {
-                ui.set_min_height(DIAGNOSTIC);
-                ui.horizontal_centered(|ui| {
-                    let title = RichText::new(*title).size(13.0).strong();
-                    ui.label(title.color(theme.text));
-                    let count = RichText::new(count.to_string()).color(theme.text_dim);
-                    ui.label(count);
-                });
-            });
-            return None;
-        }
-        Entry::Problem(problem) => {
+    actions: &mut Vec<Action>,
+) -> bool {
+    let (icon, label, trailing) = match &row.line {
+        Line::Title(group, count, _) => (group.icon(), group.title().to_owned(), count.to_string()),
+        Line::Entry(Entry::Problem(problem)) => {
+            let size = Vec2::new(ui.available_width(), DIAGNOSTIC);
+            let rect = Rect::from_min_size(ui.cursor().min, size);
             let path = problem.span.file.as_str();
-            return diagnostic_row(ui, problem, path, theme).map(Action::Ui);
+            let event = diagnostic_row(ui, problem, path, theme);
+            if is_focused {
+                paint_focus(ui, rect, theme);
+            }
+            let is_clicked = event.is_some();
+            actions.extend(event.map(Action::Ui));
+            return is_clicked;
         }
-        Entry::Hidden(count) => {
+        Line::Entry(entry) => entry.label(session),
+        Line::Hidden(count) => {
             let label = format!(tr_delivery!(hidden_fmt), count = count);
             (IconKind::Filter, label, String::new())
-        }
-        Entry::Finding(finding, found) => {
-            let (word, icon) = word(finding.kind);
-            let label = match &finding.detail {
-                Some(detail) => detail.clone(),
-                None => [&title(snapshot, finding), word].join(" · "),
-            };
-            (icon, label, receivers(snapshot, finding, found))
         }
     };
     let item = TreeItem {
         icon,
         label: &label,
         trailing: Some(&trailing),
-        depth: 0,
-        is_open: None,
+        depth: row.stop.depth,
+        is_open: row.stop.is_open,
         is_active: false,
         is_focused,
-        is_strong: true,
+        is_strong: !matches!(row.line, Line::Entry(_)),
     };
-    let id = ui.make_persistent_id(("finding", place));
-    let is_clicked = tree_row(ui, id, item, theme).response.clicked();
-    is_clicked.then(|| opened(entry)).flatten()
+    let id = ui.make_persistent_id(("finding", &row.stop.key));
+    let shown = tree_row(ui, id, item, theme);
+    let is_clicked = shown.folded || shown.response.clicked();
+    if is_clicked {
+        match &row.line {
+            Line::Title(_, _, is_open) => folds.push((row.stop.key.clone(), !is_open)),
+            Line::Entry(entry) => actions.extend(entry.opened().map(Action::Ui)),
+            Line::Hidden(_) => actions.push(show_everything()),
+        }
+    }
+    is_clicked
 }

@@ -1,10 +1,13 @@
 use super::findings::finding_detail;
 use super::peek::{Subject, note};
+use super::visual::surface_at_cursor;
 use crate::session::Session;
 use crate::state::{Action, Pane, Section, Studio};
+use awp_core::AnyEntityId;
 use awp_ui::{
-    Cursor, IconKind, NavKey, Step, Stop, Theme, TreeItem, UiEvent, claim_pane, empty_state,
-    entity_facts, harness_card, labels, open_source_button, tr_delivery, tree_row, why_here,
+    Cursor, IconKind, NavKey, RelationLine, Theme, UiEvent, claim_pane, empty_state, entity_facts,
+    harness_card, labels, open_source_button, relation_lines, relation_list, surface_facts,
+    surface_source, tr_delivery, tr_relations, why_here,
 };
 use egui::{RichText, ScrollArea, Ui, Vec2};
 
@@ -42,9 +45,13 @@ pub fn inspector(
         .flatten();
     let is_page = studio.is_page();
     let mut cursor = std::mem::take(&mut studio.uses);
+    let today = studio.today();
     let Some(session) = &studio.session else {
         return;
     };
+    let surface = (studio.section == Section::Surfaces)
+        .then(|| surface_at_cursor(session))
+        .flatten();
     ScrollArea::vertical()
         .id_salt("inspector")
         .auto_shrink(false)
@@ -61,8 +68,10 @@ pub fn inspector(
             if shows_delivery && let Some(Ok(report)) = session.delivered() {
                 ui.scroll_with_delta(scrolled(keys));
                 let shown = (&session.snapshot, report);
-                let event = why_here(ui, shown, &session.delivery, theme);
-                let event = event.and_then(|event| open_source_button(ui, event, theme));
+                let why = why_here(ui, shown, &session.delivery, theme);
+                let source = why.source;
+                let source = source.and_then(|event| open_source_button(ui, event, theme));
+                let event = source.or(why.event);
                 actions.extend(event.map(Action::Ui));
             } else if let Some(harness) = session.opened_harness() {
                 let event = harness_card(ui, &session.snapshot, harness, theme);
@@ -76,10 +85,18 @@ pub fn inspector(
                 for line in [kind, &scope, &tokens, document.id.as_str()] {
                     ui.label(RichText::new(line).color(theme.text_dim));
                 }
-            } else if let Some(id) = session.selected() {
-                entity_facts(ui, &session.snapshot, id, theme);
+            } else if let Some(id) = studio.shown_entity() {
+                entity_facts(ui, (&session.snapshot, &today), id, theme);
                 let is_focused = studio.pane == Pane::Inspector;
-                uses(ui, session, (keys, is_focused, &mut cursor), theme, actions);
+                let walk = (keys, is_focused, &mut cursor);
+                let event = relations(ui, session, id, walk, theme);
+                actions.extend(event.map(Action::Ui));
+            } else if let Some(surface) = surface {
+                ui.scroll_with_delta(scrolled(keys));
+                surface_facts(ui, (&session.snapshot, session.surfaces()), surface, theme);
+                let source = surface_source(&session.snapshot, surface);
+                let source = source.and_then(|event| open_source_button(ui, event, theme));
+                actions.extend(source.map(Action::Ui));
             } else {
                 let (title, hint) = (tr_delivery!(select_row), tr_delivery!(select_row_hint));
                 empty_state(ui, IconKind::Info, title, hint, theme);
@@ -88,86 +105,34 @@ pub fn inspector(
     studio.uses = cursor;
 }
 
-struct Use {
-    label: String,
-    note: String,
-    icon: IconKind,
-    event: UiEvent,
+fn relations_of(session: &Session, id: &AnyEntityId) -> Vec<RelationLine> {
+    let others = session.other_references(id);
+    relation_lines(&session.snapshot, session.relations(), id, &others)
 }
 
-fn found_uses(session: &Session) -> Vec<Use> {
-    let spans = session.references().into_iter();
-    let uses = spans.map(|span| {
-        let place = format!(
-            tr_delivery!(location_fmt),
-            path = span.file,
-            line = span.start_line
-        );
-        let around = session.enclosing(&span);
-        Use {
-            label: around.map_or_else(|| span.file.to_string(), |item| item.label().to_owned()),
-            icon: around.map_or(IconKind::Document, |item| IconKind::for_symbol(item.kind)),
-            note: place,
-            event: UiEvent::OpenSource {
-                id: around.map_or(String::new(), |item| item.id.to_string()),
-                span,
-            },
-        }
-    });
-    uses.collect()
+pub fn use_at_cursor(studio: &Studio) -> Option<UiEvent> {
+    let session = studio.session.as_ref()?;
+    if studio.shows_delivery() || studio.is_page() {
+        return None;
+    }
+    let lines = relations_of(session, studio.shown_entity()?);
+    lines.into_iter().find_map(|line| match line {
+        RelationLine::Link(link) if studio.uses.is_at(&link.key) => Some(link.event),
+        _ => None,
+    })
 }
 
-fn uses(
+pub fn relations(
     ui: &mut Ui,
     session: &Session,
+    id: &AnyEntityId,
     (keys, is_focused, cursor): (&[NavKey], bool, &mut Cursor),
     theme: &Theme,
-    actions: &mut Vec<Action>,
-) {
-    let found = found_uses(session);
-    ui.add_space(8.0);
-    let title = format!("{} · {}", tr_delivery!(used_by), found.len());
-    ui.label(RichText::new(title).size(12.5).strong().color(theme.text));
-    if found.is_empty() {
-        ui.label(RichText::new(tr_delivery!(not_used)).color(theme.text_dim));
-        return;
+) -> Option<UiEvent> {
+    if session.is_catching_up() {
+        let text = RichText::new(tr_relations!(relations_wait)).size(11.5);
+        ui.label(text.color(theme.text_dim));
     }
-    let stops: Vec<_> = (0..found.len())
-        .map(|place| Stop {
-            key: place.to_string(),
-            depth: 0,
-            is_open: None,
-        })
-        .collect();
-    for key in keys {
-        if let Some(Step::Open(key)) = cursor.step(*key, &stops)
-            && let Some(item) = key.parse::<usize>().ok().and_then(|at| found.get(at))
-        {
-            actions.push(Action::Ui(item.event.clone()));
-        }
-    }
-    cursor.settle(&stops);
-    let follow = cursor.take_follow();
-    ui.spacing_mut().item_spacing.y = 1.0;
-    for (place, item) in found.iter().enumerate() {
-        let is_here = cursor.is_at(&place.to_string());
-        let row = TreeItem {
-            icon: item.icon,
-            label: &item.label,
-            trailing: Some(&item.note),
-            depth: 0,
-            is_open: None,
-            is_active: false,
-            is_focused: is_here && is_focused,
-            is_strong: false,
-        };
-        let id = ui.make_persistent_id(("use", place));
-        let response = tree_row(ui, id, row, theme).response;
-        if is_here && follow {
-            response.scroll_to_me(None);
-        }
-        if response.on_hover_text(&item.note).clicked() {
-            actions.push(Action::Ui(item.event.clone()));
-        }
-    }
+    let lines = relations_of(session, id);
+    relation_list(ui, &lines, (keys, is_focused, cursor), theme)
 }

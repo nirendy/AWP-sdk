@@ -87,6 +87,9 @@ pub(crate) fn print(
             number(item.owned_tokens),
             number(item.on_demand_tokens)
         )?;
+        for id in &item.skill_patches {
+            writeln!(out, "    Skill patch  {id}")?;
+        }
         for repeated in item.paths.iter().skip(1) {
             writeln!(
                 out,

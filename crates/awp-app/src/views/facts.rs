@@ -1,16 +1,21 @@
 use awp_core::{AnyEntityId, WorkspaceSnapshot};
 use awp_ui::{
-    IconKind, Theme, UiEvent, adviser_card, card, labels, project_card, section_header, symbol_row,
+    IconKind, Retiring, Theme, UiEvent, adviser_card, card, labels, project_card, section_header,
+    software_patch_card, symbol_row,
 };
 use egui::Ui;
 
 pub fn card_for(
     ui: &mut Ui,
-    snapshot: &WorkspaceSnapshot,
+    (snapshot, retiring): (&WorkspaceSnapshot, Retiring<'_>),
     id: &AnyEntityId,
     theme: &Theme,
 ) -> Option<UiEvent> {
     match id {
+        AnyEntityId::SoftwarePatch(id) => {
+            let patch = snapshot.software_patch(id)?;
+            return software_patch_card(ui, snapshot, patch, retiring, theme);
+        }
         AnyEntityId::Project(id) => {
             return project_card(ui, snapshot.project(id)?, snapshot, theme);
         }

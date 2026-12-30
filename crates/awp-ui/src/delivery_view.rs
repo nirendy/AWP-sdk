@@ -6,8 +6,8 @@ use crate::delivery_rows::{
 use crate::icons::{IconKind, paint_icon};
 use crate::theme::{Theme, cr, with_alpha};
 use crate::tree_row::{fold_arrow, paint_focus};
-use crate::widgets::{elided, empty_state, meta, paint_left, pill_button};
-use crate::{UiEvent, tr_delivery};
+use crate::widgets::{badge_text, elided, empty_state, meta, paint_badge, paint_left, pill_button};
+use crate::{UiEvent, tr_delivery, tr_relations};
 use awp_core::{
     DeliveryItem, DeliveryReport, DeliveryStatus, HarnessRecord, LoadedState, WorkspaceSnapshot,
 };
@@ -171,7 +171,7 @@ fn title(ui: &Ui, rect: Rect, (name, note): (&str, &str), theme: &Theme) -> f32 
     left
 }
 
-fn item_cells(ui: &Ui, row: Rect, left: f32, item: &DeliveryItem, theme: &Theme) {
+fn item_cells(ui: &Ui, row: Rect, left: f32, item: &DeliveryItem, theme: &Theme) -> Option<Rect> {
     let columns = Columns::of(row);
     let icon = Pos2::new(left + 7.0, row.center().y);
     let icon = Rect::from_center_size(icon, Vec2::splat(13.0));
@@ -186,14 +186,18 @@ fn item_cells(ui: &Ui, row: Rect, left: f32, item: &DeliveryItem, theme: &Theme)
     *name.left_mut() = left + 20.0;
     let over = (IconKind::Warning, tr_delivery!(over_limit), theme.warn);
     let mut shown = name;
-    if item.exceeds_limit {
-        *shown.right_mut() = (name.right() - 104.0).max(name.left() + 40.0);
+    let is_patched = !item.skill_patches.is_empty();
+    for (is_marked, width) in [(item.exceeds_limit, 104.0), (is_patched, 66.0)] {
+        if is_marked {
+            *shown.right_mut() = (shown.right() - width).max(name.left() + 40.0);
+        }
     }
     let end = title(ui, shown, (&item.name, kind_name(item.kind)), theme);
+    *name.left_mut() = end.min(shown.right());
     if item.exceeds_limit {
-        *name.left_mut() = end.min(shown.right());
-        mark(ui, name, over);
+        *name.left_mut() += mark(ui, name, over) + 8.0;
     }
+    let patched = is_patched.then(|| patch_mark(ui, name, item.skill_patches.len(), theme));
     match &item.source_rev {
         Some(revision) => cell(ui, columns.source, short(revision), theme.text_dim, true),
         None => cell(
@@ -209,6 +213,22 @@ fn item_cells(ui: &Ui, row: Rect, left: f32, item: &DeliveryItem, theme: &Theme)
     cell(ui, columns.loaded, loaded, color, false);
     number(ui, columns.tokens, item.owned_tokens, theme);
     number(ui, columns.on_demand, item.on_demand_tokens, theme);
+    patched
+}
+
+fn patch_mark(ui: &Ui, rect: Rect, count: usize, theme: &Theme) -> Rect {
+    let text = match count {
+        1 => tr_relations!(skill_patch).to_owned(),
+        count => [tr_relations!(skill_patch), &count.to_string()].join(" "),
+    };
+    let font = FontId::proportional(10.5);
+    let color = badge_text(theme.accent2, theme);
+    let text = elided(ui.painter(), &text, font, color, rect.width() - 12.0);
+    let size = text.size() + Vec2::new(12.0, 4.0);
+    let place = Pos2::new(rect.left(), rect.center().y - size.y * 0.5);
+    let place = Rect::from_min_size(place, size);
+    paint_badge(ui.painter(), place, text, theme.accent2);
+    place
 }
 
 pub(crate) fn loaded_name(state: LoadedState, theme: &Theme) -> (&'static str, Color32) {
@@ -236,12 +256,12 @@ fn row_cells(
     snapshot: &WorkspaceSnapshot,
     (rect, row): (Rect, &DeliveryRow<'_>),
     theme: &Theme,
-) {
+) -> Option<Rect> {
     let left = rect.left() + 24.0 + f32::from(row.stop.depth) * INDENT;
     let name = row_name(snapshot, row);
     let plain = Rect::from_min_max(Pos2::new(left, rect.top()), rect.max);
     match &row.kind {
-        RowKind::Item(item) => item_cells(ui, rect, left, item, theme),
+        RowKind::Item(item) => return item_cells(ui, rect, left, item, theme),
         RowKind::Path(item, _) => {
             let first = item.counted_at().map(owner_of).unwrap_or_default();
             let counted = first.last().map(|id| part_name(snapshot, id));
@@ -277,6 +297,7 @@ fn row_cells(
             title(ui, plain, (&name, &note), theme);
         }
     }
+    None
 }
 
 fn header(ui: &mut Ui, theme: &Theme) {
@@ -567,7 +588,20 @@ pub fn delivery_view(
                         folded = Some((row.stop.key.clone(), !is_open));
                     }
                 }
-                row_cells(ui, page.snapshot, (rect, row), theme);
+                let patched = row_cells(ui, page.snapshot, (rect, row), theme);
+                let patches = match &row.kind {
+                    RowKind::Item(item) => item.skill_patches.as_slice(),
+                    _ => &[],
+                };
+                if let (Some(place), Some(patch)) = (patched, patches.first()) {
+                    let link = ui.interact(place, id.with("patch"), Sense::click());
+                    let name = tr_relations!(skill_patch_hint);
+                    link.widget_info(|| WidgetInfo::labeled(Role::Link, true, name));
+                    let link = link.on_hover_cursor(CursorIcon::PointingHand);
+                    if link.on_hover_text(name).clicked() {
+                        output.event = Some(UiEvent::Select(patch.clone().into()));
+                    }
+                }
                 if response.clicked() {
                     state.cursor.put(row.stop.key.clone());
                     state.cursor.take_follow();

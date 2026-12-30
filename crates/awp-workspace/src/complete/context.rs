@@ -31,63 +31,27 @@ pub(super) struct Context<'a> {
 pub(super) fn declaration(word: &str) -> Option<SymbolKind> {
     use SymbolKind::*;
     [
-        Module, Premise, Principle, Outcome, Bundle, Term, Guard, Skill, Workflow, Loadout,
-        Profile, Overlay,
+        Module,
+        Premise,
+        Principle,
+        Outcome,
+        Bundle,
+        Term,
+        Guard,
+        Skill,
+        Workflow,
+        Loadout,
+        Profile,
+        Overlay,
+        Vision,
+        Decision,
+        SoftwarePatch,
     ]
     .into_iter()
     .find(|kind| kind.as_str() == word)
 }
 
-pub(super) fn fields(kind: SymbolKind) -> &'static [&'static str] {
-    use SymbolKind::*;
-    match kind {
-        Module | Project | Adviser | Vision | Decision => &[],
-        Premise => &[
-            "statement",
-            "when_false",
-            "status",
-            "priority",
-            "confidence",
-            "review_when",
-            "owner",
-        ],
-        Principle => &[
-            "rule",
-            "prefers",
-            "over",
-            "frame",
-            "ref",
-            "standalone",
-            "status",
-            "priority",
-            "confidence",
-            "review_when",
-        ],
-        Outcome => &["check", "evidence"],
-        Bundle => &["use", "prove"],
-        Term => &["definition", "label", "avoid"],
-        Guard => &["prevents", "mode", "runs_at", "check", "serves", "tensions"],
-        Skill => &[
-            "trigger",
-            "title",
-            "description",
-            "goal",
-            "use",
-            "drop",
-            "prove",
-            "phase",
-            "route",
-            "escalate",
-            "attach",
-            "note",
-            "body",
-        ],
-        Workflow => &["step", "title", "goal", "use", "from"],
-        Loadout => &["include", "use"],
-        Profile => &["harness", "include", "always_on_budget"],
-        Overlay => &["upstream", "pin", "path", "mode", "compiles_to", "drops"],
-    }
-}
+use awp_lang::declaration_fields as fields;
 
 fn nested_fields(field: &str) -> &'static [&'static str] {
     match field {
@@ -99,7 +63,22 @@ fn nested_fields(field: &str) -> &'static [&'static str] {
 
 fn choices(kind: SymbolKind, field: &str) -> &'static [&'static str] {
     match (kind, field) {
-        (_, "status") => &["accepted", "proposed", "experimental", "deprecated"],
+        (SymbolKind::Premise, "status") => &[
+            "accepted",
+            "proposed",
+            "experimental",
+            "deprecated",
+            "superseded",
+            "falsified",
+        ],
+        (_, "status") => &[
+            "accepted",
+            "proposed",
+            "experimental",
+            "deprecated",
+            "superseded",
+        ],
+        (_, "scope") => &["global", "project", "repo"],
         (_, "frame") => &["positive", "balanced"],
         (_, "evidence") => &[
             "command_output",
@@ -117,7 +96,13 @@ fn choices(kind: SymbolKind, field: &str) -> &'static [&'static str] {
 fn targets(kind: SymbolKind, field: &str) -> &'static [SymbolKind] {
     use SymbolKind::*;
     match (kind, field) {
-        (Workflow, "use") | (_, "drop" | "serves" | "tensions") => &[Principle],
+        (_, "terms" | "related" | "imports") => &[Term],
+        (Decision, "upstream") => &[Decision],
+        (SoftwarePatch, "bug_premise") => &[Premise],
+        (Decision | Guard, "serves" | "tensions") | (Vision | Principle, "from") => {
+            &[Premise, Vision, Principle]
+        }
+        (Workflow, "use") | (_, "drop") => &[Principle],
         (_, "use") => &[Principle, Bundle],
         (_, "prove") => &[Outcome],
         (_, "from") => &[Premise],
@@ -222,6 +207,9 @@ impl<'a> Context<'a> {
                 &[],
                 vec![
                     "premise",
+                    "decision",
+                    "vision",
+                    "software_patch",
                     "principle",
                     "outcome",
                     "bundle",
@@ -235,8 +223,10 @@ impl<'a> Context<'a> {
                 ],
             ),
             ["principle", _] => (&[], vec!["from"]),
-            ["principle", _, "from"] => (&[SymbolKind::Premise], vec!["all", "any"]),
-            ["principle", _, "from", ..] => (&[SymbolKind::Premise], Vec::new()),
+            ["principle", _, "from"] => {
+                (targets(SymbolKind::Principle, "from"), vec!["all", "any"])
+            }
+            ["principle", _, "from", ..] => (targets(SymbolKind::Principle, "from"), Vec::new()),
             ["skill", _, ":"] => (
                 &[],
                 vec![
@@ -254,13 +244,13 @@ impl<'a> Context<'a> {
 
     fn field_choices(&self, owner: SymbolKind) -> (&'static [SymbolKind], Vec<&'static str>) {
         let Some(field) = self.field else {
-            return (&[], fields(owner).to_vec());
+            return (&[], fields(owner));
         };
         if field == "route" && self.arrow {
             match self.values {
                 0 => return (&[], vec!["invoke", "consult", "tell_user"]),
                 1 => return (&[SymbolKind::Skill], Vec::new()),
-                _ => return (&[], fields(owner).to_vec()),
+                _ => return (&[], fields(owner)),
             }
         }
         let symbols = targets(owner, field);
@@ -268,7 +258,7 @@ impl<'a> Context<'a> {
             return (symbols, choices(owner, field).to_vec());
         }
         let symbols = if field == "compiles_to" { &[] } else { symbols };
-        (symbols, fields(owner).to_vec())
+        (symbols, fields(owner))
     }
 }
 
@@ -331,12 +321,24 @@ mod tests {
     fn every_offered_field_is_accepted_by_the_parser() {
         use SymbolKind::*;
         for kind in [
-            Premise, Principle, Outcome, Bundle, Term, Guard, Skill, Workflow, Loadout, Profile,
+            Premise,
+            Principle,
+            Outcome,
+            Bundle,
+            Term,
+            Guard,
+            Skill,
+            Workflow,
+            Loadout,
+            Profile,
             Overlay,
+            Vision,
+            Decision,
+            SoftwarePatch,
         ] {
             let header = if kind == Skill { ": rule" } else { "" };
             for field in fields(kind) {
-                assert!(awp_lang::keywords().contains(field));
+                assert!(awp_lang::keywords().contains(&field));
                 let parsed = awp_lang::parse(&SourceFile::local(
                     FileId::new("probe.awp"),
                     "probe.awp",

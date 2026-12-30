@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FalsificationReport {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ready_to_retire: Vec<crate::SoftwarePatchId>,
     pub premise_id: PremiseId,
     pub falls_count: usize,
     pub weakened_count: usize,

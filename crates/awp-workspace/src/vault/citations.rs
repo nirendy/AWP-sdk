@@ -249,7 +249,10 @@ impl Citations {
 fn sibling_tenets(file: &FileId) -> Option<FileId> {
     let (directory, name) = file.as_str().rsplit_once('/')?;
     let (stem, extension) = name.rsplit_once('.')?;
-    if !matches!(stem, "guards" | "proposed-tenets" | "base-tenets") {
+    if !matches!(
+        stem,
+        "guards" | "software-patches" | "proposed-tenets" | "base-tenets"
+    ) {
         return None;
     }
     Some(FileId::new(format!("{directory}/tenets.{extension}")))

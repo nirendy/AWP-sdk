@@ -146,6 +146,48 @@ pub(crate) fn manifest(manifest: &WorkspaceManifest) -> Result<()> {
         manifest.version
     );
     location(&manifest.cache_dir)?;
+    let mut surfaces = BTreeSet::new();
+    for surface in &manifest.surfaces {
+        argument(&surface.id)?;
+        ensure!(
+            surfaces.insert(&surface.id),
+            "Duplicate surface ID {}",
+            surface.id
+        );
+        ensure!(
+            !surface.owner.trim().is_empty(),
+            "Missing owner for {}",
+            surface.id
+        );
+        if let Some(file) = &surface.file {
+            relative(file.as_str())?;
+        }
+    }
+    let mut patches = BTreeSet::new();
+    for patch in &manifest.software_patches {
+        ensure!(
+            patches.insert(&patch.id),
+            "Duplicate software patch ID {}",
+            patch.id
+        );
+        ensure!(
+            patch.span.is_none(),
+            "Manifest patches cannot supply source spans"
+        );
+        ensure!(
+            patch
+                .review_by
+                .as_deref()
+                .is_none_or(awp_core::valid_review_date),
+            "Invalid review_by for {}",
+            patch.id
+        );
+        ensure!(
+            patch.confidence.is_none_or(awp_core::valid_confidence),
+            "Invalid confidence for {}. Expected 0 to 100",
+            patch.id
+        );
+    }
     let mut harnesses = BTreeSet::new();
     for harness in &manifest.harnesses {
         argument(&harness.id)?;

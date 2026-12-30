@@ -4,6 +4,7 @@ mod externals;
 mod fixture;
 mod pages;
 mod remote;
+mod surfaces;
 mod views;
 
 use crate::lineage_layout::{Lineage, Openness};

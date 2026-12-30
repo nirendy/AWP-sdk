@@ -22,3 +22,33 @@ profile Everyday {
   harness "a", "b"
   include Review, Notes
 }
+
+term Draft {
+  label "draft"
+  definition "A text that still needs approval."
+  avoid "rough copy" "version"
+}
+
+term Revision {
+  label "revision"
+  definition "A change to a text."
+  avoid "version"
+}
+
+premise LostCitations {
+  statement "The exporter drops citations from a draft."
+  when_false "A draft keeps all citations after export."
+  status accepted
+  terms Draft
+}
+
+decision ArchiveDraft {
+  title "Keep the text until approval"
+  summary "An early version was called a rough copy."
+  status experimental
+  priority 3
+  confidence 70
+  review_by "2027-03-01"
+  review_trigger "The next exporter release"
+  serves LostCitations
+}

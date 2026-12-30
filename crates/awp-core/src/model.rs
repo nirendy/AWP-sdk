@@ -17,6 +17,7 @@ pub struct Premise {
     pub statement: String,
     pub when_false: Option<String>,
     #[serde(default)]
+    pub review_by: Option<String>,
     pub review_when: Option<String>,
     #[serde(default)]
     pub status: PremiseStatus,
@@ -33,6 +34,8 @@ pub enum PremiseStatus {
     Proposed,
     Experimental,
     Deprecated,
+    Superseded,
+    Falsified,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +53,7 @@ pub struct Principle {
     #[serde(default)]
     pub standalone: bool,
     #[serde(default)]
+    pub review_by: Option<String>,
     pub review_when: Option<String>,
     pub id: PrincipleId,
     pub symbol: String,
@@ -128,9 +132,11 @@ pub struct Term {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Guard {
+    pub priority: Option<u8>,
     #[serde(default)]
     pub status: PremiseStatus,
     pub baseline: Option<String>,
+    pub review_by: Option<String>,
     pub review_when: Option<String>,
     pub confidence: Option<u8>,
     #[serde(default)]
@@ -464,9 +470,12 @@ pub struct RuleDocument {
     pub token_count: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionStatus {
+    #[default]
+    Unspecified,
+    Experimental,
     Accepted,
     Proposed,
     Deprecated,
@@ -479,6 +488,7 @@ pub struct Vision {
     pub module: ModuleId,
     pub statement: String,
     #[serde(default)]
+    pub review_by: Option<String>,
     pub review_when: Option<String>,
     #[serde(default)]
     pub status: PremiseStatus,
@@ -490,11 +500,15 @@ pub struct Vision {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
+    pub review_by: Option<String>,
+    pub priority: Option<u8>,
+    pub confidence: Option<u8>,
     pub id: DecisionId,
     pub symbol: String,
     pub module: ModuleId,
     pub title: String,
     pub area: String,
+    #[serde(default)]
     pub status: DecisionStatus,
     pub summary: String,
     pub review_trigger: Option<String>,

@@ -4,7 +4,7 @@ use awp_core::*;
 use serde_yaml_ng::Value;
 use std::ops::Range;
 
-pub(super) struct Markdown<'a> {
+pub(crate) struct Markdown<'a> {
     pub front: Option<Range<usize>>,
     pub body: &'a str,
 }

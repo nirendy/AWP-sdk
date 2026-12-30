@@ -331,7 +331,7 @@ pub(super) fn federated() -> WorkspaceSnapshot {
             kind: SymbolKind::Loadout,
             scope: Scope::Global,
             summary: String::new(),
-            span: at("list.json"),
+            span: Some(at("list.json")),
         }],
         projects: vec![Project {
             description: Default::default(),

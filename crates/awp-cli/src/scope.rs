@@ -73,7 +73,10 @@ impl Selection {
         match &symbol.id {
             AnyEntityId::Skill(id) if self.skills.contains(id) => true,
             AnyEntityId::Profile(id) if self.profiles.contains(id) => true,
-            _ => self.files.contains(&symbol.span.file),
+            _ => {
+                let span = symbol.span.as_ref();
+                span.is_some_and(|span| self.files.contains(&span.file))
+            }
         }
     }
 }

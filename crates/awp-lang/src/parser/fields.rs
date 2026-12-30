@@ -1,9 +1,50 @@
 use super::*;
 
-fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]) {
+pub(super) fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]) {
     use SymbolKind::*;
     match kind {
-        Module | Vision | Decision | Project | Adviser => unreachable!(),
+        Module | Project | Adviser => (&[], &[]),
+        Vision => (
+            &["statement"],
+            &[
+                "from",
+                "status",
+                "priority",
+                "confidence",
+                "review_by",
+                "review_when",
+                "owner",
+                "terms",
+            ],
+        ),
+        Decision => (
+            &["title"],
+            &[
+                "area",
+                "summary",
+                "serves",
+                "tensions",
+                "upstream",
+                "status",
+                "priority",
+                "confidence",
+                "review_by",
+                "review_trigger",
+                "terms",
+            ],
+        ),
+        SoftwarePatch => (
+            &["target_software", "why"],
+            &[
+                "scope",
+                "until",
+                "bug_premise",
+                "status",
+                "priority",
+                "confidence",
+                "review_by",
+            ],
+        ),
         Premise => (
             &["statement"],
             &[
@@ -12,6 +53,8 @@ fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]
                 "priority",
                 "confidence",
                 "review_when",
+                "review_by",
+                "terms",
                 "owner",
             ],
         ),
@@ -27,11 +70,13 @@ fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]
                 "priority",
                 "confidence",
                 "review_when",
+                "review_by",
+                "terms",
             ],
         ),
         Outcome => (&["check", "evidence"], &[]),
         Bundle => (&[], &["use", "prove"]),
-        Term => (&["definition"], &["label", "avoid"]),
+        Term => (&["definition"], &["label", "avoid", "related", "imports"]),
         Guard => (
             &["prevents", "mode", "runs_at"],
             &[
@@ -41,13 +86,17 @@ fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]
                 "status",
                 "confidence",
                 "review_when",
+                "review_by",
+                "terms",
                 "baseline",
+                "priority",
             ],
         ),
         Skill => (
             &[],
             &[
                 "trigger",
+                "terms",
                 "title",
                 "description",
                 "goal",
@@ -62,7 +111,7 @@ fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]
                 "body",
             ],
         ),
-        Workflow => (&["step"], &["title", "goal", "use", "from"]),
+        Workflow => (&["step"], &["title", "goal", "use", "from", "terms"]),
         Loadout => (&["include"], &["use"]),
         Profile => (&["harness", "include"], &["always_on_budget"]),
         Overlay => (
@@ -129,7 +178,36 @@ impl Parser {
                 "use" | "drop" | "prove" | "from" | "serves" | "tensions" | "include" => {
                     values = self.names(&stops)?;
                 }
-                "compiles_to" => values.push(self.symbol(true)?),
+                "compiles_to" | "bug_premise" => values.push(self.symbol(true)?),
+                "related" | "imports" | "terms" => values = self.names(&stops)?,
+                "upstream" if kind == SymbolKind::Decision => values = self.names(&stops)?,
+                "review_by" => {
+                    let date = if self.at(Kind::Word) {
+                        self.bump()
+                    } else {
+                        self.literal()?
+                    };
+                    if !valid_review_date(&date.text) {
+                        return self.fail("Expected a calendar date in YYYY-MM-DD format");
+                    }
+                    values.push(date);
+                }
+                "scope" => {
+                    fields.patch_scope = Some(if self.eat("global") {
+                        SoftwarePatchScope::Global
+                    } else if self.eat("repo") {
+                        SoftwarePatchScope::Repo {
+                            repo: self.literal()?.text,
+                        }
+                    } else if self.eat("project") {
+                        let Ok(project) = self.literal()?.text.parse() else {
+                            return self.fail("Expected a canonical project ID");
+                        };
+                        SoftwarePatchScope::Project { project }
+                    } else {
+                        return self.fail("Expected global, project or repo");
+                    });
+                }
                 "harness" | "avoid" | "attach" | "escalate" => values = self.literals()?,
                 "always_on_budget" => fields.budget = Some(self.number()?),
                 "standalone" => {
@@ -143,6 +221,8 @@ impl Parser {
                     };
                     if key.text == "priority" {
                         fields.priority = Some(value);
+                    } else if !valid_confidence(value) {
+                        return self.fail("Expected a confidence from 0 to 100");
                     } else {
                         fields.confidence = Some(value);
                     }
@@ -151,9 +231,9 @@ impl Parser {
                     let status = choice(&self.current().text);
                     if !self.at(Kind::Word)
                         || matches!(status, None | Some(PremiseStatus::Unspecified))
+                        || (status == Some(PremiseStatus::Falsified) && kind != SymbolKind::Premise)
                     {
-                        return self
-                            .fail("Expected accepted, proposed, experimental or deprecated");
+                        return self.fail("Expected a valid approval status");
                     }
                     fields.status = status;
                     self.bump();

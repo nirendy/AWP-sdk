@@ -1,7 +1,8 @@
 use super::{CenterTab, Pane, Place, Section, Studio};
 use crate::history::{Opened, Point};
 use crate::scope::Filter;
-use awp_core::{AnyEntityId, DeliveryReceiver, Scope, Span};
+use crate::session::Session;
+use awp_core::{AnyEntityId, DeliveryReceiver, Scope, Span, SymbolInfo};
 use awp_ui::UiEvent;
 
 fn is_delivery_subject(id: &AnyEntityId) -> bool {
@@ -18,7 +19,11 @@ impl Studio {
         };
         let is_harness = session.opened_harness().is_some();
         let is_loose = session.is_empty_handed() && self.tab != CenterTab::Source;
-        let has_source = !is_harness && !is_loose && session.active_source().is_some();
+        let is_placed = |symbol: &SymbolInfo| symbol.span.is_some();
+        let has_source = !is_harness
+            && !is_loose
+            && session.active_source().is_some()
+            && session.selected_symbol().is_none_or(is_placed);
         let is_offered = |tab: &CenterTab| match tab {
             CenterTab::Effective => session.receiver().is_some(),
             CenterTab::Visual => true,
@@ -43,6 +48,15 @@ impl Studio {
         !self.is_page() && self.shown_tab() == CenterTab::Effective
     }
 
+    pub fn lists_rows(&self) -> bool {
+        let session = self.session.as_ref();
+        let is_overview = session.is_some_and(Session::is_empty_handed);
+        let shows_map = session.is_some_and(|session| session.panes.reasons.shows_map);
+        is_overview
+            && self.shown_tab() == CenterTab::Visual
+            && (self.section == Section::Surfaces || self.section == Section::Tenets && !shows_map)
+    }
+
     pub fn open_place(&mut self, place: Place) {
         if self.section.place() != place {
             self.section = place.sections()[0];
@@ -64,6 +78,7 @@ impl Studio {
 
     pub fn open_section(&mut self, section: Section) {
         self.section = section;
+        self.sidebar.put(crate::views::section_key(section));
         self.show_overview();
     }
 
@@ -230,6 +245,12 @@ impl Studio {
                 harness,
                 item,
             } => self.open_delivery(receiver, harness, &item),
+            UiEvent::OpenFinding(finding) => {
+                session.panes.surfaces.point_at(finding);
+                self.open_section(Section::Surfaces);
+                self.pane = Pane::Workbench;
+            }
+            UiEvent::Rule(ruling) => self.rule(&ruling),
         }
     }
 
@@ -312,5 +333,6 @@ impl Studio {
         self.list = point.list;
         self.pane = point.pane;
         self.peek = false;
+        self.peeks_uses = false;
     }
 }

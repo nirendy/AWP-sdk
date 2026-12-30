@@ -1,4 +1,4 @@
-use super::Session;
+use super::{Insights, Session};
 use crate::task::{Stopped, Task};
 use awp_core::{AnyEntityId, DeliveryReceiver, DeliveryReport, HarnessRecord, Span};
 use awp_core::{DeliveryItem, WorkspaceSnapshot};
@@ -36,8 +36,8 @@ pub(super) struct Deliveries {
     opened_harness: Option<String>,
     choices: BTreeMap<String, Option<String>>,
     current: Option<(Asked, Result<DeliveryReport, String>)>,
-    findings: Option<(u64, Vec<Finding>)>,
-    finding: Option<(u64, Task<Vec<Finding>>)>,
+    known: Option<u64>,
+    learning: Option<(u64, Task<Insights>)>,
 }
 
 pub fn harness_choices(
@@ -212,42 +212,42 @@ impl Session {
         }
     }
 
-    pub(super) fn poll_findings(&mut self, ctx: &egui::Context) {
-        let known = self.deliveries.findings.as_ref().map(|(known, _)| *known);
-        if known == Some(self.revision) {
-            self.deliveries.finding = None;
+    pub(super) fn poll_insights(&mut self, ctx: &egui::Context) {
+        if !self.is_catching_up() {
+            self.deliveries.learning = None;
             return;
         }
-        let running = self.deliveries.finding.take();
+        let running = self.deliveries.learning.take();
         let running = running.filter(|(revision, _)| *revision == self.revision);
         match running.as_ref().map(|(_, task)| task.poll()) {
-            Some(Some(Ok(findings))) => self.keep_findings(findings),
-            Some(None) => self.deliveries.finding = running,
-            Some(Some(Err(Stopped))) => {
-                let findings = self.findings().to_vec();
-                self.keep_findings(findings);
-            }
+            Some(Some(Ok(insights))) => self.keep_insights(insights),
+            Some(None) => self.deliveries.learning = running,
+            Some(Some(Err(Stopped))) => self.trust_insights(),
             None => {
                 let snapshot = self.snapshot.clone();
-                let task = Task::spawn(ctx, move || delivery_findings(&snapshot));
-                self.deliveries.finding = Some((self.revision, task));
+                let task = Task::spawn(ctx, move || Insights::of(&snapshot));
+                self.deliveries.learning = Some((self.revision, task));
             }
         }
     }
 
-    pub(super) fn keep_findings(&mut self, findings: Vec<Finding>) {
-        self.deliveries.findings = Some((self.revision, findings));
+    pub(super) fn keep_insights(&mut self, insights: Insights) {
+        self.insights = insights;
+        self.trust_insights();
+    }
+
+    pub(super) fn trust_insights(&mut self) {
+        self.deliveries.known = Some(self.revision);
+    }
+
+    pub fn is_catching_up(&self) -> bool {
+        self.deliveries.known != Some(self.revision)
     }
 
     pub fn delivered(&self) -> Option<&Result<DeliveryReport, String>> {
         let receiver = self.receiver()?;
         let (asked, report) = self.deliveries.current.as_ref()?;
         (asked.receiver == receiver).then_some(report)
-    }
-
-    pub fn findings(&self) -> &[Finding] {
-        let findings = self.deliveries.findings.as_ref();
-        findings.map_or(&[], |(_, findings)| findings)
     }
 
     pub fn jump_to_difference(&mut self, is_forward: bool) -> bool {

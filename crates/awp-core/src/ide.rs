@@ -12,7 +12,7 @@ pub struct SymbolInfo {
     #[serde(default)]
     pub display_name: Option<String>,
     pub summary: String,
-    pub span: Span,
+    pub span: Option<Span>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

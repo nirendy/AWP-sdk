@@ -54,6 +54,22 @@ pub(super) fn warning(
     }
 }
 
+pub(crate) fn confidence(record: &Value) -> Result<Option<u8>, DiagnosticCode> {
+    let Some(value) = record.get("confidence").filter(|value| value.is_number()) else {
+        return Ok(None);
+    };
+    let percent = value.as_u64().and_then(|value| u8::try_from(value).ok());
+    let percent = percent.filter(|percent| valid_confidence(*percent));
+    percent
+        .map(Some)
+        .ok_or_else(|| DiagnosticCode::SyntaxError {
+            detail: format!(
+                "Ignored confidence {}. Expected a whole number from 0 to 100.",
+                serde_yaml_ng::to_string(value).unwrap_or_default().trim()
+            ),
+        })
+}
+
 pub(super) fn ambiguous(
     source: &SourceFile,
     range: Range<usize>,

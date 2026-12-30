@@ -26,6 +26,22 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(about = "Trace direct relationships and glossary usages")]
+    Relations {
+        #[command(flatten)]
+        workspace: Workspace,
+        #[arg(long, help = "Symbol or canonical ID")]
+        target: String,
+        #[arg(long, help = "Print JSON")]
+        json: bool,
+    },
+    #[command(about = "Show instruction owners, overlap and drift")]
+    Surfaces {
+        #[command(flatten)]
+        workspace: Workspace,
+        #[arg(long, help = "Print JSON")]
+        json: bool,
+    },
     #[command(about = "Report errors and warnings")]
     Check {
         #[command(flatten)]
@@ -185,10 +201,9 @@ impl Source {
 
 pub fn try_run_cli_from_args(args: &[String]) -> Option<Result<()>> {
     match args.get(1)?.as_str() {
-        "check" | "delivery" | "sync" | "compile" | "graph" | "what-if" | "measure" | "refs"
-        | "rename" | "import-external" | "lsp" | "--help" | "-h" | "--version" | "-V" => {
-            Some(run(args, &mut stdout().lock()))
-        }
+        "relations" | "surfaces" | "check" | "delivery" | "sync" | "compile" | "graph"
+        | "what-if" | "measure" | "refs" | "rename" | "import-external" | "lsp" | "--help"
+        | "-h" | "--version" | "-V" => Some(run(args, &mut stdout().lock())),
         _ => None,
     }
 }
@@ -206,6 +221,14 @@ fn run(args: &[String], out: &mut impl Write) -> Result<()> {
         }
     };
     match cli.command {
+        Command::Relations {
+            workspace,
+            target,
+            json,
+        } => crate::reports::relations(workspace.input(), &target, json, out),
+        Command::Surfaces { workspace, json } => {
+            crate::reports::surfaces(workspace.input(), json, out)
+        }
         Command::Check { workspace, view } => {
             commands::check(workspace.input(), &view.scopes.chosen, view.json, out)
         }

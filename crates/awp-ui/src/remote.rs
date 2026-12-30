@@ -1,11 +1,11 @@
 use crate::icons::{IconKind, paint_icon};
 use crate::theme::{Theme, cr, with_alpha};
-use crate::widgets::{badge, badge_text, meta, paint_left};
-use crate::{labels, tr_remote};
+use crate::widgets::{badge, badge_text, meta, paint_badge, paint_left};
+use crate::{UiEvent, labels, tr_remote, tr_views};
 use awp_core::{RemoteSourceStatus, Scope, SyncState, WorkspaceSnapshot};
 use egui::{
-    Color32, FontId, Label, Response, RichText, Role, Sense, Stroke, StrokeKind, Ui, Vec2,
-    WidgetInfo,
+    Color32, CursorIcon, FontId, Label, Response, RichText, Role, Sense, Stroke, StrokeKind, Ui,
+    Vec2, WidgetInfo,
 };
 
 const SHORT_REVISION: usize = 8;
@@ -85,9 +85,35 @@ fn status_detail(ui: &mut Ui, status: &RemoteSourceStatus, theme: &Theme) {
     }
 }
 
-pub fn scope_badge(ui: &mut Ui, scope: &Scope, snapshot: &WorkspaceSnapshot, theme: &Theme) {
+fn badge_button(ui: &mut Ui, text: &str, color: Color32, theme: &Theme) -> Response {
+    let font = FontId::proportional(10.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, badge_text(color, theme));
+    let size = galley.size() + Vec2::new(12.0, 4.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), text));
+    paint_badge(ui.painter(), rect, galley, color);
+    if response.hovered() || response.has_focus() {
+        let stroke = Stroke::new(1.0_f32, color);
+        let corner = cr(rect.height() * 0.5);
+        ui.painter()
+            .rect_stroke(rect, corner, stroke, StrokeKind::Inside);
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+pub fn scope_badge(
+    ui: &mut Ui,
+    scope: &Scope,
+    snapshot: &WorkspaceSnapshot,
+    theme: &Theme,
+) -> Option<UiEvent> {
     let text = labels::scope(scope, Some(snapshot));
-    badge(ui, &text, scope_color(scope, theme), theme);
+    badge_button(ui, &text, scope_color(scope, theme), theme)
+        .on_hover_text(tr_views!(open_scope))
+        .clicked()
+        .then(|| UiEvent::OpenScope(scope.clone()))
 }
 
 pub(crate) fn scope_color(scope: &Scope, theme: &Theme) -> Color32 {

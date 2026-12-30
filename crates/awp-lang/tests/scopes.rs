@@ -146,3 +146,73 @@ fn identical_glossary_spellings_report_the_term_in_the_matching_project() {
         );
     }
 }
+
+#[test]
+fn inactive_rules_and_defined_labels_do_not_flag_prose() {
+    let file = source(
+        "terms.awp",
+        &Scope::Global,
+        r#"module terms
+term Draft { definition "Idea" avoid "early" }
+term Word { label "Token" definition "Name" }
+term Standard { definition "Name" avoid "token" "old" }
+"#,
+    );
+    let mut seed = analyze(
+        WorkspaceSnapshot {
+            files: vec![file],
+            ..Default::default()
+        },
+        &NoAttachments,
+    );
+    seed.terms
+        .iter_mut()
+        .find(|t| t.symbol == "Draft")
+        .unwrap()
+        .status = Some("Proposed".into());
+    seed.files[0].path = "terms.yaml".into();
+    seed.files.push(source(
+        "use.awp",
+        &Scope::Global,
+        r#"module sample
+premise A "Example" { when_false "Changed" }
+principle B from A { rule "early token old" }
+skill Read : rule { trigger "early token old" }
+workflow Check { goal "early token old" step 1 Go { title "old" manual } }
+"#,
+    ));
+    let snapshot = analyze(seed, &NoAttachments);
+    let warnings: Vec<_> = snapshot
+        .diagnostics
+        .iter()
+        .filter_map(|d| match &d.code {
+            DiagnosticCode::GlossaryAvoidTerm { avoided, .. } => {
+                Some((d.span.start_line, avoided.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(warnings, [(3, "old"), (4, "old"), (5, "old"), (5, "old")]);
+    let mut imported = snapshot;
+    imported.diagnostics.clear();
+    let file = imported
+        .files
+        .iter_mut()
+        .find(|f| f.id.as_str() == "use.awp")
+        .unwrap();
+    file.path = "use.yaml".into();
+    file.id = FileId::new("use.yaml");
+    let flow = &mut imported.workflows[0];
+    flow.span.file = file.id.clone();
+    flow.steps[0].span.file = file.id.clone();
+    imported.skills[0].span.file = file.id.clone();
+    imported.principles[0].span.file = file.id.clone();
+    let snapshot = analyze(imported, &NoAttachments);
+    let warnings: Vec<_> = snapshot
+        .diagnostics
+        .iter()
+        .filter(|d| matches!(d.code, DiagnosticCode::GlossaryAvoidTerm { .. }))
+        .map(|d| d.span.start_line)
+        .collect();
+    assert_eq!(warnings, [3, 4]);
+}

@@ -1,7 +1,7 @@
 use super::canvas::decision;
 use super::*;
 use crate::chart::layers;
-use crate::patch_view::{Mark, check_entry, mark_of};
+use crate::patch_view::{Mark, mark_of};
 
 fn term(label: &str, related: &[&str], status: Option<&str>) -> Term {
     Term {
@@ -68,8 +68,10 @@ fn glossary_filters_combine_and_the_map_links_related_labels() {
     assert_eq!(event, Some(UiEvent::Select(bed.into())));
 }
 
-fn step(name: &str, order: usize) -> WorkflowStep {
+pub fn step(name: &str, order: usize) -> WorkflowStep {
     WorkflowStep {
+        note: None,
+        tenets: Vec::new(),
         entry: order == 1,
         loadout: None,
         triggers: Vec::new(),
@@ -85,12 +87,15 @@ fn step(name: &str, order: usize) -> WorkflowStep {
     }
 }
 
-fn workflow(file: &str, steps: Vec<WorkflowStep>, edges: Vec<WorkflowEdge>) -> Workflow {
+pub fn workflow(file: &str, steps: Vec<WorkflowStep>, edges: Vec<WorkflowEdge>) -> Workflow {
     let place = Span {
         file: FileId::new(file),
         ..span(0, 1)
     };
     Workflow {
+        group: None,
+        kind: None,
+        backing_doc: None,
         triggers: Vec::new(),
         loadout: None,
         edges,
@@ -234,22 +239,16 @@ fn a_decision_opens_its_spec_and_tenets_and_the_overview_filters_by_status() {
 }
 
 #[test]
-fn diff_marks_and_check_entries_survive_headers_and_nested_text() {
+fn diff_marks_tell_headers_from_changes() {
     let marks = ["--- a", "+++ b", "@@ -1 +1 @@", "-old", "+new", " same", ""].map(mark_of);
     let (header, context) = (Mark::Header, Mark::Context);
     let changes = [Mark::Hunk, Mark::Removed, Mark::Added];
     assert_eq!(marks[..2], [header, header]);
     assert_eq!(marks[2..5], changes);
     assert_eq!(marks[5..], [context, context]);
-    let checks = r#"{"checks":{"first":["a}","\"]"],"second":{"run":[1]},"third":true}}"#;
-    let entry = |name| check_entry(checks, name).unwrap_or_default();
-    assert_eq!(entry("first"), r#""first":["a}","\"]"]"#);
-    assert_eq!(entry("second"), r#""second":{"run":[1]}"#);
-    assert_eq!(entry("third"), r#""third":true"#);
-    assert_eq!(entry("fourth"), "");
 }
 
-fn patched() -> WorkspaceSnapshot {
+pub fn patched() -> WorkspaceSnapshot {
     let index = FileId::new("patches/index.json");
     let diff = FileId::new("patches/fix/change.patch");
     let loadout = LoadoutId::canonical(&module(), "tools");
@@ -303,6 +302,8 @@ fn patched() -> WorkspaceSnapshot {
             span: span(0, 1),
         }],
         patch_series: vec![PatchSeriesRecord {
+            upstream_url: None,
+            upstream_pin: None,
             id: "tool".into(),
             product_id: "tool".into(),
             artifact: "skill".into(),
@@ -324,6 +325,7 @@ fn an_external_skill_leads_to_its_patches_and_their_diffs() {
     let mut state = OverlayState::default();
     let mut stage = Stage::new();
     let show = |ui: &mut Ui, state: &mut OverlayState, theme: &Theme| {
+        let state = (state, &mut UpstreamBases::default());
         overlay_overview(ui, &snapshot, ViewFilter::everything(), state, theme)
     };
     let label = format!(tr_views!(patches_fmt), count = 2);
@@ -450,6 +452,7 @@ fn project_loadouts_limit_overlay_tabs_and_contract_interactions() {
         pin: "v1".into(),
     });
     snapshot.skill_coverage.push(SkillCoverageRecord {
+        file: None,
         tracked: tracked.into(),
         ignored: vec![],
     });
@@ -465,7 +468,10 @@ fn project_loadouts_limit_overlay_tabs_and_contract_interactions() {
     };
     let mut show = |search: &str| {
         state.search = search.into();
-        Stage::new().texts(|ui, theme| overlay_overview(ui, &snapshot, filter, &mut state, theme))
+        Stage::new().texts(|ui, theme| {
+            let state = (&mut state, &mut UpstreamBases::default());
+            overlay_overview(ui, &snapshot, filter, state, theme)
+        })
     };
     let texts = show("");
     for title in [

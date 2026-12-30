@@ -1,30 +1,28 @@
 use crate::chart::{Chart, Dot, Line, Press, chart, layers};
-use crate::facts::{Link, chips, fact, lazily, links, masonry, names, row};
+use crate::facts::{Link, chips, fact, links};
+use crate::grouping::Folds;
 use crate::icons::IconKind;
 use crate::markdown::markdown_preview;
-use crate::remote::{scope_badge, scope_color};
+use crate::remote::scope_badge;
 use crate::theme::Theme;
-use crate::view_filter::{Index, ViewFilter};
-use crate::widgets::{badge, card, empty_state, meta, pill_button, search_field, section_header};
+use crate::view_filter::Index;
+use crate::widgets::{badge, card, empty_state, meta, pill_button, section_header};
+use crate::workflow_choice::{choices, conditions, is_short, tenet_links};
 use crate::workflow_rail::rail_row;
 use crate::workflow_text::{Format, body, excerpt, format_of, mention_links, mentions, section};
 use crate::{UiEvent, labels, tr, tr_remote, tr_views};
-use awp_core::{
-    AnyEntityId, DocumentKind, RouteAction, RuleDocument, Scope, Workflow, WorkflowId,
-    WorkflowStep, WorkspaceSnapshot,
-};
+use awp_core::{AnyEntityId, RouteAction, Workflow, WorkflowId, WorkflowStep, WorkspaceSnapshot};
 use egui::{Color32, RichText, Ui};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 
-const CARD_WIDTH: f32 = 340.0;
 const CHART_HEIGHT: f32 = 420.0;
-const TRIGGERS_SHOWN: usize = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkflowState {
     pub is_rendered: bool,
     pub stage: Option<String>,
     pub search: String,
+    pub collapsed_groups: Folds,
 }
 
 struct Edge<'a> {
@@ -34,7 +32,7 @@ struct Edge<'a> {
     label: Option<&'a str>,
 }
 
-fn steps(workflow: &Workflow) -> Vec<&WorkflowStep> {
+pub(crate) fn steps(workflow: &Workflow) -> Vec<&WorkflowStep> {
     let mut steps: Vec<_> = workflow.steps.iter().collect();
     steps.sort_by_key(|step| step.order);
     steps
@@ -145,11 +143,12 @@ fn is_branched(edges: &[Edge<'_>]) -> bool {
         .any(|edge| !is_plain(edge.kind) || edge.to != edge.from + 1)
 }
 
-fn format_badge(ui: &mut Ui, workflow: &Workflow, theme: &Theme) {
+pub(crate) fn format_badge(ui: &mut Ui, workflow: &Workflow, theme: &Theme) {
     let (text, color) = match format_of(workflow) {
         Format::Awp => (tr_views!(format_awp), theme.accent),
         Format::Markdown => (tr_views!(format_markdown), theme.accent2),
         Format::Stages => (tr_views!(document_graph), theme.ok),
+        Format::Yaml => (tr_views!(format_yaml), theme.warn),
     };
     badge(ui, text, color, theme);
 }
@@ -169,7 +168,11 @@ fn heading(
             section_header(ui, IconKind::Workflow, &workflow.title, None, theme);
             format_badge(ui, workflow, theme);
             let id = AnyEntityId::from(workflow.id.clone());
-            scope_badge(ui, &index.scope(&id, &workflow.span.file), snapshot, theme);
+            if let Some(group) = &workflow.group {
+                badge(ui, group, theme.accent2, theme);
+            }
+            let scope = index.scope(&id, &workflow.span.file);
+            event = scope_badge(ui, &scope, snapshot, theme);
             let label = tr_remote!(open_source);
             if pill_button(ui, Some(IconKind::Code), label, false, theme).clicked() {
                 event = Some(UiEvent::Reveal(workflow.span.clone()));
@@ -183,8 +186,13 @@ fn heading(
             }
         });
         let goal = workflow.goal.as_deref().unwrap_or_default();
-        fact(ui, tr!(field_goal), goal, theme);
-        names(ui, tr_views!(triggers), &workflow.triggers, theme);
+        if !workflow.triggers.iter().any(|trigger| trigger == goal) {
+            fact(ui, tr!(field_goal), goal, theme);
+        }
+        conditions(ui, tr_views!(triggers), &workflow.triggers, theme);
+        let backing = workflow.backing_doc.iter();
+        let backing = backing.map(|id| Link::document(snapshot, id)).collect();
+        event = links(ui, tr_views!(backing_doc), backing, theme).or(event);
         let loadout = workflow.loadout.iter().cloned().map(AnyEntityId::from);
         let loadout = loadout.map(|id| Link::symbol(index, &id)).collect();
         event = links(ui, tr!(kind_loadout), loadout, theme).or(event);
@@ -226,6 +234,9 @@ pub fn workflow_view(
         return event;
     }
     let steps = steps(workflow);
+    if workflow.kind.as_deref() == Some("choose") {
+        return choices(ui, (snapshot, &index), &steps, theme).or(event);
+    }
     let edges = edges(workflow, &steps);
     let stage = state.stage.as_deref();
     let selected = stage.and_then(|name| steps.iter().position(|step| step.symbol == name));
@@ -296,21 +307,23 @@ fn step_body(
         if step.manual_gate {
             badge(ui, tr!(manual_gate), theme.warn, theme);
         }
-        for trigger in &step.triggers {
+        for trigger in step.triggers.iter().filter(|text| is_short(text)) {
             badge(ui, trigger, theme.neutral, theme);
         }
     });
     let excerpt = excerpt(section);
-    if !excerpt.is_empty() {
-        ui.label(RichText::new(excerpt).color(theme.text_dim));
+    let long = step.triggers.iter().filter(|text| !is_short(text));
+    let texts = step.note.iter().chain([&excerpt]).chain(long);
+    for text in texts.filter(|text| !text.is_empty()) {
+        ui.label(RichText::new(text).color(theme.text_dim));
     }
-    let mut event = None;
+    let mut event = tenet_links(ui, index, &step.tenets, theme);
     ui.horizontal_wrapped(|ui| {
         if let Some(target) = step.invocation() {
             let action = labels::route_action(RouteAction::Invoke);
             badge(ui, action, theme.accent, theme);
             let link = Link::symbol(index, &target);
-            event = chips(ui, vec![link.tinted(theme.accent)], theme);
+            event = chips(ui, vec![link.tinted(theme.accent)], theme).or(event.take());
         } else if let Some(name) = &step.skill_ref {
             let text = format!(tr_remote!(not_found_fmt), name = name);
             badge(ui, &text, theme.warn, theme);
@@ -324,111 +337,5 @@ fn step_body(
         event = chips(ui, links, theme).or(event.take());
         leave(ui);
     });
-    event
-}
-
-fn overview_card(
-    ui: &mut Ui,
-    index: &Index<'_>,
-    workflow: &Workflow,
-    theme: &Theme,
-) -> Option<UiEvent> {
-    card(ui, theme, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().interact_size.y = 24.0;
-        let mut event = None;
-        ui.horizontal_wrapped(|ui| {
-            let id = AnyEntityId::from(workflow.id.clone());
-            let icon = Some(IconKind::Workflow);
-            if pill_button(ui, icon, &workflow.title, false, theme).clicked() {
-                event = Some(UiEvent::Select(id));
-            }
-            format_badge(ui, workflow, theme);
-            let count = format!(tr_views!(steps_fmt), count = workflow.steps.len());
-            ui.label(meta(count, theme));
-        });
-        if let Some(goal) = &workflow.goal {
-            ui.label(RichText::new(goal).color(theme.text));
-        }
-        let steps = steps(workflow);
-        let titles: Vec<_> = steps.iter().map(|step| step.title.as_str()).collect();
-        ui.label(meta(titles.join(" › "), theme));
-        ui.horizontal_wrapped(|ui| {
-            for trigger in workflow.triggers.iter().take(TRIGGERS_SHOWN) {
-                badge(ui, trigger, theme.neutral, theme);
-            }
-            if let Some(loadout) = &workflow.loadout {
-                let link = Link::symbol(index, &loadout.clone().into());
-                event = chips(ui, vec![link.tinted(theme.warn)], theme).or(event.take());
-            }
-        });
-        event
-    })
-}
-
-pub fn workflow_overview(
-    ui: &mut Ui,
-    snapshot: &WorkspaceSnapshot,
-    filter: ViewFilter<'_>,
-    state: &mut WorkflowState,
-    theme: &Theme,
-) -> Option<UiEvent> {
-    let index = Index::new(snapshot);
-    ui.horizontal(|ui| {
-        let hint = tr_views!(search_workflows);
-        search_field(ui, &mut state.search, hint, 220.0, theme);
-    });
-    let search = state.search.trim().to_lowercase();
-    type Members<'a> = (Vec<&'a Workflow>, Vec<&'a RuleDocument>);
-    let mut groups: BTreeMap<Scope, Members<'_>> = BTreeMap::new();
-    let covered: HashSet<_> = snapshot.workflows.iter().map(|w| &w.span.file).collect();
-    for workflow in &snapshot.workflows {
-        let scope = index.scope(&workflow.id.clone().into(), &workflow.span.file);
-        let steps = workflow.steps.iter().map(|step| &step.title);
-        let mut texts = steps.chain([&workflow.title]).chain(&workflow.triggers);
-        if (filter.keep)(&scope) && texts.any(|text| text.to_lowercase().contains(&search)) {
-            groups.entry(scope).or_default().0.push(workflow);
-        }
-    }
-    for document in &snapshot.documents {
-        let is_listed = document.kind == DocumentKind::WorkflowDoc
-            && !covered.contains(&document.id)
-            && (filter.keep)(&document.scope)
-            && document.title.to_lowercase().contains(&search);
-        if is_listed {
-            let group = groups.entry(document.scope.clone()).or_default();
-            group.1.push(document);
-        }
-    }
-    if groups.is_empty() {
-        let (title, hint) = (tr!(no_items), tr!(no_items_hint));
-        empty_state(ui, IconKind::Workflow, title, hint, theme);
-    }
-    let mut event = None;
-    for (scope, (workflows, documents)) in groups {
-        ui.add_space(6.0);
-        let title = labels::scope(&scope, Some(snapshot));
-        let count = Some(workflows.len() + documents.len());
-        section_header(ui, IconKind::Workflow, &title, count, theme);
-        let chosen = masonry(ui, (workflows.len(), CARD_WIDTH), |ui, place| {
-            let workflow = workflows[place];
-            lazily(ui, workflow.id.as_str(), |ui| {
-                overview_card(ui, &index, workflow, theme)
-            })
-        });
-        event = chosen.or(event);
-        if !documents.is_empty() {
-            let color = scope_color(&scope, theme);
-            let links = documents.iter().map(|item| {
-                let link = Link::document(snapshot, &item.id);
-                link.tinted(color)
-            });
-            let links = links.collect();
-            row(ui, tr_views!(plain_guides), theme, |ui| {
-                let shown = ui.horizontal_wrapped(|ui| chips(ui, links, theme));
-                event = shown.inner.or(event.take());
-            });
-        }
-    }
     event
 }

@@ -183,6 +183,9 @@ pub(crate) fn chart(
     (selected, max_height): (Option<usize>, f32),
     theme: &Theme,
 ) -> Option<Press> {
+    if chart.dots.is_empty() {
+        return None;
+    }
     let chart = &chart.fitted(ui.available_width() - 4.0);
     let size = chart.size();
     egui::Frame::new()

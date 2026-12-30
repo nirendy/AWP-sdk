@@ -3,18 +3,18 @@ use crate::scope::Filter;
 use crate::session::{Panes, Session};
 use crate::state::{Action, Section};
 use awp_core::{
-    AnyEntityId, DecisionId, FileId, GuardId, OverlayId, SkillId, SkillKind, TermId, WorkflowId,
-    WorkspaceSnapshot,
+    AnyEntityId, DecisionId, DocumentKind, FileId, GuardId, OverlayId, SkillId, SkillKind, TermId,
+    WorkflowId, WorkspaceSnapshot,
 };
 use awp_ui::{
-    IconKind, LineageScope, LoadoutScope, Theme, UiEvent, ViewFilter, budget_card, budget_overview,
-    decision_overview, decision_view, document_preview, empty_state, glossary_view, guard_overview,
-    guard_view, lazily, lineage_canvas, loadout_panel, masonry, overlay_overview, overlay_view,
-    patch_series_view, skill_rail, term_view, tr, workflow_overview, workflow_view,
+    IconKind, LineageScope, LoadoutScope, Theme, UiEvent, ViewFilter, adviser_overview,
+    budget_overview, decision_overview, decision_view, document_page, empty_state, global_overview,
+    glossary_view, guard_overview, guard_view, lineage_canvas, loadout_overview, loadout_panel,
+    overlay_overview, overlay_view, patch_series_view, project_overview, skill_page, skill_rail,
+    skills_overview, term_view, tr, workflow_catalog, workflow_overview, workflow_view,
+    workflows_in,
 };
 use egui::{ScrollArea, Ui};
-
-const CARD_WIDTH: f32 = 520.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum View {
@@ -26,7 +26,8 @@ pub enum View {
     Decision(DecisionId),
     Guard(GuardId),
     Overlay(OverlayId),
-    Facts(Vec<AnyEntityId>),
+    Skill(SkillId),
+    Facts(AnyEntityId),
     Overview(Section),
     Document(FileId),
     Missing,
@@ -38,7 +39,7 @@ pub fn view_of(
     scope: (Section, &Filter),
 ) -> View {
     let Some(id) = selected else {
-        return overview(snapshot, scope);
+        return overview(scope);
     };
     if snapshot.symbol(id).is_none() {
         return View::Missing;
@@ -62,32 +63,20 @@ pub fn view_of(
                     && item.use_bundles.is_empty()
                     && item.use_principles.is_empty() =>
             {
-                View::Facts(vec![id.clone()])
+                View::Skill(skill.clone())
             }
             _ => View::Lineage(LineageScope::Skill(skill.clone())),
         },
         AnyEntityId::Project(_) | AnyEntityId::Adviser(_) | AnyEntityId::Module(_) => {
-            View::Facts(vec![id.clone()])
+            View::Facts(id.clone())
         }
     }
 }
 
-fn overview(snapshot: &WorkspaceSnapshot, (section, filter): (Section, &Filter)) -> View {
+fn overview((section, _): (Section, &Filter)) -> View {
     match section {
-        Section::Projects | Section::Advisers => {
-            let listed = snapshot
-                .symbols
-                .iter()
-                .filter(|symbol| Section::holding(symbol.kind) == Some(section))
-                .filter(|symbol| filter.holds_symbol(symbol));
-            View::Facts(listed.map(|symbol| symbol.id.clone()).collect())
-        }
-        Section::Glossary
-        | Section::Guards
-        | Section::Overlays
-        | Section::Workflows
-        | Section::Decisions => View::Overview(section),
-        _ => View::Lineage(LineageScope::Workspace),
+        Section::Tenets => View::Lineage(LineageScope::Workspace),
+        _ => View::Overview(section),
     }
 }
 
@@ -147,24 +136,13 @@ fn page(
         View::Term(id) => term_view(ui, snapshot, id, theme),
         View::Decision(id) => decision_view(ui, snapshot, id, theme),
         View::Guard(id) => guard_view(ui, snapshot, id, theme),
-        View::Overlay(id) => overlay_view(ui, snapshot, id, &mut panes.overlays, theme),
-        View::Facts(ids) => cards(ui, snapshot, ids, theme),
-        View::Overview(Section::Glossary) => {
-            glossary_view(ui, snapshot, filter, &mut panes.glossary, theme)
+        View::Overlay(id) => {
+            let state = (&mut panes.overlays, &mut panes.upstream);
+            overlay_view(ui, snapshot, id, state, theme)
         }
-        View::Overview(Section::Workflows) => {
-            workflow_overview(ui, snapshot, filter, &mut panes.workflow, theme)
-        }
-        View::Overview(Section::Decisions) => {
-            decision_overview(ui, snapshot, filter, &mut panes.decisions, theme)
-        }
-        View::Overview(Section::Overlays) => {
-            overlay_overview(ui, snapshot, filter, &mut panes.overlays, theme)
-        }
-        View::Overview(_) => {
-            let event = guard_overview(ui, snapshot, filter, theme);
-            budget_overview(ui, snapshot, filter, theme).or(event)
-        }
+        View::Skill(id) => skill_page(ui, snapshot, id, theme),
+        View::Facts(id) => facts::card_for(ui, snapshot, id, theme),
+        View::Overview(section) => summary(ui, snapshot, (*section, filter), panes, theme),
         View::Document(id) => document(ui, snapshot, id, panes, theme),
         View::Lineage(_) | View::Missing => {
             let (title, hint) = (tr!(missing_scope), tr!(missing_scope_hint));
@@ -174,34 +152,31 @@ fn page(
     }
 }
 
-fn cards(
+fn summary(
     ui: &mut Ui,
     snapshot: &WorkspaceSnapshot,
-    ids: &[AnyEntityId],
+    (section, filter): (Section, ViewFilter<'_>),
+    panes: &mut Panes,
     theme: &Theme,
 ) -> Option<UiEvent> {
-    if ids.is_empty() {
-        let (title, hint) = (tr!(no_items), tr!(no_items_hint));
-        empty_state(ui, IconKind::Folder, title, hint, theme);
-    }
-    if ids.len() > 1 {
-        return masonry(ui, (ids.len(), CARD_WIDTH), |ui, place| {
-            let id = &ids[place];
-            lazily(ui, id.as_str(), |ui| {
-                facts::card_for(ui, snapshot, id, theme)
-            })
-        });
-    }
-    let mut event = None;
-    for id in ids {
-        event = facts::card_for(ui, snapshot, id, theme).or(event);
-        if let AnyEntityId::Skill(skill) = id
-            && let Some(skill) = snapshot.skill(skill)
-        {
-            preview(ui, snapshot, &skill.span.file, theme);
+    match section {
+        Section::Global => global_overview(ui, snapshot, filter, &mut panes.global, theme),
+        Section::Loadouts => loadout_overview(ui, snapshot, filter, &mut panes.loadouts, theme),
+        Section::Skills => skills_overview(ui, snapshot, filter, &mut panes.skills, theme),
+        Section::Advisers => adviser_overview(ui, snapshot, filter, &mut panes.advisers, theme),
+        Section::Projects => project_overview(ui, snapshot, filter, &mut panes.projects, theme),
+        Section::Glossary => glossary_view(ui, snapshot, filter, &mut panes.glossary, theme),
+        Section::Workflows => workflow_overview(ui, snapshot, filter, &mut panes.workflow, theme),
+        Section::Decisions => decision_overview(ui, snapshot, filter, &mut panes.decisions, theme),
+        Section::Overlays => {
+            let state = (&mut panes.overlays, &mut panes.upstream);
+            overlay_overview(ui, snapshot, filter, state, theme)
+        }
+        Section::Guards | Section::Tenets => {
+            let event = guard_overview(ui, snapshot, filter, theme);
+            budget_overview(ui, snapshot, filter, theme).or(event)
         }
     }
-    event
 }
 
 fn document(
@@ -211,18 +186,29 @@ fn document(
     panes: &mut Panes,
     theme: &Theme,
 ) -> Option<UiEvent> {
-    if snapshot.patch_series_for_file(id).is_some() {
-        return patch_series_view(ui, snapshot, id, &mut panes.overlays, theme);
+    let kind = snapshot.document(id)?.kind;
+    match kind {
+        DocumentKind::PatchSeries | DocumentKind::PatchDiff | DocumentKind::PatchReadme => {
+            let state = (&mut panes.overlays, &mut panes.upstream);
+            return patch_series_view(ui, snapshot, id, state, theme);
+        }
+        DocumentKind::Decision => {
+            let mut decisions = snapshot.decisions.iter();
+            if let Some(item) = decisions.find(|item| item.span.file == *id) {
+                return decision_view(ui, snapshot, &item.id, theme);
+            }
+        }
+        DocumentKind::SkillMarkdown => {
+            let mut skills = snapshot.skills.iter();
+            if let Some(item) = skills.find(|item| item.span.file == *id) {
+                return skill_page(ui, snapshot, &item.id, theme);
+            }
+        }
+        _ => {}
     }
-    let event = snapshot
-        .budget_for_file(id)
-        .and_then(|registry| budget_card(ui, registry, snapshot, theme));
-    preview(ui, snapshot, id, theme);
-    event
-}
-
-fn preview(ui: &mut Ui, snapshot: &WorkspaceSnapshot, id: &FileId, theme: &Theme) {
-    if let (Some(document), Some(file)) = (snapshot.document(id), snapshot.file(id)) {
-        document_preview(ui, document, &file.content, snapshot, theme);
+    match workflows_in(snapshot, id)[..] {
+        [] => document_page(ui, snapshot, id, theme),
+        [flow] => workflow_view(ui, snapshot, &flow.id, &mut panes.workflow, theme),
+        _ => workflow_catalog(ui, snapshot, id, theme),
     }
 }

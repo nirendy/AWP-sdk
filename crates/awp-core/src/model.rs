@@ -222,6 +222,12 @@ pub struct Attachment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workflow {
     #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub backing_doc: Option<FileId>,
+    #[serde(default)]
     pub triggers: Vec<String>,
     #[serde(default)]
     pub loadout: Option<LoadoutId>,
@@ -240,6 +246,10 @@ pub struct Workflow {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowStep {
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub tenets: Vec<AnyEntityId>,
     #[serde(default)]
     pub entry: bool,
     #[serde(default)]

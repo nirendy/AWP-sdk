@@ -81,6 +81,7 @@ impl StudioApp {
         for action in actions {
             self.run(action, &ctx);
         }
+        self.studio.fetch_upstream(&ctx);
     }
 
     fn panels(&mut self, root: &mut Ui, actions: &mut Vec<Action>) {

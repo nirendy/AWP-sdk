@@ -29,10 +29,10 @@ pub enum LoadoutScope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct SkillCost {
+pub(crate) struct SkillCost {
     id: SkillId,
     label: String,
-    tokens: Option<(usize, usize)>,
+    pub tokens: Option<(usize, usize)>,
 }
 
 pub fn loadout_panel(
@@ -129,7 +129,7 @@ fn scoped_loadouts<'a>(
     }
 }
 
-fn skill_costs(snapshot: &WorkspaceSnapshot, loadouts: &[&Loadout]) -> Vec<SkillCost> {
+pub(crate) fn skill_costs(snapshot: &WorkspaceSnapshot, loadouts: &[&Loadout]) -> Vec<SkillCost> {
     let mut seen = HashSet::new();
     loadouts
         .iter()

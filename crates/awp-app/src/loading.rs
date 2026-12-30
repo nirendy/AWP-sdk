@@ -7,13 +7,24 @@ use awp_ui::tr;
 use awp_workspace::LoadOptions;
 use parking_lot::Mutex;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-static CACHE_WRITER: Mutex<()> = Mutex::new(());
+type Writer = Arc<Mutex<()>>;
+
+static CACHE_WRITERS: Mutex<BTreeMap<PathBuf, Writer>> = Mutex::new(BTreeMap::new());
+
+fn writer(manifest: &WorkspaceManifest) -> Writer {
+    let mut writers = CACHE_WRITERS.lock();
+    writers
+        .entry(manifest.cache_dir.clone())
+        .or_default()
+        .clone()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
@@ -62,7 +73,8 @@ pub fn load(path: &Path) -> Result<Loaded, Problem> {
         _ => Problem::Unreadable(path.to_owned()),
     })?;
     if names_manifest(path) {
-        return federated(path, awp_remote::load_cached_sources);
+        let manifest = awp_remote::load_manifest(path)?;
+        return federated(path, manifest, awp_remote::load_cached_sources);
     }
     if !metadata.is_dir() {
         return Err(Problem::NotDirectory(path.to_owned()));
@@ -95,17 +107,19 @@ fn tools(manifest: &WorkspaceManifest) -> ToolOverrides {
 }
 
 pub fn sync(path: &Path) -> Result<Loaded, Problem> {
-    let _writer = CACHE_WRITER.lock();
-    federated(path, |manifest| {
+    let manifest = awp_remote::load_manifest(path)?;
+    let writer = writer(&manifest);
+    let _writing = writer.lock();
+    federated(path, manifest, |manifest| {
         awp_remote::sync_manifest_with_tools(manifest, &tools(manifest))
     })
 }
 
 fn federated(
     path: &Path,
+    manifest: WorkspaceManifest,
     read: fn(&WorkspaceManifest) -> anyhow::Result<Vec<SyncedSource>>,
 ) -> Result<Loaded, Problem> {
-    let manifest = awp_remote::load_manifest(path)?;
     let snapshot = awp_workspace::load_federated(&read(&manifest)?)?;
     let location = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     Ok(Loaded {
@@ -161,7 +175,8 @@ impl Preparation {
     pub fn run(self) -> Result<Vec<PublishPreview>, String> {
         let mut previews = Vec::new();
         if !self.files.is_empty() {
-            let _writer = CACHE_WRITER.lock();
+            let writer = writer(&self.manifest);
+            let _writing = writer.lock();
             previews = awp_remote::preview_publish(&self.manifest, &self.snapshot, &self.files)
                 .map_err(|error| format!("{error:#}"))?;
         }
@@ -189,7 +204,8 @@ pub struct Publication {
 
 impl Publication {
     pub fn send(self) -> Result<PublishResult, String> {
-        let _writer = CACHE_WRITER.lock();
+        let writer = writer(&self.manifest);
+        let _writing = writer.lock();
         awp_remote::publish_changes_with_tools(
             &self.manifest,
             &self.snapshot,

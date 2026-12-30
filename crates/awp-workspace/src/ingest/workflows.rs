@@ -2,7 +2,20 @@ use super::{markdown_skill::Markdown, read};
 use crate::position::span;
 use awp_core::*;
 
-pub(super) fn workflow(
+pub(super) fn workflows(
+    doc: &RuleDocument,
+    source: &SourceFile,
+    owner: ModuleId,
+    snapshot: &WorkspaceSnapshot,
+    citations: &crate::vault::Citations,
+) -> Vec<Workflow> {
+    if source.id.as_str().ends_with(".yaml") || source.id.as_str().ends_with(".yml") {
+        return super::yaml_workflows::parse(doc, source, owner, snapshot, citations);
+    }
+    graph(doc, source, owner, snapshot).into_iter().collect()
+}
+
+fn graph(
     doc: &RuleDocument,
     source: &SourceFile,
     owner: ModuleId,
@@ -16,6 +29,9 @@ pub(super) fn workflow(
         .map_or("", |(parent, _)| parent);
     let module = ModuleId::try_from(format!("{owner}.{}", kebab_slug(folder))).ok()?;
     let mut flow = Workflow {
+        group: None,
+        kind: None,
+        backing_doc: None,
         id: WorkflowId::from_symbol(&module, symbol).ok()?,
         symbol: symbol.into(),
         module,
@@ -93,6 +109,8 @@ pub(super) fn workflow(
                     flow.triggers.extend(triggers.iter().cloned());
                 }
                 flow.steps.push(WorkflowStep {
+                    note: None,
+                    tenets: vec![],
                     order: flow.steps.len() + 1,
                     symbol: id.into(),
                     title: title.into(),
@@ -189,6 +207,8 @@ fn markdown(source: &SourceFile, flow: &mut Workflow) {
             });
         }
         flow.steps.push(WorkflowStep {
+            note: None,
+            tenets: vec![],
             order,
             symbol,
             title: title.into(),

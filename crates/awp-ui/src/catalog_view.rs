@@ -3,9 +3,13 @@ use crate::icons::IconKind;
 use crate::overlay_records::{Records, Selection, source_text};
 use crate::remote::short_revision;
 use crate::theme::Theme;
+use crate::view_filter::ViewFilter;
 use crate::widgets::{badge, card, empty_state, meta, pill_button, section_header};
 use crate::{UiEvent, labels, tr, tr_views};
-use awp_core::{AddOnContract, AddOnInteraction, AddOnKind, AnyEntityId, CatalogAddOn};
+use awp_core::{
+    AddOnContract, AddOnInteraction, AddOnKind, AnyEntityId, CatalogAddOn, DocumentKind,
+    RuleDocument, WorkspaceSnapshot, upstream_repo_label,
+};
 use egui::{Color32, RichText, Ui};
 use std::collections::BTreeMap;
 
@@ -255,7 +259,9 @@ pub(crate) fn coverage(ui: &mut Ui, selected: &Selection<'_>, theme: &Theme) -> 
         for item in tracked {
             ui.horizontal_wrapped(|ui| {
                 badge(ui, &item.loadout, theme.warn, theme);
-                ui.label(RichText::new(&item.url).color(theme.text));
+                let label = upstream_repo_label(&item.url);
+                ui.label(RichText::new(label).color(theme.text))
+                    .on_hover_text(&item.url);
                 ui.label(meta(&item.root, theme).monospace());
                 let pin = short_revision(&item.pin);
                 badge(ui, &pin, theme.accent, theme);
@@ -269,17 +275,103 @@ pub(crate) fn coverage(ui: &mut Ui, selected: &Selection<'_>, theme: &Theme) -> 
     }
     ui.add_space(6.0);
     section_header(ui, IconKind::Close, tr_views!(ignored), Some(total), theme);
-    for (url, items) in drops {
-        card(ui, theme, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(url).strong().color(theme.text));
-            for item in items {
+    let drops: Vec<_> = drops.into_iter().collect();
+    masonry(ui, (drops.len(), CARD_WIDTH), |ui, place| {
+        let (url, items) = &drops[place];
+        lazily(ui, url, |ui| {
+            card(ui, theme, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(meta(&item.path, theme).monospace().color(theme.text));
-                    ui.label(meta(&item.reason, theme));
+                    let label = upstream_repo_label(url);
+                    ui.label(RichText::new(label).strong().color(theme.text))
+                        .on_hover_text(*url);
+                    badge(ui, &items.len().to_string(), theme.neutral, theme);
                 });
+                for item in items {
+                    fact(ui, &item.path, &item.reason, theme);
+                }
+            });
+            None
+        })
+    })
+}
+
+pub(crate) fn catalog_document(
+    ui: &mut Ui,
+    snapshot: &WorkspaceSnapshot,
+    document: &RuleDocument,
+    theme: &Theme,
+) -> Option<Option<UiEvent>> {
+    let records = Records::new(snapshot, ViewFilter::everything());
+    let mut selected = records.filtered("");
+    let id = &document.id;
+    match document.kind {
+        DocumentKind::AddOnContract => {
+            selected.contracts.retain(|item| item.file == *id);
+            let held = &selected.contracts;
+            selected.interactions.retain(|item| {
+                let mut held = held.iter();
+                held.any(|contract| item.contract_ids.contains(&contract.id))
+            });
+            if selected.contracts.is_empty() {
+                return None;
             }
-        });
+            Some(contracts(ui, &records, &selected, theme))
+        }
+        DocumentKind::AddOnInteractions => {
+            selected.interactions.retain(|item| item.file == *id);
+            if selected.interactions.is_empty() {
+                return None;
+            }
+            Some(by_severity(ui, &records, &selected.interactions, theme))
+        }
+        _ => {
+            let records = snapshot.skill_coverage.iter();
+            let own = records.filter(|record| record.file.as_ref() == Some(id));
+            let own: Vec<_> = own.collect();
+            if own.is_empty() {
+                return None;
+            }
+            selected.tracked = own.iter().flat_map(|record| &record.tracked).collect();
+            selected.ignored = own.iter().flat_map(|record| &record.ignored).collect();
+            Some(coverage(ui, &selected, theme))
+        }
     }
-    None
+}
+
+fn severity_rank(severity: &str) -> usize {
+    match severity {
+        "error" | "block" | "high" => 0,
+        "warning" | "warn" | "medium" => 1,
+        _ => 2,
+    }
+}
+
+fn by_severity(
+    ui: &mut Ui,
+    records: &Records<'_>,
+    interactions: &[&AddOnInteraction],
+    theme: &Theme,
+) -> Option<UiEvent> {
+    let mut groups: BTreeMap<(usize, &str), Vec<&AddOnInteraction>> = BTreeMap::new();
+    for item in interactions {
+        let key = (severity_rank(&item.severity), item.severity.as_str());
+        groups.entry(key).or_default().push(item);
+    }
+    let mut event = None;
+    for ((_, severity), items) in groups {
+        let title = match severity {
+            "" => tr_views!(interactions),
+            severity => severity,
+        };
+        section_header(ui, IconKind::Route, title, Some(items.len()), theme);
+        let chosen = masonry(ui, (items.len(), CARD_WIDTH), |ui, place| {
+            let item = items[place];
+            lazily(ui, &item.id, |ui| {
+                interaction_card(ui, records, item, theme)
+            })
+        });
+        event = chosen.or(event);
+    }
+    event
 }

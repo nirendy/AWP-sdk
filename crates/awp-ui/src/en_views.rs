@@ -411,4 +411,196 @@ macro_rules! tr_views {
     (remove_filter) => {
         "Remove this filter"
     };
+    (open_scope) => {
+        "Open this scope"
+    };
+    (format_yaml) => {
+        "YAML workflow"
+    };
+    (backing_doc) => {
+        "Written guide"
+    };
+    (only_if) => {
+        "Only if"
+    };
+    (choose_one) => {
+        "Choose one route"
+    };
+    (choices_fmt) => {
+        "Routes: {count}"
+    };
+    (workflow_catalog) => {
+        "Workflow catalog"
+    };
+    (exclusions) => {
+        "Files that are not workflows"
+    };
+    (exclusions_hint) => {
+        "The workflow list skips these files. Select one to read it."
+    };
+    (group_by) => {
+        "Group by"
+    };
+    (no_loadout) => {
+        "No loadout"
+    };
+    (patched_fmt) => {
+        "Patched: {count}"
+    };
+    (base_loading) => {
+        "Fetching the upstream files"
+    };
+    (base_failed_fmt) => {
+        "Cannot fetch the upstream files: {detail}"
+    };
+    (retry) => {
+        "Retry"
+    };
+    (base_absent) => {
+        "The upstream does not have this file at the pinned version."
+    };
+    (on_base) => {
+        "On base"
+    };
+    (on_base_hint) => {
+        "The whole file before this patch, with the changes of this patch"
+    };
+    (cumulative) => {
+        "Cumulative"
+    };
+    (cumulative_hint) => {
+        "Every change from the upstream file up to this patch"
+    };
+    (patched_preview) => {
+        "Patched preview"
+    };
+    (patched_preview_hint) => {
+        "The file after this patch"
+    };
+    (raw_diff) => {
+        "Raw diff"
+    };
+    (raw_diff_hint) => {
+        "The patch file as it is stored"
+    };
+    (all_context) => {
+        "Expand all context"
+    };
+    (gap_fmt) => {
+        "··· {count} unchanged lines"
+    };
+    (gap_hint) => {
+        "Show these lines"
+    };
+    (next_change) => {
+        "Next"
+    };
+    (previous_change) => {
+        "Previous"
+    };
+    (change_of_fmt) => {
+        "Change {place} of {count}"
+    };
+    (changes_fmt) => {
+        "Changes: {count}"
+    };
+    (failed_hunks_fmt) => {
+        "Parts that do not fit the base: {count}"
+    };
+    (incomplete_preview) => {
+        "Incomplete result"
+    };
+    (approximate_comparison) => {
+        "This change is too large for an exact comparison, so the changed lines are approximate."
+    };
+    (new_file) => {
+        "New file"
+    };
+    (empty_file) => {
+        "This file is empty after the patch."
+    };
+    (upstream_file) => {
+        "Upstream skill"
+    };
+    (no_upstream) => {
+        "No upstream repository pinned — showing unified diff"
+    };
+    (no_targets) => {
+        "No text changes to apply — showing unified diff"
+    };
+    (other_targets) => {
+        "This patch changes other files of the same upstream."
+    };
+    (not_readable) => {
+        "Studio cannot read this file as a record. Open the source to correct it."
+    };
+    (mentioned) => {
+        "Links"
+    };
+    (outline) => {
+        "On this page"
+    };
+    (grade_fmt) => {
+        "Grade {grade}"
+    };
+    (entries) => {
+        "Entries"
+    };
+    (must_contain) => {
+        "Must contain"
+    };
+    (must_exclude) => {
+        "Must exclude"
+    };
+    (no_state) => {
+        "No decision"
+    };
+    (intent) => {
+        "Intent"
+    };
+    (reason) => {
+        "Reason"
+    };
+    (need_lives_in) => {
+        "Now covered by"
+    };
+    (criteria) => {
+        "Criteria"
+    };
+    (reasons) => {
+        "Reasons"
+    };
+    (hosts) => {
+        "Hosts"
+    };
+    (registries) => {
+        "Registries"
+    };
+    (enabled) => {
+        "Enabled"
+    };
+    (disabled) => {
+        "Disabled"
+    };
+    (open_lineage) => {
+        "Open the tenet lineage"
+    };
+    (where_mounted) => {
+        "Loadouts of each profile"
+    };
+    (search_loadouts) => {
+        "Find a loadout"
+    };
+    (search_skills) => {
+        "Find a skill"
+    };
+    (search_advisers) => {
+        "Find an adviser"
+    };
+    (search_projects) => {
+        "Find a project"
+    };
+    (projects_fmt) => {
+        "Projects: {count}"
+    };
 }

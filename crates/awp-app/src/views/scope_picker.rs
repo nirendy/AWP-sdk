@@ -2,8 +2,8 @@ use crate::scope::Filter;
 use crate::state::{Action, Section};
 use awp_core::{AnyEntityId, Scope, WorkspaceSnapshot};
 use awp_ui::{
-    IconKind, NavItem, Theme, empty_state, labels, pill_button, search_field, sidebar_nav_row,
-    tr_remote, tr_views,
+    IconKind, NavItem, Theme, UiEvent, empty_state, labels, pill_button, search_field,
+    sidebar_nav_row, tr_remote, tr_views,
 };
 use egui::{Popup, PopupCloseBehavior, RichText, ScrollArea, Ui};
 
@@ -153,28 +153,42 @@ pub fn chosen_chips(
     }
     ui.horizontal_wrapped(|ui| {
         for scope in &filter.picked {
-            let label = [&labels::scope(scope, Some(snapshot)), "×"].join(" ");
-            let icon = Section::owning(scope).map(Section::icon);
-            if pill_button(ui, icon, &label, true, theme)
-                .on_hover_text(tr_views!(remove_filter))
-                .clicked()
-            {
-                let mut next = filter.clone();
-                next.toggle(scope);
-                actions.push(Action::Filter(next));
-            }
+            let mut next = filter.clone();
+            next.toggle(scope);
+            chosen_chip(ui, snapshot, (scope, next), theme, actions);
         }
         if filter.with_global {
-            let label = [tr_remote!(scope_global), "×"].join(" ");
-            if pill_button(ui, Some(IconKind::Globe), &label, true, theme)
-                .on_hover_text(tr_views!(remove_filter))
-                .clicked()
-            {
-                actions.push(Action::Filter(Filter {
-                    with_global: false,
-                    ..filter.clone()
-                }));
-            }
+            let next = Filter {
+                with_global: false,
+                ..filter.clone()
+            };
+            chosen_chip(ui, snapshot, (&Scope::Global, next), theme, actions);
         }
     });
+}
+
+fn chosen_chip(
+    ui: &mut Ui,
+    snapshot: &WorkspaceSnapshot,
+    (scope, without): (&Scope, Filter),
+    theme: &Theme,
+    actions: &mut Vec<Action>,
+) {
+    let gap = ui.spacing().item_spacing.x;
+    let label = labels::scope(scope, Some(snapshot));
+    let icon = Section::owning(scope).map(Section::icon);
+    ui.spacing_mut().item_spacing.x = 2.0;
+    if pill_button(ui, icon, &label, true, theme)
+        .on_hover_text(tr_views!(open_scope))
+        .clicked()
+    {
+        actions.push(Action::Ui(UiEvent::OpenScope(scope.clone())));
+    }
+    ui.spacing_mut().item_spacing.x = gap;
+    if pill_button(ui, None, "×", false, theme)
+        .on_hover_text(tr_views!(remove_filter))
+        .clicked()
+    {
+        actions.push(Action::Filter(without));
+    }
 }

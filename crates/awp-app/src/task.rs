@@ -33,6 +33,11 @@ impl<T: Send + 'static> Task<T> {
         Self(receiver)
     }
 
+    #[cfg(test)]
+    pub fn is_ready(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     pub fn poll(&self) -> Option<Result<T, Stopped>> {
         match self.0.try_recv() {
             Ok(result) => Some(Ok(result)),

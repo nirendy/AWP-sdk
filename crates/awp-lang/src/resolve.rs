@@ -417,6 +417,9 @@ impl Resolver {
                 });
             }
             AnyEntityId::Workflow(id) => snapshot.workflows.push(Workflow {
+                group: None,
+                kind: None,
+                backing_doc: None,
                 triggers: Default::default(),
                 loadout: Default::default(),
                 edges: Default::default(),

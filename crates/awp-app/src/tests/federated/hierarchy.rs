@@ -47,6 +47,20 @@ fn shop() -> (Scratch, Stage) {
     (scratch, stage)
 }
 
+impl Stage {
+    fn press_chip(&mut self, label: &str, is_removal: bool) {
+        self.frame(Vec::new());
+        let texts = self.painted(Vec::new());
+        let chip = texts.iter().find(|(shown, _)| shown == label).unwrap().1;
+        let crosses = texts.iter().filter(|(shown, place)| {
+            shown == "×" && place.left() > chip.right() && chip.y_range().contains(place.center().y)
+        });
+        let cross = crosses.min_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+        let place = if is_removal { cross.unwrap().1 } else { chip };
+        self.click(place.center());
+    }
+}
+
 fn project(stage: &Stage, slug: &str) -> Scope {
     let snapshot = &stage.app.studio.session.as_ref().unwrap().snapshot;
     let found = snapshot.projects.iter().find(|item| item.slug == slug);
@@ -160,8 +174,13 @@ fn a_filter_for_two_projects_reaches_every_view() {
     assert!(stage.shows(&spaced("Paper·fades.")));
 
     let snapshot = &session(&mut stage.app.studio).snapshot;
-    let chip = [&awp_ui::labels::scope(&bindery, Some(snapshot)), "×"].join(" ");
-    stage.press_text(&chip);
+    let chip = awp_ui::labels::scope(&bindery, Some(snapshot));
+    stage.press_chip(&chip, false);
+    assert_eq!(stage.app.studio.section, Section::Projects);
+    let opened = session(&mut stage.app.studio).open_scope();
+    assert_eq!(opened, Some(bindery.clone()));
+    assert_eq!(stage.app.studio.filter, filter);
+    stage.press_chip(&chip, true);
     let held = stage.app.studio.filter.clone();
     assert_eq!(held.picked, [bakery.clone()].into());
     filter.toggle(&bindery);

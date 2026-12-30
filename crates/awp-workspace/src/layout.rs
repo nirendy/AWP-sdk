@@ -122,7 +122,12 @@ impl Places {
             "overview.md" => Some(DocumentKind::Overview),
             "verification.yaml" | "verification.yml" => Some(DocumentKind::Verification),
             "retired-skills.yaml" | "retired-skills.yml" => Some(DocumentKind::RetiredSkills),
-            _ if rest.starts_with("workflows/") && is_markdown(rest) => {
+            "workflow-tree.yaml" | "workflow-tree.yml" => Some(DocumentKind::WorkflowDoc),
+            _ if rest.starts_with("workflows/") && rest.contains("/fixtures/") => return None,
+            _ if rest.starts_with("workflows/") && name == "README.md" => {
+                Some(DocumentKind::Overview)
+            }
+            _ if rest.starts_with("workflows/") && (is_markdown(rest) || is_yaml(rest)) => {
                 Some(DocumentKind::WorkflowDoc)
             }
             _ if rest.starts_with("decisions/") && is_markdown(rest) => Some(match name {

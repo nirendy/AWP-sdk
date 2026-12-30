@@ -91,7 +91,8 @@ fn selection(ui: &mut Ui, session: &Session, theme: &Theme, actions: &mut Vec<Ac
             theme.accent,
             theme,
         );
-        scope_badge(ui, &document.scope, &session.snapshot, theme);
+        let opened = scope_badge(ui, &document.scope, &session.snapshot, theme);
+        actions.extend(opened.map(Action::Ui));
         return;
     }
     let Some(symbol) = session.selected_symbol() else {
@@ -112,7 +113,8 @@ fn selection(ui: &mut Ui, session: &Session, theme: &Theme, actions: &mut Vec<Ac
         badge(ui, labels::symbol_kind(symbol.kind), theme.accent, theme);
     }
     if symbol.scope != Scope::Workspace {
-        scope_badge(ui, &symbol.scope, &session.snapshot, theme);
+        let opened = scope_badge(ui, &symbol.scope, &session.snapshot, theme);
+        actions.extend(opened.map(Action::Ui));
     }
 }
 

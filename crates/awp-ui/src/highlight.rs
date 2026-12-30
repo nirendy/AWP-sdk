@@ -25,7 +25,7 @@ const DECLARATIONS: [&str; 15] = [
     "overlay",
 ];
 
-const FIELDS: [&str; 62] = [
+const FIELDS: [&str; 68] = [
     "target_software",
     "why",
     "until",
@@ -33,6 +33,12 @@ const FIELDS: [&str; 62] = [
     "bug_premise",
     "summary",
     "review_trigger",
+    "depends_on",
+    "related_to",
+    "loadouts",
+    "profiles",
+    "repositories",
+    "policies",
     "review_by",
     "area",
     "related",

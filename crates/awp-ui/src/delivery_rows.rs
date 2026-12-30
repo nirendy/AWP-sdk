@@ -110,6 +110,7 @@ pub fn kind_name(kind: DeliveryKind) -> &'static str {
         DeliveryKind::Skill => tr_delivery!(kind_skill),
         DeliveryKind::Overlay => tr_delivery!(kind_overlay),
         DeliveryKind::Patch => tr_delivery!(kind_patch),
+        DeliveryKind::Policy => crate::tr_relations!(policy),
         DeliveryKind::Guard => tr_delivery!(kind_guard),
         DeliveryKind::IndependentRole => tr_delivery!(kind_role),
     }
@@ -122,7 +123,7 @@ pub fn kind_icon(kind: DeliveryKind) -> IconKind {
         DeliveryKind::Skill => IconKind::Skill,
         DeliveryKind::Overlay => IconKind::Overlay,
         DeliveryKind::Patch => IconKind::Fix,
-        DeliveryKind::Guard => IconKind::Guard,
+        DeliveryKind::Guard | DeliveryKind::Policy => IconKind::Guard,
         DeliveryKind::IndependentRole => IconKind::Profile,
     }
 }

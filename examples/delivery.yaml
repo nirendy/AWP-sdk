@@ -9,6 +9,18 @@ sources:
     layout:
       awp_roots: ["."]
       global_tenets_dirs: [rules]
+output_targets:
+  - id: preview
+    label: Local preview
+    source: writing
+    path: dist/preview
+    format: markdown
+    default: true
+  - id: release
+    label: Release package
+    source: writing
+    path: dist/release
+    format: markdown
 harnesses:
   - id: a
     name: Harness A

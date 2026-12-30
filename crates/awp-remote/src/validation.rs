@@ -146,6 +146,34 @@ pub(crate) fn manifest(manifest: &WorkspaceManifest) -> Result<()> {
         manifest.version
     );
     location(&manifest.cache_dir)?;
+    let mut outputs = BTreeSet::new();
+    ensure!(
+        manifest.output_targets.iter().filter(|t| t.default).count() <= 1,
+        "Multiple default output targets"
+    );
+    for target in &manifest.output_targets {
+        argument(&target.id)?;
+        ensure!(
+            outputs.insert(&target.id),
+            "Duplicate output target {}",
+            target.id
+        );
+        ensure!(
+            !target.format.trim().is_empty() && !target.label.trim().is_empty(),
+            "Missing format or label for {}",
+            target.id
+        );
+        relative(target.path.to_str().context("Invalid output path")?)?;
+        if let Some(id) = &target.source {
+            ensure!(
+                manifest
+                    .sources
+                    .iter()
+                    .any(|s| s.id() == id && s.kind() == awp_core::RemoteKind::Local),
+                "Unknown or non-local output source {id}"
+            );
+        }
+    }
     let mut surfaces = BTreeSet::new();
     for surface in &manifest.surfaces {
         argument(&surface.id)?;

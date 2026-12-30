@@ -85,6 +85,13 @@ impl WorkspaceSnapshot {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveredTokens {
+    Absent,
+    Unresolved,
+    Known(u64),
+}
+
 impl DeliveryReceiver {
     pub fn id(&self) -> &str {
         match self {
@@ -106,6 +113,7 @@ pub enum DeliveryKind {
     Overlay,
     Patch,
     Guard,
+    Policy,
     IndependentRole,
 }
 

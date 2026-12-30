@@ -1,0 +1,6 @@
+{
+  "id": "source-checks",
+  "title": "Publication sources",
+  "native_checker": "projections",
+  "renderer": "architecture"
+}

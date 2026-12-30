@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use awp_ui::ThemeKind;
 use std::{
     fs,
@@ -7,7 +7,7 @@ use std::{
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
-    pub theme: ThemeKind,
+    pub preferences: UserPreferences,
     pub workspace: Option<PathBuf>,
 }
 
@@ -45,7 +45,17 @@ impl Settings {
                 .find(|&kind| theme_key(kind) == name || format!("{kind:?}") == name)
         });
         Self {
-            theme: theme.unwrap_or_default(),
+            preferences: UserPreferences {
+                theme: theme.unwrap_or_default(),
+                text_scale_pct: value("text_scale_pct")
+                    .and_then(|v| v.parse().ok())
+                    .filter(|n| (50..=300).contains(n))
+                    .unwrap_or(100),
+                keymap_preset: value("keymap_preset").unwrap_or("default").into(),
+                restore_session: value("restore_session")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(true),
+            },
             workspace: value("workspace").map(PathBuf::from),
         }
     }
@@ -57,11 +67,119 @@ impl Settings {
             .and_then(Path::to_str)
             .filter(|path| !path.contains(['\n', '\r']))
             .unwrap_or_default();
-        let theme = theme_key(self.theme);
-        if let Some(directory) = path.parent() {
-            fs::create_dir_all(directory).with_context(|| directory.display().to_string())?;
+        let UserPreferences {
+            theme,
+            text_scale_pct,
+            keymap_preset,
+            restore_session,
+        } = &self.preferences;
+        let theme = theme_key(*theme);
+        let keymap_preset = keymap_preset
+            .lines()
+            .next()
+            .unwrap_or("default")
+            .trim_end_matches('\r');
+        let text = format!(
+            "theme={theme}\nworkspace={workspace}\ntext_scale_pct={text_scale_pct}\nkeymap_preset={keymap_preset}\nrestore_session={restore_session}\n"
+        );
+        crate::session_store::save_private(path, text.as_bytes())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserPreferences {
+    pub theme: ThemeKind,
+    pub text_scale_pct: u16,
+    pub keymap_preset: String,
+    pub restore_session: bool,
+}
+
+impl Default for UserPreferences {
+    fn default() -> Self {
+        Self {
+            theme: ThemeKind::default(),
+            text_scale_pct: 100,
+            keymap_preset: "default".into(),
+            restore_session: true,
         }
-        fs::write(path, format!("theme={theme}\nworkspace={workspace}\n"))
-            .with_context(|| path.display().to_string())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingSource {
+    Default,
+    User,
+    Workspace,
+    LocalSession,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingEntry<T> {
+    pub default: T,
+    pub user: Option<T>,
+    pub workspace: Option<T>,
+    pub local_session: Option<T>,
+}
+
+impl<T> SettingEntry<T> {
+    pub fn new(default: T) -> Self {
+        Self {
+            default,
+            user: None,
+            workspace: None,
+            local_session: None,
+        }
+    }
+
+    pub fn effective(&self) -> (&T, SettingSource) {
+        if let Some(value) = &self.local_session {
+            return (value, SettingSource::LocalSession);
+        }
+        if let Some(value) = &self.workspace {
+            return (value, SettingSource::Workspace);
+        }
+        if let Some(value) = &self.user {
+            return (value, SettingSource::User);
+        }
+        (&self.default, SettingSource::Default)
+    }
+
+    pub fn reset(&mut self, source: SettingSource) {
+        match source {
+            SettingSource::Default => self.reset_to_default(),
+            SettingSource::User => self.user = None,
+            SettingSource::Workspace => self.workspace = None,
+            SettingSource::LocalSession => self.local_session = None,
+        }
+    }
+
+    pub fn reset_to_default(&mut self) {
+        self.user = None;
+        self.workspace = None;
+        self.local_session = None;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreferenceKey {
+    Theme,
+    TextScale,
+    Keymap,
+    RestoreSession,
+}
+
+impl UserPreferences {
+    pub fn reset(&mut self, key: PreferenceKey) {
+        let defaults = Self::default();
+        match key {
+            PreferenceKey::Theme => self.theme = defaults.theme,
+            PreferenceKey::TextScale => self.text_scale_pct = defaults.text_scale_pct,
+            PreferenceKey::Keymap => self.keymap_preset = defaults.keymap_preset,
+            PreferenceKey::RestoreSession => self.restore_session = defaults.restore_session,
+        }
+    }
+
+    pub fn reset_to_default(&mut self) {
+        *self = Self::default();
     }
 }

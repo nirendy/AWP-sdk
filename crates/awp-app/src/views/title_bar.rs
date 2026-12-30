@@ -1,9 +1,9 @@
 use super::menu::{Entry, menu};
 use super::view_as::view_as;
-use crate::state::{Action, Notice, Pane, Studio, Tone};
+use crate::state::{Action, Notice, Pane, Section, Studio, Tone};
 use awp_ui::{
     IconKind, Theme, ThemeKind, UiEvent, chrome_button, icon_button, paint_icon, pill_button,
-    remote_status_pill, tr, tr_delivery, tr_remote,
+    remote_status_pill, tr, tr_delivery, tr_remote, tr_studio,
 };
 use egui::{Align, Key, Label, Layout, Popup, PopupCloseBehavior, RichText, Sense, TextEdit};
 use egui::{Id, Ui, Vec2};
@@ -86,7 +86,12 @@ fn workspace(
     actions: &mut Vec<Action>,
 ) {
     let name = workspace_name(studio);
-    let button = chrome_button(ui, (Some(IconKind::Folder), &name), (true, width), theme);
+    let opened = chrome_button(ui, (Some(IconKind::Folder), &name), (false, width), theme);
+    if opened.on_hover_text(tr_studio!(sources_open)).clicked() {
+        actions.push(Action::Section(Section::Sources));
+    }
+    let label = tr_studio!(workspace_switch);
+    let button = icon_button(ui, IconKind::ChevronDown, 20.0, false, label, theme);
     Popup::menu(&button)
         .id(Id::unique("awp-workspace-menu"))
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -161,6 +166,14 @@ fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) 
                 }
                 add(IconKind::Save, tr!(save_all), Action::SaveAll);
                 add(IconKind::Compile, tr!(compile), Action::Compile);
+                let output = session.output().map(|item| item.label.as_str());
+                if output.is_some() {
+                    let label = format!(
+                        tr_studio!(compile_to_fmt),
+                        name = output.unwrap_or_default()
+                    );
+                    add(IconKind::Folder, &label, Action::Section(Section::Sources));
+                }
                 if session.manifest().is_some() {
                     add(IconKind::Refresh, tr_delivery!(sync), Action::Refresh);
                 }
@@ -168,6 +181,14 @@ fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) 
                 add(IconKind::Import, tr_delivery!(import_skill), import);
                 let details = Action::Toggle(Pane::Inspector);
                 add(IconKind::Panel, tr_delivery!(toggle_inspector), details);
+            }
+            for section in [Section::Search, Section::Sources, Section::Settings] {
+                let label = section.title().to_owned();
+                entries.push(Entry::Choice(
+                    section.icon(),
+                    label,
+                    Action::Section(section),
+                ));
             }
             entries.push(Entry::Label(tr!(theme)));
             for kind in ThemeKind::ALL {

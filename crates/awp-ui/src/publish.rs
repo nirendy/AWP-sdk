@@ -1,4 +1,5 @@
 use crate::icons::{IconKind, paint_icon};
+use crate::publish_impact::{Impact, impact_section};
 use crate::theme::{Theme, cr, with_alpha};
 use crate::widgets::{badge, card, empty_state, meta, pill_button, section_header};
 use crate::{labels, tr_remote};
@@ -13,6 +14,8 @@ use egui::{
 use std::{collections::BTreeMap, ops::Range};
 
 const CONTEXT_LINES: usize = 3;
+const ACTIONS: f32 = 44.0;
+const EDGE: f32 = 60.0;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PublishModalState {
@@ -24,6 +27,7 @@ pub struct PublishModalState {
     pub publishing: bool,
     pub result: Option<Result<PublishResult, String>>,
     pub result_target: String,
+    pub impacts: BTreeMap<SourceId, Impact>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +37,10 @@ pub enum PublishAction {
         message: String,
     },
     Close,
+}
+
+fn is_offered(preview: &PublishPreview) -> bool {
+    preview.blocked_reason.is_none() && !preview.changes.is_empty()
 }
 
 impl PublishModalState {
@@ -54,11 +62,9 @@ impl PublishModalState {
     }
 
     pub fn offered(&self, source: &SourceId) -> Option<usize> {
-        self.previews.iter().position(|preview| {
-            preview.source_id == *source
-                && preview.blocked_reason.is_none()
-                && !preview.changes.is_empty()
-        })
+        self.previews
+            .iter()
+            .position(|preview| preview.source_id == *source && is_offered(preview))
     }
 
     fn choose(&mut self, index: usize) {
@@ -151,6 +157,51 @@ fn diff_line(ui: &mut Ui, line: &DiffLine, theme: &Theme) {
     }
 }
 
+fn body(
+    ui: &mut Ui,
+    state: &mut PublishModalState,
+    preview: Option<&PublishPreview>,
+    theme: &Theme,
+) {
+    if state.preparing {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(meta(tr_remote!(publish_preparing), theme));
+        });
+        return;
+    }
+    outcome(ui, state, theme);
+    sources(ui, state, theme);
+    let Some(preview) = preview else {
+        if !state.is_done() {
+            let hint = tr_remote!(publish_nothing_hint);
+            let title = tr_remote!(publish_nothing);
+            empty_state(ui, IconKind::Check, title, hint, theme);
+        }
+        return;
+    };
+    target(ui, preview, theme);
+    if let Some(impact) = state.impacts.get(&preview.source_id) {
+        impact_section(ui, impact, theme);
+        ui.add_space(4.0);
+    }
+    if is_offered(preview) {
+        let draft = state.messages.entry(preview.source_id.clone()).or_default();
+        ui.add_enabled(
+            !state.publishing,
+            TextEdit::multiline(draft)
+                .id_salt(("message", preview.source_id.as_str()))
+                .hint_text(tr_remote!(publish_message_hint))
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(4.0);
+    }
+    for diff in &preview.changes {
+        diff_viewer(ui, diff, theme);
+    }
+}
+
 pub fn publish_modal(
     ctx: &egui::Context,
     state: &mut PublishModalState,
@@ -175,34 +226,17 @@ pub fn publish_modal(
             ui.set_width((screen.x - 48.0).clamp(240.0, 860.0));
             ui.spacing_mut().interact_size.y = 26.0;
             section_header(ui, IconKind::Route, tr_remote!(publish_title), None, theme);
-            if state.preparing {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(meta(tr_remote!(publish_preparing), theme));
-                });
-                return close_button(ui, state, theme);
-            }
-            outcome(ui, state, theme);
-            sources(ui, state, theme);
-            let Some(preview) = state.previews.get(state.selected_source).cloned() else {
-                if !state.is_done() {
-                    let hint = tr_remote!(publish_nothing_hint);
-                    let title = tr_remote!(publish_nothing);
-                    empty_state(ui, IconKind::Check, title, hint, theme);
-                }
-                return close_button(ui, state, theme);
-            };
-            target(ui, &preview, theme);
+            let preview = state.previews.get(state.selected_source).cloned();
+            let preview = preview.filter(|_| !state.preparing);
+            let used = ui.min_rect().height() + ACTIONS + EDGE;
+            let source = preview.as_ref().map(|preview| &preview.source_id);
             ScrollArea::vertical()
-                .id_salt(("diffs", preview.source_id.as_str()))
-                .max_height((screen.y - 330.0).max(120.0))
+                .id_salt(("publish", source, state.result.is_some()))
+                .max_height((screen.y - used).max(40.0))
                 .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    for diff in &preview.changes {
-                        diff_viewer(ui, diff, theme);
-                    }
-                });
-            footer(ui, state, &preview, theme)
+                .show(ui, |ui| body(ui, state, preview.as_ref(), theme));
+            ui.add_space(4.0);
+            actions(ui, state, preview.as_ref(), theme)
         });
     let dismissed = modal.should_close() && !state.publishing;
     modal
@@ -291,40 +325,27 @@ fn close_button(ui: &mut Ui, state: &PublishModalState, theme: &Theme) -> Option
     .inner
 }
 
-fn footer(
+fn actions(
     ui: &mut Ui,
-    state: &mut PublishModalState,
-    preview: &PublishPreview,
+    state: &PublishModalState,
+    preview: Option<&PublishPreview>,
     theme: &Theme,
 ) -> Option<PublishAction> {
-    ui.add_space(4.0);
-    let offered = preview.blocked_reason.is_none() && !preview.changes.is_empty();
-    let mut message = String::new();
-    if offered {
-        let draft = state.messages.entry(preview.source_id.clone()).or_default();
-        ui.add_enabled(
-            !state.publishing,
-            TextEdit::multiline(draft)
-                .id_salt(("message", preview.source_id.as_str()))
-                .hint_text(tr_remote!(publish_message_hint))
-                .desired_rows(2)
-                .desired_width(f32::INFINITY),
-        );
-        message = draft.trim().to_owned();
-    }
     ui.horizontal(|ui| {
         let mut action = close_button(ui, state, theme);
         if state.publishing {
             ui.spinner();
             ui.label(meta(tr_remote!(publishing), theme));
-        } else if offered {
+        } else if let Some(preview) = preview.filter(|preview| is_offered(preview)) {
+            let message = state.messages.get(&preview.source_id);
+            let message = message.map_or("", |message| message.trim());
             let ready = !message.is_empty();
             let label = labels::publish_confirmation(preview.mode);
             ui.add_enabled_ui(ready, |ui| {
                 if pill_button(ui, Some(IconKind::Check), label, ready, theme).clicked() {
                     action = Some(PublishAction::Confirm {
                         source_id: preview.source_id.clone(),
-                        message,
+                        message: message.to_owned(),
                     });
                 }
             });

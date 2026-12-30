@@ -54,6 +54,8 @@ pub enum IconKind {
     Back,
     Forward,
     Panel,
+    Pin,
+    Settings,
 }
 
 impl IconKind {
@@ -73,6 +75,7 @@ impl IconKind {
             SymbolKind::Loadout => Self::Loadout,
             SymbolKind::Profile => Self::Profile,
             SymbolKind::Overlay => Self::Overlay,
+            SymbolKind::Policy => Self::Guard,
             SymbolKind::SoftwarePatch => Self::Fix,
             SymbolKind::Project => Self::Folder,
             SymbolKind::Adviser => Self::Profile,
@@ -408,6 +411,17 @@ pub fn paint_icon(
         IconKind::Panel => {
             pen.block((-0.92, -0.75), (0.92, 0.75), 0.16);
             pen.line(&[(0.25, -0.75), (0.25, 0.75)]);
+        }
+        IconKind::Settings => {
+            for (row, knob) in [(-0.6, -0.35), (0.0, 0.4), (0.6, -0.1)] {
+                pen.line(&[(-0.95, row), (0.95, row)]);
+                pen.dot((knob, row), 0.24);
+            }
+        }
+        IconKind::Pin => {
+            pen.line(&[(-0.5, -0.9), (0.5, -0.9)]);
+            pen.outline(&[(-0.32, -0.9), (0.32, -0.9), (0.6, 0.2), (-0.6, 0.2)]);
+            pen.line(&[(0.0, 0.2), (0.0, 0.95)]);
         }
         IconKind::Import => {
             pen.line(&[(0.0, -0.95), (0.0, 0.3)]);

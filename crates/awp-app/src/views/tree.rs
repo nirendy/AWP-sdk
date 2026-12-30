@@ -150,7 +150,9 @@ impl Category {
                 Self::Skills
             }
             SymbolKind::SoftwarePatch => Self::Patches,
-            SymbolKind::Module | SymbolKind::Project | SymbolKind::Adviser => Self::Files,
+            SymbolKind::Module | SymbolKind::Project | SymbolKind::Policy | SymbolKind::Adviser => {
+                Self::Files
+            }
         }
     }
 

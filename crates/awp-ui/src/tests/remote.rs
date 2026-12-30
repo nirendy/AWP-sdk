@@ -128,6 +128,117 @@ fn a_confirmation_needs_a_message_and_names_the_shown_source() {
 }
 
 #[test]
+fn an_unknown_size_has_no_total_change_and_the_buttons_stay_in_the_window() {
+    let item = |receiver: &str, has_unknown_sizes| TokenImpact {
+        receiver: receiver.to_owned(),
+        harness: None,
+        before: DeliveredTokens::Known(21),
+        after: DeliveredTokens::Known(30),
+        budget: Some(25),
+        is_over_budget: false,
+        has_unknown_sizes,
+    };
+    let mut review = preview("library", PublishMode::VaultCommit);
+    review.changes = vec![change("a.yaml"); 40];
+    let mut modal = Modal::new(opened(vec![review]));
+    let source = SourceId::new("library");
+    let many = vec![item("Everyday", true); 40];
+    modal
+        .state
+        .impacts
+        .insert(source.clone(), Impact::Known(many));
+    assert!(modal.shows(tr_delivery!(unknown)));
+    assert!(!modal.shows("+9"));
+    let texts = modal.texts();
+    let mut buttons = texts
+        .iter()
+        .filter(|(text, _)| text == tr_remote!(confirm_vault));
+    assert!(buttons.next().unwrap().1.y < 680.0);
+
+    let known = Impact::Known(vec![item("Everyday", false)]);
+    modal.state.impacts.insert(source, known);
+    assert!(modal.shows("+9"));
+    assert!(!modal.shows(tr_delivery!(unknown)));
+}
+
+#[test]
+fn the_confirmation_stays_in_a_small_window_under_long_content() {
+    let warning = |place: usize| PublishWarning::MissingRevision {
+        file: FileId::new(format!("notes/{place}.md")),
+    };
+    let item = |place: usize| TokenImpact {
+        receiver: format!("Receiver{place}"),
+        harness: None,
+        before: DeliveredTokens::Known(21),
+        after: DeliveredTokens::Known(30),
+        budget: Some(25),
+        is_over_budget: true,
+        has_unknown_sizes: false,
+    };
+    let source = SourceId::new("library");
+    let message = ["Sharpen"; 40].join("\n");
+    for size in [Vec2::new(760.0, 620.0), Vec2::new(420.0, 300.0)] {
+        let mut review = preview("library", PublishMode::VaultCommit);
+        review.changes = vec![change("a.yaml"); 40];
+        review.warnings = (0..30).map(warning).collect();
+        let mut modal = Modal::new(opened(vec![review]));
+        modal.stage.size = size;
+        modal.state.messages.insert(source.clone(), message.clone());
+        let impacts = Impact::Known((0..40).map(item).collect());
+        modal.state.impacts.insert(source.clone(), impacts);
+        modal.state.result = Some(Err("refused".repeat(200)));
+        let window = Rect::from_min_size(Pos2::ZERO, size).shrink(12.0);
+        for label in [
+            tr_remote!(publish_title),
+            tr_remote!(confirm_vault),
+            tr_remote!(cancel),
+        ] {
+            let texts = modal.texts();
+            let (_, place) = texts.iter().find(|(text, _)| text == label).unwrap();
+            assert!(window.contains(*place), "{label} {place:?}");
+        }
+        assert_eq!(
+            modal.click(tr_remote!(confirm_vault)),
+            Some(PublishAction::Confirm {
+                source_id: source.clone(),
+                message: message.clone(),
+            })
+        );
+    }
+}
+
+#[test]
+fn an_unresolved_receiver_is_unknown_and_a_removed_one_is_named_removed() {
+    use DeliveredTokens::{Absent, Known, Unresolved};
+    let source = SourceId::new("library");
+    for (before, after, shown) in [
+        (Known(21), Unresolved, tr_delivery!(unknown)),
+        (Unresolved, Unresolved, tr_delivery!(unknown)),
+        (Known(21), Absent, tr_studio!(impact_removed)),
+        (Absent, Known(21), tr_studio!(impact_added)),
+    ] {
+        let mut modal = Modal::new(opened(vec![preview("library", PublishMode::VaultCommit)]));
+        let item = TokenImpact {
+            receiver: "Everyday".into(),
+            harness: None,
+            before,
+            after,
+            budget: None,
+            is_over_budget: false,
+            has_unknown_sizes: false,
+        };
+        let impact = Impact::Known(vec![item]);
+        modal.state.impacts.insert(source.clone(), impact);
+        let texts = modal.texts();
+        let has = |wanted: &str| texts.iter().any(|(text, _)| text == wanted);
+        assert!(has("Everyday") && has(shown), "{texts:?}");
+        for wrong in ["−21", "+21", "0"] {
+            assert!(!has(wrong), "{wrong} {texts:?}");
+        }
+    }
+}
+
+#[test]
 fn a_running_publish_holds_the_window_and_its_result_moves_to_the_next_source() {
     let mut modal = Modal::new(opened(vec![
         preview("library", PublishMode::VaultCommit),
@@ -234,6 +345,7 @@ fn a_loadout_opens_its_nested_loadouts_and_lists_its_add_ons() {
     let nested = snapshot.symbols[0].id.clone();
     let base = LoadoutId::canonical(&module(), "Base");
     snapshot.loadouts = vec![Loadout {
+        policies: Vec::new(),
         id: base.clone(),
         symbol: "Base".into(),
         module: module(),
@@ -276,6 +388,7 @@ fn a_locked_editor_shows_its_state_and_ignores_typing() {
         kind: HighlightKind::Yaml,
         read_only: true,
         focus: true,
+        view: 0,
     };
     let mut show = |stage: &mut Stage, events, line| {
         stage.painted(events, |ui, theme| {
@@ -334,6 +447,8 @@ pub(super) fn federated() -> WorkspaceSnapshot {
             span: Some(at("list.json")),
         }],
         projects: vec![Project {
+            depends_on: Vec::new(),
+            related_to: Vec::new(),
             description: Default::default(),
             category: Default::default(),
             status: Default::default(),

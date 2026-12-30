@@ -26,6 +26,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(about = "Search file contents")]
+    Search {
+        input: PathBuf,
+        query: String,
+        #[arg(long)]
+        case_sensitive: bool,
+        #[arg(long)]
+        source: Option<awp_core::SourceId>,
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long)]
+        glob: Option<String>,
+        #[arg(long)]
+        wildcard: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    #[command(about = "List policy rules, checkers and loadouts")]
+    Policies {
+        #[command(flatten)]
+        workspace: Workspace,
+        #[arg(long)]
+        json: bool,
+    },
     #[command(about = "Trace direct relationships and glossary usages")]
     Relations {
         #[command(flatten)]
@@ -80,7 +104,9 @@ enum Command {
         #[command(flatten)]
         workspace: Workspace,
         #[arg(long, value_name = "DIR", help = "Output directory")]
-        out: PathBuf,
+        out: Option<PathBuf>,
+        #[arg(long, conflicts_with = "out", help = "Named manifest output target")]
+        target: Option<String>,
         #[arg(long, help = "Compare the output with the source. Write nothing.")]
         check_drift: bool,
     },
@@ -201,9 +227,9 @@ impl Source {
 
 pub fn try_run_cli_from_args(args: &[String]) -> Option<Result<()>> {
     match args.get(1)?.as_str() {
-        "relations" | "surfaces" | "check" | "delivery" | "sync" | "compile" | "graph"
-        | "what-if" | "measure" | "refs" | "rename" | "import-external" | "lsp" | "--help"
-        | "-h" | "--version" | "-V" => Some(run(args, &mut stdout().lock())),
+        "search" | "policies" | "relations" | "surfaces" | "check" | "delivery" | "sync"
+        | "compile" | "graph" | "what-if" | "measure" | "refs" | "rename" | "import-external"
+        | "lsp" | "--help" | "-h" | "--version" | "-V" => Some(run(args, &mut stdout().lock())),
         _ => None,
     }
 }
@@ -221,6 +247,36 @@ fn run(args: &[String], out: &mut impl Write) -> Result<()> {
         }
     };
     match cli.command {
+        Command::Search {
+            input,
+            query,
+            case_sensitive,
+            source,
+            file,
+            glob,
+            wildcard,
+            json,
+        } => crate::reports::search(
+            Input {
+                root: input,
+                vault: None,
+                sync: false,
+            },
+            awp_workspace::ContentSearchQuery {
+                query,
+                case_sensitive,
+                source,
+                path_contains: file,
+                glob,
+                wildcard,
+                limit: None,
+            },
+            json,
+            out,
+        ),
+        Command::Policies { workspace, json } => {
+            crate::reports::policies(workspace.input(), json, out)
+        }
         Command::Relations {
             workspace,
             target,
@@ -248,14 +304,15 @@ fn run(args: &[String], out: &mut impl Write) -> Result<()> {
         Command::Compile {
             workspace,
             out: directory,
+            target,
             check_drift,
-        } => {
-            if check_drift {
-                commands::drift(workspace.input(), &directory, out)
-            } else {
-                commands::compile(workspace.input(), &directory, out)
-            }
-        }
+        } => commands::compile(
+            workspace.input(),
+            directory.as_deref(),
+            target.as_deref(),
+            check_drift,
+            out,
+        ),
         Command::Graph { workspace, scopes } => {
             commands::graph(workspace.input(), &scopes.chosen, out)
         }

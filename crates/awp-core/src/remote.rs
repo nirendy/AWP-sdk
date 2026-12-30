@@ -216,3 +216,15 @@ pub struct PublishResult {
     pub branch: Option<String>,
     pub files: Vec<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputTarget {
+    pub id: String,
+    pub label: String,
+    pub source: Option<SourceId>,
+    pub path: PathBuf,
+    pub format: String,
+    #[serde(default)]
+    pub default: bool,
+}

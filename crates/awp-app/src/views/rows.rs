@@ -60,7 +60,7 @@ pub fn places(studio: &Studio) -> Vec<Row> {
     let session = studio.session.as_ref();
     let changes = session.map_or(0, |open| open.dirty().len() + open.proposals().len());
     let findings = finding_count(studio);
-    let place = studio.section.place();
+    let place = studio.browsed().place();
     let rows = Place::ALL.into_iter().map(|item| {
         let count = match item {
             Place::Findings => findings,
@@ -162,7 +162,7 @@ pub fn tree_lines(studio: &Studio, session: &Session, hits: &Hits) -> Vec<Line> 
         open: session.open_scope(),
         today: studio.today(),
     };
-    let place = studio.section.place();
+    let place = studio.browsed().place();
     if place.is_page() {
         return Vec::new();
     }

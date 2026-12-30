@@ -57,7 +57,9 @@ pub fn status_bar(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec
                     Pane::Sidebar => tr_delivery!(hint_tree),
                     Pane::Workbench if studio.shows_delivery() => tr_delivery!(hint_rows),
                     Pane::Workbench if studio.is_page() => tr_delivery!(hint_list),
-                    Pane::Workbench if studio.lists_rows() => tr_delivery!(hint_list),
+                    Pane::Workbench if studio.lists_rows() || studio.shows_group() => {
+                        tr_delivery!(hint_list)
+                    }
                     Pane::Workbench if studio.shown_tab().shows_source() => {
                         tr_delivery!(hint_source)
                     }

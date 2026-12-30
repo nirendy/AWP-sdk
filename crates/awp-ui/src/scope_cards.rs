@@ -4,6 +4,7 @@ use crate::decision_view::area_counts;
 use crate::facts::{Link, explore, fact, links, names, row};
 use crate::icons::IconKind;
 use crate::overlay_records::Records;
+use crate::policies_view::policy_links;
 use crate::remote::scope_badge;
 use crate::theme::Theme;
 use crate::view_filter::{Index, ViewFilter, slug};
@@ -33,7 +34,8 @@ pub(crate) fn composition_card(
     snapshot: &WorkspaceSnapshot,
     theme: &Theme,
 ) -> Option<UiEvent> {
-    if loadout.nested_loadouts.is_empty() && loadout.add_ons.is_empty() {
+    let is_plain = loadout.nested_loadouts.is_empty() && loadout.add_ons.is_empty();
+    if is_plain && loadout.policies.is_empty() {
         return None;
     }
     card(ui, theme, |ui| {
@@ -44,6 +46,7 @@ pub(crate) fn composition_card(
         let nested = &loadout.nested_loadouts;
         let name = tr_remote!(nested_loadouts);
         let event = loadouts(ui, name, nested, &records.index, theme);
+        let event = policy_links(ui, snapshot, &loadout.policies, theme).or(event);
         add_ons(ui, &records, &loadout.add_ons, theme).or(event)
     })
 }

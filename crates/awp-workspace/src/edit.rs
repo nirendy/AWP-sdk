@@ -31,7 +31,11 @@ pub fn apply_in_memory_edit(
     rebuild(snapshot, files)
 }
 
-fn new_file(snapshot: &WorkspaceSnapshot, file: &FileId, content: String) -> Option<SourceFile> {
+pub(crate) fn new_file(
+    snapshot: &WorkspaceSnapshot,
+    file: &FileId,
+    content: String,
+) -> Option<SourceFile> {
     let sources = &snapshot.remote_sources;
     let owner = sources
         .iter()

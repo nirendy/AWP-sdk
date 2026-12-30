@@ -201,7 +201,7 @@ fn each_scope_opens_its_own_page() {
         studio.tab = CenterTab::Source;
         studio.section = Section::Guards;
         studio.apply(UiEvent::OpenScope(scope.clone()));
-        assert_eq!((studio.section, studio.tab), (section, CenterTab::Visual));
+        assert_eq!((studio.section, studio.tab), (section, CenterTab::Group));
         assert_eq!(session(studio).open_scope(), Some(scope));
         stage.frame(Vec::new());
     }
@@ -222,7 +222,11 @@ fn a_section_always_leads_to_its_overview() {
         let studio = &mut stage.app.studio;
         studio.tab = CenterTab::Compiled;
         studio.open_section(section);
-        assert_eq!((studio.section, studio.tab), (section, CenterTab::Visual));
+        let first = match section.group() {
+            Some(_) => CenterTab::Group,
+            None => CenterTab::Visual,
+        };
+        assert_eq!((studio.section, studio.tab), (section, first));
         assert!(session(studio).selected().is_none());
     }
 }
@@ -307,8 +311,8 @@ fn opening_global_keeps_the_chosen_view() {
         .scope
         .clone();
     for (before, after) in [
-        (CenterTab::Compiled, CenterTab::Visual),
-        (CenterTab::Source, CenterTab::Visual),
+        (CenterTab::Compiled, CenterTab::Group),
+        (CenterTab::Source, CenterTab::Group),
         (CenterTab::Split, CenterTab::Split),
     ] {
         let view = Filter::owned_by(project.clone(), &session(&mut stage.app.studio).snapshot);

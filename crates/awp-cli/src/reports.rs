@@ -106,3 +106,55 @@ pub(crate) fn surfaces(input: Input, json: bool, out: &mut impl Write) -> Result
     }
     Ok(())
 }
+
+pub(crate) fn search(
+    input: Input,
+    query: awp_workspace::ContentSearchQuery,
+    json: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let report = awp_workspace::search_content(&input.load()?, &query);
+    if json {
+        return print_json(out, &json!(report));
+    }
+    for file in &report.files {
+        for hit in &file.hits {
+            writeln!(out, "{}:{}  {}", file.file, hit.line, hit.snippet)?;
+        }
+    }
+    writeln!(
+        out,
+        "{} matches{}",
+        report.total_matches,
+        if report.truncated { " (truncated)" } else { "" }
+    )?;
+    Ok(())
+}
+
+pub(crate) fn policies(input: Input, json: bool, out: &mut impl Write) -> Result<()> {
+    let snapshot = input.load()?;
+    if json {
+        return print_json(out, &json!(snapshot.policies));
+    }
+    for p in &snapshot.policies {
+        writeln!(
+            out,
+            "{}  {}  {}  {} expected outcomes (not executed here)",
+            p.id,
+            p.title,
+            p.native_checker,
+            p.test_cases.len()
+        )?;
+        for loadout in &p.shared_in_loadouts {
+            writeln!(out, "  {loadout}")?;
+        }
+        for rule in &p.rules {
+            writeln!(
+                out,
+                "  {}  {:?}  {:?}  {}",
+                rule.id, rule.enforcement, rule.status, rule.description
+            )?;
+        }
+    }
+    Ok(())
+}

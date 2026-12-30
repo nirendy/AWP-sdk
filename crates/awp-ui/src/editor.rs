@@ -31,6 +31,7 @@ pub struct EditorOptions {
     pub kind: HighlightKind,
     pub read_only: bool,
     pub focus: bool,
+    pub view: u64,
 }
 
 fn byte_of(text: &str, chars: usize) -> usize {
@@ -135,7 +136,7 @@ pub fn awp_editor_for(
         .corner_radius(cr(8.0))
         .show(ui, |ui| {
             ScrollArea::both()
-                .id_salt(id)
+                .id_salt((id, options.view))
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     editor_contents(ui, id, text, diagnostics, scroll_to_line, options, theme)

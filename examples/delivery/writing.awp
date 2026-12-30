@@ -11,10 +11,12 @@ skill WriteNote : prompt {
 }
 
 loadout Review {
+  policies: [source-checks]
   include ReviewDraft
 }
 
 loadout Notes {
+  policies: [source-checks]
   include WriteNote, ReviewDraft
 }
 
@@ -51,4 +53,22 @@ decision ArchiveDraft {
   review_by "2027-03-01"
   review_trigger "The next exporter release"
   serves LostCitations
+}
+
+project Desk {
+  title "Editorial desk"
+  loadouts Review
+  repositories "handbook"
+  depends_on Archive
+  related_to NotesDesk
+}
+
+project Archive {
+  title "Publication archive"
+  repositories "handbook"
+}
+
+project NotesDesk {
+  title "Research notes"
+  loadouts Review, Notes
 }

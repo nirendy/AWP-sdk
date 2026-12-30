@@ -1,7 +1,7 @@
 use crate::{
     AdviserId, AnyEntityId, BundleId, DecisionId, FileId, GuardId, LoadoutId, ModuleId, OutcomeId,
-    OverlayId, PremiseId, PrincipleId, ProfileId, ProjectId, Scope, SkillId, Span, TermId,
-    VisionId, WorkflowId,
+    OverlayId, PolicyId, PremiseId, PrincipleId, ProfileId, ProjectId, Scope, SkillId, Span,
+    TermId, VisionId, WorkflowId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -315,6 +315,8 @@ impl WorkflowStep {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Loadout {
+    #[serde(default)]
+    pub policies: Vec<PolicyId>,
     pub id: LoadoutId,
     pub symbol: String,
     pub module: ModuleId,
@@ -372,6 +374,10 @@ pub struct IntentionalDrop {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub related_to: Vec<String>,
     #[serde(default)]
     pub description: String,
     #[serde(default)]

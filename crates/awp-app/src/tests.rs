@@ -323,7 +323,10 @@ fn settings_survive_a_restart_and_a_damaged_file() {
     assert_eq!(Settings::load(&path), Settings::default());
     for theme in ThemeKind::ALL {
         let settings = Settings {
-            theme,
+            preferences: crate::settings::UserPreferences {
+                theme,
+                ..Default::default()
+            },
             workspace: Some(root.0.join("a=b")),
         };
         settings.save(&path).unwrap();
@@ -331,7 +334,10 @@ fn settings_survive_a_restart_and_a_damaged_file() {
     }
     for name in ["midnight_neon", "MidnightNeon"] {
         fs::write(&path, ["theme", name].join("=")).unwrap();
-        assert_eq!(Settings::load(&path).theme, ThemeKind::MidnightNeon);
+        assert_eq!(
+            Settings::load(&path).preferences.theme,
+            ThemeKind::MidnightNeon
+        );
     }
     fs::write(&path, [0xff, 0xfe]).unwrap();
     assert_eq!(Settings::load(&path), Settings::default());

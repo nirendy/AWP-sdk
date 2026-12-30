@@ -72,6 +72,9 @@ impl Resolver {
             })
         });
         snapshot.software_patches = patches;
+        snapshot
+            .policies
+            .retain(|policy| resolver.register(crate::project::policy_symbol(policy)));
         seed!(visions, statement);
         seed!(decisions, summary, title);
         seed!(premises, statement);
@@ -170,9 +173,10 @@ impl Resolver {
         self.register(SymbolInfo {
             display_name: match item.id.kind() {
                 SymbolKind::Term => item.fields.text("label"),
-                SymbolKind::Decision | SymbolKind::Skill | SymbolKind::Workflow => {
-                    item.fields.text("title")
-                }
+                SymbolKind::Project
+                | SymbolKind::Decision
+                | SymbolKind::Skill
+                | SymbolKind::Workflow => item.fields.text("title"),
                 _ => None,
             },
             id: item.id.clone(),
@@ -427,7 +431,17 @@ impl Resolver {
                 info.scope = snapshot.patch_owner(&patch);
                 snapshot.software_patches.push(patch);
             }
-            AnyEntityId::Module(_) | AnyEntityId::Project(_) | AnyEntityId::Adviser(_) => {
+            AnyEntityId::Project(id) => {
+                crate::project::references(&id, &fields, &self.symbols, &mut self.references);
+                snapshot.projects.push(crate::project::declaration(
+                    id,
+                    title(),
+                    span,
+                    &fields,
+                    ids!("loadouts", Loadout),
+                ));
+            }
+            AnyEntityId::Module(_) | AnyEntityId::Policy(_) | AnyEntityId::Adviser(_) => {
                 unreachable!()
             }
             AnyEntityId::Premise(id) => snapshot.premises.push(Premise {
@@ -610,6 +624,13 @@ impl Resolver {
             AnyEntityId::Loadout(id) => {
                 let (use_principles, use_bundles) = self.uses(&module, &fields);
                 snapshot.loadouts.push(Loadout {
+                    policies: crate::project::bindings(
+                        snapshot,
+                        &module,
+                        &fields,
+                        &mut self.diagnostics,
+                        &mut self.references,
+                    ),
                     id,
                     span,
                     symbol,

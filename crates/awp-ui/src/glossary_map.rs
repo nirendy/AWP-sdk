@@ -141,6 +141,7 @@ impl<'a> Concepts<'a> {
                         false => theme.accent2,
                     },
                     is_dashed: self.scopes[from] != self.scopes[to],
+                    is_mutual: false,
                     label: String::new(),
                 }
             })

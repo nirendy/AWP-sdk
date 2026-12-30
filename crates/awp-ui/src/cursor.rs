@@ -149,6 +149,7 @@ impl Cursor {
 #[derive(Debug, Default)]
 pub struct PageOutput {
     pub event: Option<UiEvent>,
+    pub keeps: bool,
     pub peek: bool,
     pub explain: bool,
     pub escape: bool,

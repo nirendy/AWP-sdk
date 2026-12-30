@@ -231,7 +231,7 @@ fn findings_are_never_worked_out_on_the_window_thread() {
     session(&mut stage.app.studio).edit(&FileId::new("global.md"), long);
     let expected = delivery_findings(&session(&mut stage.app.studio).snapshot);
     assert_ne!(expected, before);
-    stage.app.studio.sync_view();
+    stage.app.studio.sync_view(&stage.ctx);
     assert_eq!(stage.found(), before);
     stage.wait("findings", |studio| {
         studio.session.as_ref().unwrap().findings() == expected

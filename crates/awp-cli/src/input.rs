@@ -23,6 +23,12 @@ pub(crate) struct Input {
 
 impl Input {
     pub fn load(self) -> Result<WorkspaceSnapshot> {
+        Ok(self.load_with_manifest()?.0)
+    }
+
+    pub fn load_with_manifest(
+        self,
+    ) -> Result<(WorkspaceSnapshot, Option<awp_remote::WorkspaceManifest>)> {
         if is_manifest_path(&self.root) && !self.root.is_dir() {
             ensure!(
                 self.vault.is_none(),
@@ -30,13 +36,19 @@ impl Input {
                 self.root.display()
             );
             let manifest = load_manifest(&self.root)?;
-            return manifest.snapshot(&sources(&manifest, self.sync)?);
+            return Ok((
+                manifest.snapshot(&sources(&manifest, self.sync)?)?,
+                Some(manifest),
+            ));
         }
         ensure!(!self.sync, "--sync needs a .yaml manifest");
-        load_workspace(&LoadOptions {
-            root: self.root,
-            vault: self.vault,
-        })
+        Ok((
+            load_workspace(&LoadOptions {
+                root: self.root,
+                vault: self.vault,
+            })?,
+            None,
+        ))
     }
 }
 

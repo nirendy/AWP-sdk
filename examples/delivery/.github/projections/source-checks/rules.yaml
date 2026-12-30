@@ -1,0 +1,17 @@
+format: projections.rules
+version: 0
+rules:
+  - id: cite-reviewed-sources
+    description: Cite only reviewed sources.
+    enforcement: required
+    status: accepted
+    scope_paths: ["articles/**"]
+    only:
+      scope: {from: {kind: article}}
+      allow:
+        - to: {kind: reviewed-source}
+  - id: archive-notes
+    description: Keep the source notes with each draft.
+    enforcement: advisory
+    status: proposed
+    review_by: "2027-04-01"

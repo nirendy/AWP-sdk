@@ -219,3 +219,11 @@ fn verified_companion(
     }
     Ok(content)
 }
+
+pub fn output_paths(snapshot: &WorkspaceSnapshot) -> Result<Vec<PathBuf>> {
+    Ok(artifacts(snapshot)?
+        .keys()
+        .map(|path| PathBuf::from(path.as_str()))
+        .chain([PathBuf::from(MANIFEST)])
+        .collect())
+}

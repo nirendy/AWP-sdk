@@ -46,6 +46,7 @@ pub(super) fn declaration(word: &str) -> Option<SymbolKind> {
         Vision,
         Decision,
         SoftwarePatch,
+        Project,
     ]
     .into_iter()
     .find(|kind| kind.as_str() == word)
@@ -97,6 +98,10 @@ fn targets(kind: SymbolKind, field: &str) -> &'static [SymbolKind] {
     use SymbolKind::*;
     match (kind, field) {
         (_, "terms" | "related" | "imports") => &[Term],
+        (Project, "depends_on" | "related_to") => &[Project],
+        (Project, "loadouts") => &[Loadout],
+        (Project, "profiles") => &[Profile],
+        (Loadout, "policies") => &[Policy],
         (Decision, "upstream") => &[Decision],
         (SoftwarePatch, "bug_premise") => &[Premise],
         (Decision | Guard, "serves" | "tensions") | (Vision | Principle, "from") => {

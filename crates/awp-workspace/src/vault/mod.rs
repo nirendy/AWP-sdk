@@ -135,9 +135,11 @@ impl Import {
             let priority = number("priority");
             let confidence = number("confidence");
             let status = match record.text(&["status"]).as_deref() {
+                Some("accepted") => PremiseStatus::Accepted,
+                Some("experimental") => PremiseStatus::Experimental,
                 Some("proposed") => PremiseStatus::Proposed,
                 Some(status) if citations::is_withdrawn(status) => PremiseStatus::Deprecated,
-                _ => PremiseStatus::Accepted,
+                _ => PremiseStatus::Unspecified,
             };
             let mut parents = || {
                 record
@@ -157,6 +159,7 @@ impl Import {
                         symbol,
                         module,
                         statement,
+                        review_when: record.text(&["review_when"]),
                         status,
                         priority,
                         confidence,
@@ -172,6 +175,7 @@ impl Import {
                     module,
                     statement,
                     when_false: record.text(&["when_false", "review_when"]),
+                    review_when: record.text(&["review_when"]),
                     status,
                     owner: record.text(&["owner"]),
                     span,
@@ -197,6 +201,7 @@ impl Import {
                         from_principles: principles(&parents),
                         priority,
                         confidence,
+                        review_when: record.text(&["review_when"]),
                         standalone: record
                             .value
                             .get("standalone")

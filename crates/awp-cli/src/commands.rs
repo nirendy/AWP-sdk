@@ -25,7 +25,11 @@ pub(crate) fn check(
     if let Some(selection) = &selection {
         narrow(&mut snapshot, selection);
     }
+    let omissions = omissions(&snapshot, selection.as_ref());
     if json {
+        let omitted: BTreeMap<_, _> = omissions
+            .map(|s| (&s.relative_path, &s.omitted_not_approved))
+            .collect();
         let diagnostics: Vec<_> = snapshot
             .diagnostics
             .iter()
@@ -45,10 +49,12 @@ pub(crate) fn check(
                 "stats": snapshot.stats,
                 "counts": tracked,
                 "diagnostics": diagnostics,
+                "omitted_not_approved": omitted,
             }),
         )?;
     } else {
         print_diagnostics(&snapshot, out)?;
+        print_omissions(omissions, out)?;
         let stats = snapshot.stats;
         writeln!(
             out,
@@ -175,9 +181,34 @@ pub(crate) fn sync(manifest: &Path, json: bool, out: &mut impl Write) -> Result<
     Ok(())
 }
 
+fn omissions<'a>(
+    snapshot: &'a WorkspaceSnapshot,
+    selection: Option<&'a Selection>,
+) -> impl Iterator<Item = &'a CompiledSkill> {
+    snapshot.compiled_skills.iter().filter(move |skill| {
+        !skill.omitted_not_approved.is_empty()
+            && selection.is_none_or(|scope| scope.skills.contains(&skill.skill_id))
+            && is_compiled(snapshot, skill)
+    })
+}
+
+fn print_omissions<'a>(
+    skills: impl Iterator<Item = &'a CompiledSkill>,
+    out: &mut impl Write,
+) -> Result<()> {
+    for skill in skills {
+        for id in &skill.omitted_not_approved {
+            writeln!(out, "{}  Left out: not approved  {id}", skill.relative_path)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn compile(input: Input, dir: &Path, out: &mut impl Write) -> Result<()> {
     let snapshot = compilable(input, out)?;
-    for path in compile_to_dir(&snapshot, dir)?.written {
+    let report = compile_to_dir(&snapshot, dir)?;
+    print_omissions(omissions(&snapshot, None), &mut std::io::stderr().lock())?;
+    for path in report.written {
         writeln!(out, "{}", path.display())?;
     }
     Ok(())
@@ -284,7 +315,15 @@ pub(crate) fn measure(
             Some(limit) => format!("{used}/{limit} within budget"),
             None => format!("{used} no budget"),
         };
-        writeln!(out, "{}  always-on {budget}", profile.profile_id)?;
+        let scope = if profile.add_ons.is_empty() {
+            ""
+        } else {
+            " (loadout skills only)"
+        };
+        writeln!(out, "{}  always-on {budget}{scope}", profile.profile_id)?;
+        if !profile.add_ons.is_empty() {
+            writeln!(out, "  Direct add-ons: {}", profile.add_ons.join(", "))?;
+        }
     }
     Ok(())
 }

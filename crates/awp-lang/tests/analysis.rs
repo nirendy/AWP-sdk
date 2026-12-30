@@ -111,6 +111,7 @@ fn imported_entities_bind_before_awp_declarations_and_keep_yaml_available_for_na
     let premise = Premise {
         priority: Default::default(),
         confidence: Default::default(),
+        review_when: None,
         id: PremiseId::new("base#premise:existing"),
         module: ModuleId::new("base"),
         symbol: "Existing".into(),
@@ -130,7 +131,7 @@ fn imported_entities_bind_before_awp_declarations_and_keep_yaml_available_for_na
     };
     let local = source(
         "guide.awp",
-        "module guide\nprinciple Keep from base.Existing { rule \"Keep it.\" }",
+        "module guide\nprinciple Keep from base.Existing { status accepted rule \"Keep it.\" }",
     );
     let duplicate = source("dup.awp", "module base premise Existing \"Shadow\" {}");
     let seed = WorkspaceSnapshot {
@@ -168,8 +169,8 @@ fn avoid_fixes_apply_to_prose_only_with_exact_byte_ranges_after_escapes_and_inde
     let snapshot = run(r#"
 module demo
 term Sample { label "Example" definition "old" avoid "old" "bad label" }
-premise A "old" { when_false "old" }
-principle B from A { rule "old" }
+premise A "old" { status accepted when_false "old" }
+principle B from A { status accepted rule "old" }
 skill Review : workflow {
   trigger "hold oldish old_tag, Éé\nOLD"
   goal "old"
@@ -380,8 +381,8 @@ fn imported_links_can_target_local_declarations_but_dangling_imports_are_reporte
     let local = source(
         "local.awp",
         r#"module demo
-premise Check "Run a check" { when_false "No check" }
-principle Local from Check { rule "Read the results." }"#,
+premise Check "Run a check" { status accepted when_false "No check" }
+principle Local from Check { status accepted rule "Read the results." }"#,
     );
     let snapshot = analyze(
         WorkspaceSnapshot {
@@ -400,9 +401,9 @@ principle Local from Check { rule "Read the results." }"#,
 fn exporting_local_work_excludes_unrelated_imports_and_retains_transitive_dependencies() {
     let mut vault = run(r#"
 module base
-premise Fact "Fact" { when_false "False" }
-principle Keep from Fact { rule "Keep." }
-principle Unused from Fact { rule "Unrelated." }
+premise Fact "Fact" { status accepted when_false "False" }
+principle Keep from Fact { status accepted rule "Keep." }
+principle Unused from Fact { status accepted rule "Unrelated." }
 guard Private { prevents "A mistake" mode warn runs_at "start" serves Keep }
 "#);
     let yaml = source("base.yaml", &vault.files[0].content);

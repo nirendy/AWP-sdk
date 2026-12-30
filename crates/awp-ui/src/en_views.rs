@@ -51,6 +51,45 @@ macro_rules! tr_views {
     (document_coverage) => {
         "Upstream coverage"
     };
+    (status_experimental) => {
+        "Experimental"
+    };
+    (status_unspecified) => {
+        "Unspecified"
+    };
+    (diag_status_fmt) => {
+        "{symbol} has no recognized approval status. Set status explicitly."
+    };
+    (diag_no_approved_rules_fmt) => {
+        "Skill {symbol} will have no rules. None of its rules are approved."
+    };
+    (filtered_count_fmt) => {
+        "{filtered} of {total}"
+    };
+    (diag_grounding_fmt) => {
+        "{symbol} is accepted but lacks approved support from {parents}"
+    };
+    (direct_add_ons) => {
+        "Direct add-ons"
+    };
+    (loadout_tokens_only) => {
+        "Token totals cover skills in loadouts."
+    };
+    (omitted_not_approved) => {
+        "Left out: not approved"
+    };
+    (no_artifact) => {
+        "No compiled SKILL.md"
+    };
+    (no_artifact_hint) => {
+        "Select a valid skill declared in or included by an .awp file."
+    };
+    (hidden_by_filter) => {
+        "Hidden by filter"
+    };
+    (clear_filter_hint) => {
+        "Clear the scope filter to show these items."
+    };
     (status_accepted) => {
         "Accepted"
     };

@@ -5,7 +5,7 @@ use awp_core::{AnyEntityId, Scope};
 use awp_ui::{
     EditorOptions, IconKind, Theme, UiEvent, awp_editor_for, badge, empty_state,
     highlight_kind_for_path, icon_button, labels, lock_badge, pill_button, scope_badge,
-    skill_preview, tr, tr_remote,
+    skill_preview, tr, tr_remote, tr_views,
 };
 use egui::{Align, Label, Layout, RichText, ScrollArea, Ui};
 
@@ -188,7 +188,7 @@ fn source(ui: &mut Ui, session: &mut Session, theme: &Theme, actions: &mut Vec<A
 }
 
 fn compiled(ui: &mut Ui, session: &mut Session, theme: &Theme) {
-    let Some(AnyEntityId::Skill(id)) = session.selected() else {
+    if session.selected().is_none() && session.document().is_none() {
         empty_state(
             ui,
             IconKind::Skill,
@@ -197,24 +197,27 @@ fn compiled(ui: &mut Ui, session: &mut Session, theme: &Theme) {
             theme,
         );
         return;
-    };
+    }
     let variants: Vec<_> = session
         .snapshot
         .compiled_skills
         .iter()
-        .filter(|variant| &variant.skill_id == id)
+        .filter(|variant| {
+            matches!(session.selected(), Some(AnyEntityId::Skill(id)) if &variant.skill_id == id)
+                && awp_workspace::is_compiled(&session.snapshot, variant)
+        })
         .collect();
     let Some(mut skill) = variants
         .iter()
         .copied()
         .find(|variant| variant.loadout_id == session.compiled_loadout)
-        .or_else(|| session.snapshot.compiled_skill(id))
+        .or_else(|| variants.first().copied())
     else {
         empty_state(
             ui,
             IconKind::Document,
-            tr!(missing_scope),
-            tr!(missing_scope_hint),
+            tr_views!(no_artifact),
+            tr_views!(no_artifact_hint),
             theme,
         );
         return;

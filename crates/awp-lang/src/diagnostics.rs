@@ -33,6 +33,16 @@ pub fn diagnostic_message(code: &DiagnosticCode) -> String {
         }
         CycleDetected { symbols } => format!("Dependency cycle through {}", symbols.join(" → ")),
         UngroundedPrinciple { symbol } => format!("Principle {symbol} needs a premise"),
+        UnspecifiedStatus { symbol } => {
+            format!("{symbol} has no recognized approval status. Set status explicitly.")
+        }
+        UnapprovedGrounding { symbol, parents } => format!(
+            "{symbol} is accepted but lacks approved support from {}",
+            parents.join(", ")
+        ),
+        NoApprovedRules { symbol } => {
+            format!("Skill {symbol} will have no rules. None of its rules are approved.")
+        }
         MissingFalsifier { symbol } => format!("Specify when_false for premise {symbol}"),
         GlossaryAvoidTerm {
             avoided, preferred, ..

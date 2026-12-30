@@ -4,8 +4,31 @@ fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]
     use SymbolKind::*;
     match kind {
         Module | Vision | Decision | Project | Adviser => unreachable!(),
-        Premise => (&["statement"], &["when_false", "status", "owner"]),
-        Principle => (&["rule"], &["prefers", "over", "frame", "ref"]),
+        Premise => (
+            &["statement"],
+            &[
+                "when_false",
+                "status",
+                "priority",
+                "confidence",
+                "review_when",
+                "owner",
+            ],
+        ),
+        Principle => (
+            &["rule"],
+            &[
+                "prefers",
+                "over",
+                "frame",
+                "ref",
+                "standalone",
+                "status",
+                "priority",
+                "confidence",
+                "review_when",
+            ],
+        ),
         Outcome => (&["check", "evidence"], &[]),
         Bundle => (&[], &["use", "prove"]),
         Term => (&["definition"], &["label", "avoid"]),
@@ -101,8 +124,31 @@ impl Parser {
                 "compiles_to" => values.push(self.symbol(true)?),
                 "harness" | "avoid" | "attach" | "escalate" => values = self.literals()?,
                 "always_on_budget" => fields.budget = Some(self.number()?),
+                "standalone" => {
+                    if fields.grounding.is_some() {
+                        return self.fail("A standalone principle cannot have a from clause");
+                    }
+                }
+                "priority" | "confidence" => {
+                    let Ok(value) = u8::try_from(self.number()?) else {
+                        return self.fail("Expected a value from 0 to 255");
+                    };
+                    if key.text == "priority" {
+                        fields.priority = Some(value);
+                    } else {
+                        fields.confidence = Some(value);
+                    }
+                }
                 "status" => {
-                    fields.status = Some(self.enumeration("accepted, proposed or deprecated")?)
+                    let status = choice(&self.current().text);
+                    if !self.at(Kind::Word)
+                        || matches!(status, None | Some(PremiseStatus::Unspecified))
+                    {
+                        return self
+                            .fail("Expected accepted, proposed, experimental or deprecated");
+                    }
+                    fields.status = status;
+                    self.bump();
                 }
                 "frame" => {
                     fields.frame = Some(if self.eat("positive") {

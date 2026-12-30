@@ -1,5 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashSet, VecDeque};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSnapshot {
@@ -115,6 +116,42 @@ impl WorkspaceSnapshot {
 
     pub fn file_path(&self, id: &FileId) -> Option<&str> {
         self.file(id).map(|file| file.path.as_str())
+    }
+
+    pub fn loadout_skills<'a>(
+        &'a self,
+        roots: impl IntoIterator<Item = &'a Loadout>,
+    ) -> Vec<(&'a Loadout, &'a SkillId)> {
+        let mut pending: VecDeque<_> = roots.into_iter().collect();
+        let mut visited = HashSet::new();
+        let mut seen = HashSet::new();
+        let mut skills = Vec::new();
+        while let Some(loadout) = pending.pop_front() {
+            if !visited.insert(&loadout.id) {
+                continue;
+            }
+            for id in &loadout.skills {
+                if seen.insert(id) {
+                    skills.push((loadout, id));
+                }
+            }
+            pending.extend(
+                loadout
+                    .nested_loadouts
+                    .iter()
+                    .filter_map(|id| self.loadout(id)),
+            );
+        }
+        skills
+    }
+
+    pub fn profile_tokens(&self, profile: &Profile) -> usize {
+        let roots = profile.loadouts.iter().filter_map(|id| self.loadout(id));
+        self.loadout_skills(roots)
+            .into_iter()
+            .filter_map(|(_, id)| self.compiled_skill(id))
+            .map(|skill| skill.budget.trigger_tokens)
+            .sum()
     }
 
     pub fn compiled_skill(&self, id: &SkillId) -> Option<&CompiledSkill> {

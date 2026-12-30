@@ -149,7 +149,133 @@ pub(crate) fn companions(
     references
 }
 
-pub(crate) fn validate(snapshot: &mut WorkspaceSnapshot) {
+fn parents(snapshot: &WorkspaceSnapshot, p: &Principle) -> Vec<AnyEntityId> {
+    let premises = snapshot.direct_premises.get(&p.id).unwrap_or(&p.from);
+    premises
+        .iter()
+        .cloned()
+        .map(AnyEntityId::from)
+        .chain(p.from_visions.iter().cloned().map(Into::into))
+        .chain(p.from_principles.iter().cloned().map(Into::into))
+        .collect()
+}
+
+pub(crate) fn approved(snapshot: &WorkspaceSnapshot) -> BTreeSet<AnyEntityId> {
+    let mut approved: BTreeSet<AnyEntityId> = snapshot
+        .premises
+        .iter()
+        .filter(|p| p.status == PremiseStatus::Accepted)
+        .map(|p| p.id.clone().into())
+        .collect();
+    let unresolved = |span: &Span| {
+        snapshot.diagnostics_for_file(&span.file).any(|d| {
+            span.contains_byte(d.span.start_byte)
+                && matches!(
+                    d.code,
+                    DiagnosticCode::UnresolvedSymbol { .. }
+                        | DiagnosticCode::WrongSymbolKind { .. }
+                )
+        })
+    };
+    let mut pending = Vec::new();
+    for v in &snapshot.visions {
+        if v.status == PremiseStatus::Accepted && !unresolved(&v.span) {
+            let parents = snapshot
+                .vision_parents
+                .get(&v.id)
+                .cloned()
+                .unwrap_or_default();
+            pending.push((AnyEntityId::from(v.id.clone()), GroundingMode::All, parents));
+        }
+    }
+    for p in &snapshot.principles {
+        if p.status != PremiseStatus::Accepted {
+            continue;
+        }
+        let parents = parents(snapshot, p);
+        if parents.is_empty() {
+            if p.standalone && !unresolved(&p.span) {
+                approved.insert(p.id.clone().into());
+            }
+        } else if p.grounding == GroundingMode::Any || !unresolved(&p.span) {
+            pending.push((p.id.clone().into(), p.grounding, parents));
+        }
+    }
+    loop {
+        let before = approved.len();
+        pending.retain(|(id, mode, parents)| {
+            let supported = match mode {
+                GroundingMode::All => parents.iter().all(|parent| approved.contains(parent)),
+                GroundingMode::Any => parents.iter().any(|parent| approved.contains(parent)),
+            };
+            if supported {
+                approved.insert(id.clone());
+            }
+            !supported
+        });
+        if approved.len() == before {
+            return approved;
+        }
+    }
+}
+
+fn warning(span: &Span, code: DiagnosticCode) -> Diagnostic {
+    Diagnostic {
+        severity: DiagnosticSeverity::Warning,
+        ..error(span, code)
+    }
+}
+
+pub(crate) fn validate(snapshot: &mut WorkspaceSnapshot, approved: &BTreeSet<AnyEntityId>) {
+    let mut diagnostics = Vec::new();
+    let mut status = |span: &Span, symbol: &str, status| {
+        if status == PremiseStatus::Unspecified {
+            diagnostics.push(warning(
+                span,
+                DiagnosticCode::UnspecifiedStatus {
+                    symbol: symbol.into(),
+                },
+            ));
+        }
+    };
+    for v in &snapshot.visions {
+        status(&v.span, &v.symbol, v.status);
+    }
+    for p in &snapshot.principles {
+        status(&p.span, &p.symbol, p.status);
+    }
+    for p in &snapshot.premises {
+        status(&p.span, &p.symbol, p.status);
+    }
+    let mut support = |span: &Span, symbol: &str, parents: &[AnyEntityId]| {
+        let missing: Vec<_> = parents
+            .iter()
+            .filter(|id| !approved.contains(*id))
+            .map(ToString::to_string)
+            .collect();
+        if !missing.is_empty() {
+            diagnostics.push(warning(
+                span,
+                DiagnosticCode::UnapprovedGrounding {
+                    symbol: symbol.into(),
+                    parents: missing,
+                },
+            ));
+        }
+    };
+    for v in &snapshot.visions {
+        if v.status == PremiseStatus::Accepted
+            && let Some(parents) = snapshot.vision_parents.get(&v.id)
+        {
+            support(&v.span, &v.symbol, parents);
+        }
+    }
+    for p in &snapshot.principles {
+        if p.status == PremiseStatus::Accepted && !approved.contains(&p.id.clone().into()) {
+            support(&p.span, &p.symbol, &parents(snapshot, p));
+        }
+    }
+    snapshot.diagnostics.extend(diagnostics);
     let diagnostics = &mut snapshot.diagnostics;
     for premise in &snapshot.premises {
         if premise
@@ -157,14 +283,12 @@ pub(crate) fn validate(snapshot: &mut WorkspaceSnapshot) {
             .as_ref()
             .is_none_or(|s| s.trim().is_empty())
         {
-            let mut diagnostic = error(
+            diagnostics.push(warning(
                 &premise.span,
                 DiagnosticCode::MissingFalsifier {
                     symbol: premise.symbol.clone(),
                 },
-            );
-            diagnostic.severity = DiagnosticSeverity::Warning;
-            diagnostics.push(diagnostic);
+            ));
         }
     }
     let known: BTreeSet<_> = snapshot.premises.iter().map(|p| &p.id).collect();
@@ -283,24 +407,29 @@ fn cycles<K: Ord>(graph: Adjacency<'_, K>) -> Vec<Diagnostic> {
     diagnostics
 }
 
-pub(crate) fn budgets(snapshot: &mut WorkspaceSnapshot) {
+pub(crate) fn outputs(snapshot: &mut WorkspaceSnapshot) {
+    for output in &snapshot.compiled_skills {
+        if output.loadout_id.is_none()
+            && !output.omitted_not_approved.is_empty()
+            && output.omitted_not_approved.len()
+                == snapshot
+                    .effective_principles_for_skill(&output.skill_id)
+                    .len()
+            && let Some(skill) = snapshot.skill(&output.skill_id)
+        {
+            snapshot.diagnostics.push(warning(
+                &skill.span,
+                DiagnosticCode::NoApprovedRules {
+                    symbol: skill.symbol.clone(),
+                },
+            ));
+        }
+    }
     for profile in &snapshot.profiles {
         let Some(limit_tokens) = profile.always_on_budget else {
             continue;
         };
-        let mut included = BTreeSet::new();
-        let actual_tokens = snapshot
-            .compiled_skills
-            .iter()
-            .filter(|compiled| {
-                compiled
-                    .loadout_id
-                    .as_ref()
-                    .is_some_and(|id| profile.loadouts.contains(id))
-                    && included.insert(&compiled.skill_id)
-            })
-            .map(|compiled| compiled.budget.trigger_tokens)
-            .sum();
+        let actual_tokens = snapshot.profile_tokens(profile);
         if actual_tokens > limit_tokens {
             snapshot.diagnostics.push(error(
                 &profile.span,

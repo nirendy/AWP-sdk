@@ -10,8 +10,8 @@ use std::{
 use tempfile::TempDir;
 
 const RULES: &str = r#"module rules
-premise Drift "Notes go stale." { when_false "Notes never change." }
-principle Check from Drift { rule "Check the notes." }
+premise Drift "Notes go stale." { status accepted when_false "Notes never change." }
+principle Check from Drift { status accepted rule "Check the notes." }
 bundle Habits { use Check }
 "#;
 const GUIDE: &str = r#"module guide

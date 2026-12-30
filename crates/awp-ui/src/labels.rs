@@ -53,6 +53,8 @@ pub fn symbol_kinds(kind: SymbolKind) -> &'static str {
 pub fn tenet_status(status: PremiseStatus) -> &'static str {
     match status {
         PremiseStatus::Accepted => tr_views!(status_accepted),
+        PremiseStatus::Experimental => tr_views!(status_experimental),
+        PremiseStatus::Unspecified => tr_views!(status_unspecified),
         PremiseStatus::Proposed => tr_views!(status_proposed),
         PremiseStatus::Deprecated => tr_views!(status_deprecated),
     }
@@ -335,6 +337,17 @@ fn diagnostic_message(code: &DiagnosticCode) -> String {
         }
         DiagnosticCode::UngroundedPrinciple { symbol } => {
             format!(tr!(diag_ungrounded_fmt), symbol = symbol)
+        }
+        DiagnosticCode::UnspecifiedStatus { symbol } => {
+            format!(tr_views!(diag_status_fmt), symbol = symbol)
+        }
+        DiagnosticCode::UnapprovedGrounding { symbol, parents } => format!(
+            tr_views!(diag_grounding_fmt),
+            symbol = symbol,
+            parents = parents.join(", ")
+        ),
+        DiagnosticCode::NoApprovedRules { symbol } => {
+            format!(tr_views!(diag_no_approved_rules_fmt), symbol = symbol)
         }
         DiagnosticCode::MissingFalsifier { symbol } => {
             format!(tr!(diag_missing_falsifier_fmt), symbol = symbol)

@@ -4,7 +4,7 @@ mod scopes;
 use super::*;
 use std::fs;
 
-const RULES: &str = "module rules\npremise Drift \"Notes go stale.\" { when_false \"Notes never change.\" }\npremise Speed \"Readers hurry.\" { when_false \"Readers wait.\" }\nprinciple Check from Drift { rule \"Check the notes.\" }\nprinciple Trim from any Drift, Speed { rule \"Trim the notes.\" }\n";
+const RULES: &str = "module rules\npremise Drift \"Notes go stale.\" { status accepted when_false \"Notes never change.\" }\npremise Speed \"Readers hurry.\" { status accepted when_false \"Readers wait.\" }\nprinciple Check from Drift { status accepted rule \"Check the notes.\" }\nprinciple Trim from any Drift, Speed { status accepted rule \"Trim the notes.\" }\n";
 const GUIDE: &str = "module guide\nskill Check : prompt { trigger \"Check\" body \"Check it.\" }\nskill Review : rule { trigger \"Review\" use rules.Check }\n";
 
 fn call(args: &[&str]) -> (String, Result<()>) {
@@ -57,6 +57,29 @@ fn check_fails_on_errors_and_keeps_json_readable() {
     let report: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(report["stats"]["error_count"], 1);
     assert_eq!(report["diagnostics"][0]["span"]["start_line"], 2);
+}
+
+#[test]
+fn check_warns_when_approval_removes_a_skills_only_rule() {
+    let (root, path) = workspace();
+    fs::write(
+        root.path().join("rules.awp"),
+        r#"module rules
+principle Check { standalone status experimental rule "Check the notes." }
+"#,
+    )
+    .unwrap();
+    let (text, result) = call(&["check", &path]);
+    result.unwrap();
+    assert!(text.contains("rules#principle:check"), "{text}");
+    let (json, result) = call(&["check", &path, "--json"]);
+    result.unwrap();
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(report["stats"]["warning_count"], 1);
+    assert_eq!(
+        report["diagnostics"][0]["code"]["no_approved_rules"]["symbol"],
+        "Review"
+    );
 }
 
 #[test]

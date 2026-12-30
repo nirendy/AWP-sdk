@@ -7,6 +7,7 @@ premise StaleInstructions "Written instructions can fall behind the thing they d
 }
 
 premise LimitedAttention "A reader acts on a few clear points and skips the rest." {
+  status accepted
   when_false "Readers follow long instructions as reliably as short ones."
 }
 
@@ -16,6 +17,7 @@ premise HiddenContext "The author knows facts that the reader cannot see." {
 }
 
 principle VerifyBeforeSharing from all StaleInstructions {
+  status accepted
   rule "Run each example before you share it."
   prefers "a fresh result" over "a remembered result"
   frame positive
@@ -23,11 +25,13 @@ principle VerifyBeforeSharing from all StaleInstructions {
 }
 
 principle KeepItShort from all LimitedAttention {
+  status accepted
   rule "Keep only the points that change what the reader does."
   prefers "one clear point" over "a complete list"
 }
 
 principle StateTheContext from any HiddenContext, LimitedAttention {
+  status accepted
   rule "State the facts that the reader needs before the request."
 }
 

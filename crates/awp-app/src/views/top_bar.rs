@@ -3,10 +3,10 @@ use super::scope_picker::{chosen_chips, scope_picker};
 use crate::scope::{Filter, ScopeFilter};
 use crate::session::Session;
 use crate::state::{Action, DockTab, Notice, Studio, Tone};
-use awp_core::WorkspaceStats;
+use awp_core::{WorkspaceSnapshot, WorkspaceStats};
 use awp_ui::{
     IconKind, Theme, ThemeKind, badge, icon_button, paint_icon, pill_button, remote_status_pill,
-    tr, tr_remote,
+    tr, tr_remote, tr_views,
 };
 use egui::{Align, Key, Label, Layout, RichText, ScrollArea, Sense, TextEdit, Ui, Vec2};
 use std::path::PathBuf;
@@ -77,8 +77,8 @@ pub fn top_bar(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Ve
                 ui.separator();
                 status(
                     ui,
-                    session.snapshot.skills.len(),
-                    session.snapshot.stats,
+                    &session.snapshot,
+                    studio.filter.stats(&session.snapshot),
                     theme,
                     actions,
                 );
@@ -150,22 +150,40 @@ fn sources(
 
 fn status(
     ui: &mut Ui,
-    skills: usize,
+    snapshot: &WorkspaceSnapshot,
     stats: WorkspaceStats,
     theme: &Theme,
     actions: &mut Vec<Action>,
 ) {
-    let tokens = format!(tr!(trigger_tokens_fmt), count = stats.total_trigger_tokens);
+    let visible = |filtered: usize, total: usize| {
+        if filtered == total {
+            total.to_string()
+        } else {
+            format!(
+                tr_views!(filtered_count_fmt),
+                filtered = filtered,
+                total = total
+            )
+        }
+    };
+    let total = snapshot.stats;
+    let tokens = format!(tr!(trigger_tokens_fmt), count = total.total_trigger_tokens);
     badge(ui, &tokens, theme.accent, theme);
     for (count, text, color) in [
         (
-            stats.warning_count,
-            format!(tr!(warnings_fmt), count = stats.warning_count),
+            total.warning_count,
+            format!(
+                tr!(warnings_fmt),
+                count = visible(stats.warning_count, total.warning_count)
+            ),
             theme.warn,
         ),
         (
-            stats.error_count,
-            format!(tr!(errors_fmt), count = stats.error_count),
+            total.error_count,
+            format!(
+                tr!(errors_fmt),
+                count = visible(stats.error_count, total.error_count)
+            ),
             theme.danger,
         ),
     ] {
@@ -175,7 +193,7 @@ fn status(
             actions.push(Action::ShowDock(DockTab::Problems));
         }
     }
-    let skills = format!(tr!(skills_count_fmt), count = skills);
+    let skills = format!(tr!(skills_count_fmt), count = snapshot.skills.len());
     badge(ui, &skills, theme.neutral, theme);
 }
 

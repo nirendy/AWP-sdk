@@ -40,35 +40,35 @@ fn decisions_find_all_sibling_tenets_and_keep_distinct_area_ids() {
     let snapshot = load(&[
         (
             "projects/plot/tenets.yaml",
-            "tenets: {vision:one: {text: One}}",
+            "tenets: {vision:one: {status: accepted, text: One}}",
         ),
         (
             "projects/plot/tenets.yml",
-            "tenets: {vision:two: {text: Two}}",
+            "tenets: {vision:two: {status: accepted, text: Two}}",
         ),
         (
             "projects/plot/base-tenets.yaml",
-            "tenets: {vision:three: {text: Three}}",
+            "tenets: {vision:three: {status: accepted, text: Three}}",
         ),
         (
             "projects/plot/base-tenets.yml",
-            "tenets: {vision:four: {text: Four}}",
+            "tenets: {vision:four: {status: accepted, text: Four}}",
         ),
         (
             "projects/plot/proposed-tenets.yaml",
-            "tenets: {vision:five: {text: Five}}",
+            "tenets: {vision:five: {status: accepted, text: Five}}",
         ),
         (
             "projects/plot/proposed-tenets.yml",
-            "tenets: {vision:six: {text: Six}}",
+            "tenets: {vision:six: {status: accepted, text: Six}}",
         ),
         (
             "projects/plot/tenets/a.yaml",
-            "tenets: {vision:seven: {text: Seven}}",
+            "tenets: {vision:seven: {status: accepted, text: Seven}}",
         ),
         (
             "projects/plot/tenets/b.yml",
-            "tenets: {vision:eight: {text: Eight}}",
+            "tenets: {vision:eight: {status: accepted, text: Eight}}",
         ),
         (
             "projects/plot/decisions/a/plan.md",

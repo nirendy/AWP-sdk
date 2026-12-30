@@ -1,12 +1,11 @@
 use crate::session::Session;
 use crate::state::{Action, DockTab, Studio};
-use awp_core::{Diagnostic, FileId, Scope};
+use awp_core::{Diagnostic, Scope};
 use awp_ui::{
     IconKind, NavItem, Theme, UiEvent, ViewFilter, diagnostic_row, empty_state, icon_button,
     pill_button, sidebar_nav_row, tr, what_if_panel,
 };
 use egui::{Align, Layout, ScrollArea, Ui};
-use std::collections::HashMap;
 
 const DIAGNOSTIC_HEIGHT: f32 = 30.0;
 
@@ -15,16 +14,14 @@ pub fn dock(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec<A
         return;
     };
     let snapshot = &session.snapshot;
-    let homes: HashMap<_, _> = snapshot
-        .files
-        .iter()
-        .map(|file| (&file.id, &file.scope))
-        .collect();
     let filter = &studio.filter;
     let keep = |scope: &Scope| filter.holds(scope);
-    let is_kept = |file: &FileId| homes.get(file).is_none_or(|scope| keep(scope));
-    let mut diagnostics = snapshot.diagnostics.iter().collect::<Vec<_>>();
-    diagnostics.retain(|item| is_kept(&item.span.file));
+    let is_kept = filter.visible_files(snapshot);
+    let diagnostics: Vec<_> = snapshot
+        .diagnostics
+        .iter()
+        .filter(|d| is_kept(&d.span.file))
+        .collect();
     let view = ViewFilter {
         keep: &keep,
         focus: &filter.picked,

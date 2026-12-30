@@ -149,8 +149,15 @@ fn an_open_project_shows_its_title_and_nested_folders() {
     let shut = rows(&folders, None);
     assert!(find(&shut, &decisions).is_some() && find(&shut, "tools:1").is_none());
     let active = rows(&folders, Some(decision));
-    assert!(find(&active, "Use·a·press").is_some());
-    assert!(find(&active, "Use·a·shelf").is_none());
+    assert_eq!(active, shut);
+    let expansion = views::Expansion {
+        open: Some(&open),
+        folders: &folders,
+        active: Some(decision),
+    };
+    let groups = views::groups(snapshot, (Section::Projects, &filter), expansion);
+    let mut items = groups.iter().flat_map(|(_, items)| items);
+    assert!(items.any(|item| matches!(item, Item::Folder(folder) if !folder.is_open && folder.has_active && folder.title == tr_views!(decisions))));
 }
 
 #[test]
@@ -187,6 +194,24 @@ fn a_filter_for_two_projects_reaches_every_view() {
     filter.toggle(&bakery);
     assert_eq!(filter, Filter::default());
     assert!(filter.holds(&bindery));
+}
+
+#[test]
+fn clearing_a_filter_restores_hidden_items_and_their_problems() {
+    let (_scratch, mut stage) = shop();
+    stage.app.studio.section = Section::Glossary;
+    stage.act(Action::Filter(ScopeFilter::Advisers.into()));
+    assert!(stage.shows(tr_views!(hidden_by_filter)));
+    let count = session(&mut stage.app.studio).snapshot.stats.warning_count;
+    let hidden = format!(tr_views!(filtered_count_fmt), filtered = 0, total = count);
+    let warnings = |count| format!(tr!(warnings_fmt), count = count);
+    let problems = |count| format!("{} · {count}", tr!(dock_problems));
+    assert!(stage.shows(&warnings(hidden)) && stage.shows(&problems(0)));
+    stage.press_text(tr_views!(clear_filter));
+    assert!(stage.shows("bakery-Sheet"));
+    assert!(
+        count > 0 && stage.shows(&warnings(count.to_string())) && stage.shows(&problems(count))
+    );
 }
 
 #[test]

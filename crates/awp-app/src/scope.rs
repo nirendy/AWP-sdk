@@ -1,7 +1,10 @@
 use crate::state::Section;
-use awp_core::{AnyEntityId, Scope, SymbolInfo, SymbolKind, WorkspaceSnapshot};
+use awp_core::{
+    AnyEntityId, DiagnosticSeverity, FileId, Scope, SymbolInfo, SymbolKind, WorkspaceSnapshot,
+    WorkspaceStats,
+};
 use awp_ui::{IconKind, tr_remote};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ScopeFilter {
@@ -108,6 +111,44 @@ impl Filter {
         self.picked.contains(scope)
             || (self.with_global && *scope == Scope::Global)
             || (self.category != ScopeFilter::All && !is_narrowed && self.category.holds(scope))
+    }
+
+    pub fn visible_files<'a>(
+        &self,
+        snapshot: &'a WorkspaceSnapshot,
+    ) -> impl Fn(&FileId) -> bool + use<'a> {
+        let mut hidden = HashSet::new();
+        if !self.is_open() {
+            hidden.extend(
+                snapshot
+                    .files
+                    .iter()
+                    .filter(|file| !self.holds(&file.scope))
+                    .map(|file| &file.id),
+            );
+        }
+        move |id| !hidden.contains(id)
+    }
+
+    pub fn stats(&self, snapshot: &WorkspaceSnapshot) -> WorkspaceStats {
+        let mut stats = snapshot.stats;
+        if !self.is_open() {
+            stats.warning_count = 0;
+            stats.error_count = 0;
+            let visible = self.visible_files(snapshot);
+            for diagnostic in snapshot
+                .diagnostics
+                .iter()
+                .filter(|d| visible(&d.span.file))
+            {
+                match diagnostic.severity {
+                    DiagnosticSeverity::Error => stats.error_count += 1,
+                    DiagnosticSeverity::Warning => stats.warning_count += 1,
+                    DiagnosticSeverity::Info => {}
+                }
+            }
+        }
+        stats
     }
 
     pub fn holds_symbol(&self, symbol: &SymbolInfo) -> bool {

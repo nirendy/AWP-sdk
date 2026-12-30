@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::{fs, io::Cursor, path::Path};
 
-const RULES: &str = "module rules\npremise Drift \"Notes go stale.\" { when_false \"Notes never change.\" }\nprinciple Check from Drift { rule \"Check the notes.\" }\n";
+const RULES: &str = "module rules\npremise Drift \"Notes go stale.\" { status accepted when_false \"Notes never change.\" }\nprinciple Check from Drift { status accepted rule \"Check the notes.\" }\n";
 const GUIDE: &str = "module guide\nskill Review : rule { trigger \"𝄞 Review\" use rules.Check }\n";
 
 fn frame(message: &Value) -> Vec<u8> {

@@ -37,11 +37,12 @@ pub fn analyze(
     seed.references
         .sort_by(|a, b| position(&a.span).cmp(&position(&b.span)));
     seed.diagnostics.extend(resolver.diagnostics);
-    check::validate(&mut seed);
+    let approved = check::approved(&seed);
+    check::validate(&mut seed, &approved);
     let references = check::companions(&mut seed, attachments);
     seed.diagnostics.extend(prose.lint(&seed));
-    compile::all(&mut seed, &references);
-    check::budgets(&mut seed);
+    compile::all(&mut seed, &references, &approved);
+    check::outputs(&mut seed);
     let lineage = Lineage::new(&seed);
     seed.falsifications = seed
         .premises

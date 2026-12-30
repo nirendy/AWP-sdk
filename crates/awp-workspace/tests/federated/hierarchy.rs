@@ -20,17 +20,21 @@ fn direct_tenet_links_survive_cycles_and_reach_decisions_without_kind_warnings()
             "shared/tenets/base-tenets.yaml",
             r#"tenets:
   premise:dry:
+    status: accepted
     text: Soil dries.
     when_false: Soil stays damp.
     priority: 3
   vision:green:
+    status: accepted
     role: vision
     text: A green field.
     confidence: 4
     derives_from: [premise:dry]
   vision:calm:
+    status: accepted
     text: A calm place.
   principle:water:
+    status: accepted
     text: Water often.
     from: [vision:green]
 "#,
@@ -45,6 +49,7 @@ tenets:
     status: proposed
     derives_from: [garden#principle:water, principle:watch]
   principle:watch:
+    status: proposed
     text: Watch moisture.
     from: [principle:plant]
 "#,
@@ -204,7 +209,7 @@ fn project_entities_merge_once_and_reanalysis_refreshes_adapters_budgets_and_sea
         ("projects/plot/specs/details.md", "# Plan"),
         (
             "projects/plot/specs/loadouts/soil/tenets.yaml",
-            "tenets: {vision:wet: {text: Wet soil.}}",
+            "tenets: {vision:wet: {status: accepted, text: Wet soil.}}",
         ),
         (
             "projects/plot/specs/loadouts/soil/glossary.yaml",
@@ -212,7 +217,7 @@ fn project_entities_merge_once_and_reanalysis_refreshes_adapters_budgets_and_sea
         ),
         (
             "projects/plot/proposed-tenets.yaml",
-            "tenets: {vision:more: {text: More fruit.}}",
+            "tenets: {vision:more: {status: proposed, text: More fruit.}}",
         ),
         (
             "projects/plot/specs/loadouts/soil/budgets.yaml",

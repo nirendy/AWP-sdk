@@ -2,11 +2,12 @@ use super::menu::{Entry, menu};
 use super::view_as::view_as;
 use crate::state::{Action, Notice, Pane, Section, Studio, Tone};
 use awp_ui::{
-    IconKind, Theme, ThemeKind, UiEvent, chrome_button, icon_button, paint_icon, pill_button,
-    remote_status_pill, tr, tr_delivery, tr_remote, tr_studio,
+    Anchor, IconKind, Theme, ThemeKind, TutorialAction, UiEvent, chrome_button, icon_button,
+    paint_icon, pill_button, remote_status_pill, tr, tr_delivery, tr_remote, tr_studio,
+    tr_tutorial, tr_views,
 };
 use egui::{Align, Key, Label, Layout, Popup, PopupCloseBehavior, RichText, Sense, TextEdit};
-use egui::{Id, Ui, Vec2};
+use egui::{Id, Rect, Ui, Vec2};
 use std::path::PathBuf;
 
 const ICON_SIZE: f32 = 26.0;
@@ -26,8 +27,11 @@ pub fn title_bar(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut 
     ui.spacing_mut().interact_size.y = ICON_SIZE;
     let width = ui.available_width();
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        more(ui, studio, theme, actions);
-        search(ui, width, theme, actions);
+        let place = more(ui, studio, theme, actions);
+        studio.anchors.mark(Anchor::MoreMenu, place);
+        help(ui, studio, theme, actions);
+        let place = search(ui, width, theme, actions);
+        studio.anchors.mark(Anchor::SearchButton, place);
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let label = tr_delivery!(toggle_sidebar);
             if icon_button(ui, IconKind::Menu, ICON_SIZE, false, label, theme).clicked() {
@@ -40,13 +44,23 @@ pub fn title_bar(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut 
                 theme,
                 actions,
             );
-            let room = (width * 0.4 - 76.0).clamp(116.0, 300.0);
+            let room = (width * 0.5 - 150.0).clamp(80.0, 300.0);
             view_as(ui, studio, room, theme, actions);
         });
     });
 }
 
-fn search(ui: &mut Ui, width: f32, theme: &Theme, actions: &mut Vec<Action>) {
+fn help(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) {
+    ui.add_enabled_ui(studio.session.is_some(), |ui| {
+        let is_open = studio.tutorial.is_open;
+        let label = tr_tutorial!(help_hint);
+        if icon_button(ui, IconKind::Help, ICON_SIZE, is_open, label, theme).clicked() {
+            actions.push(Action::Tutorial(TutorialAction::Toggle));
+        }
+    });
+}
+
+fn search(ui: &mut Ui, width: f32, theme: &Theme, actions: &mut Vec<Action>) -> Rect {
     let label = tr_delivery!(search_commands);
     let button = if width < ROOMY {
         icon_button(ui, IconKind::Search, ICON_SIZE, false, label, theme)
@@ -57,6 +71,7 @@ fn search(ui: &mut Ui, width: f32, theme: &Theme, actions: &mut Vec<Action>) {
     if button.clicked() {
         actions.push(Action::Palette);
     }
+    button.rect
 }
 
 fn shortcut(ui: &Ui, key: Key) -> String {
@@ -87,11 +102,14 @@ fn workspace(
 ) {
     let name = workspace_name(studio);
     let opened = chrome_button(ui, (Some(IconKind::Folder), &name), (false, width), theme);
+    let place = opened.rect;
     if opened.on_hover_text(tr_studio!(sources_open)).clicked() {
         actions.push(Action::Section(Section::Sources));
     }
     let label = tr_studio!(workspace_switch);
     let button = icon_button(ui, IconKind::ChevronDown, 20.0, false, label, theme);
+    let place = place.union(button.rect);
+    studio.anchors.mark(Anchor::WorkspaceButton, place);
     Popup::menu(&button)
         .id(Id::unique("awp-workspace-menu"))
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -143,7 +161,7 @@ fn path_field(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec
     }
 }
 
-fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) {
+fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) -> Rect {
     let label = tr_delivery!(more_actions);
     let button = icon_button(ui, IconKind::More, ICON_SIZE, false, label, theme);
     Popup::menu(&button)
@@ -178,7 +196,7 @@ fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) 
                     add(IconKind::Refresh, tr_delivery!(sync), Action::Refresh);
                 }
                 let import = Action::Ui(UiEvent::BeginImport);
-                add(IconKind::Import, tr_delivery!(import_skill), import);
+                add(IconKind::Import, tr_views!(import_skill), import);
                 let details = Action::Toggle(Pane::Inspector);
                 add(IconKind::Panel, tr_delivery!(toggle_inspector), details);
             }
@@ -189,6 +207,11 @@ fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) 
                     label,
                     Action::Section(section),
                 ));
+            }
+            if studio.session.is_some() {
+                let label = tr_tutorial!(menu).to_owned();
+                let start = Action::Tutorial(TutorialAction::Start);
+                entries.push(Entry::Choice(IconKind::Help, label, start));
             }
             entries.push(Entry::Label(tr!(theme)));
             for kind in ThemeKind::ALL {
@@ -201,6 +224,7 @@ fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) 
             }
             actions.extend(menu(ui, "more", &entries, theme));
         });
+    button.rect
 }
 
 pub fn notice_bar(ui: &mut Ui, notice: &Notice, theme: &Theme, actions: &mut Vec<Action>) {

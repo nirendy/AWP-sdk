@@ -1,0 +1,293 @@
+use super::StudioApp;
+use crate::layout::Showing;
+use crate::scope::Filter;
+use crate::state::{Action, CenterTab, Pane, Place, Section, Studio};
+use crate::tutorial::{Seen, Tutorial};
+use crate::views;
+use awp_core::{Scope, SymbolKind};
+use awp_ui::{TabAction, TutorialAction, TutorialStep, UiEvent};
+use egui::{Context, Event, Key, Modifiers, Popup};
+
+#[derive(Clone, Copy)]
+pub(super) struct Input {
+    is_user: bool,
+    has_enter: bool,
+}
+
+pub(super) fn input(ctx: &Context) -> Input {
+    ctx.input(|input| Input {
+        is_user: input.events.iter().any(|event| {
+            matches!(
+                event,
+                Event::Key { pressed: true, .. } | Event::PointerButton { .. } | Event::Text(_)
+            )
+        }),
+        has_enter: input.key_pressed(Key::Enter),
+    })
+}
+
+const RECEIVERS: [SymbolKind; 3] = [
+    SymbolKind::Profile,
+    SymbolKind::Loadout,
+    SymbolKind::Adviser,
+];
+
+fn is_kept(studio: &Studio, event: &UiEvent) -> bool {
+    let snapshot = studio.session.as_ref().map(|session| &session.snapshot);
+    match event {
+        UiEvent::Select(id) => {
+            let symbol = snapshot.and_then(|all| all.symbol(id));
+            symbol.is_some_and(|symbol| studio.filter.holds_symbol(symbol))
+        }
+        UiEvent::OpenHarness(id) => studio.filter.holds(id, &Scope::Workspace),
+        _ => true,
+    }
+}
+
+fn delivery_to_show(studio: &Studio) -> Option<UiEvent> {
+    let snapshot = studio.session.as_ref().map(|session| &session.snapshot)?;
+    let named = RECEIVERS.iter().flat_map(|kind| {
+        let symbols = snapshot.symbols.iter();
+        let symbols = symbols.filter(move |symbol| symbol.kind == *kind);
+        symbols.map(|symbol| UiEvent::Select(symbol.id.clone()))
+    });
+    let harnesses = snapshot.harnesses.iter();
+    let harnesses = harnesses.map(|item| UiEvent::OpenHarness(item.id.clone()));
+    let events: Vec<_> = named.chain(harnesses).collect();
+    let kept = events.iter().find(|event| is_kept(studio, event));
+    kept.or(events.first()).cloned()
+}
+
+fn open_delivery(studio: &Studio) -> Vec<Action> {
+    let focus = Action::Focus(Pane::Workbench);
+    if studio.shows_delivery() {
+        return vec![focus];
+    }
+    match delivery_to_show(studio) {
+        Some(event) => vec![Action::Ui(event), Action::Tab(CenterTab::Effective), focus],
+        None => vec![Action::Section(Section::Profiles), focus],
+    }
+}
+
+fn is_hidden(step: TutorialStep, studio: &Studio) -> bool {
+    let section = match step {
+        TutorialStep::Delivery | TutorialStep::Details => {
+            let shown = delivery_to_show(studio).filter(|_| !studio.shows_delivery());
+            return shown.is_some_and(|event| !is_kept(studio, &event));
+        }
+        TutorialStep::Surfaces => Section::Surfaces,
+        TutorialStep::Patches => Section::SoftwarePatches,
+        TutorialStep::Policies => Section::Policies,
+        TutorialStep::Reasons => Section::Tenets,
+        TutorialStep::Projects => Section::Projects,
+        _ => return false,
+    };
+    let session = studio.session.as_ref();
+    let counts = session.map(|session| views::listed_count(session, section, &studio.filter));
+    matches!(counts, Some((0, 1..)))
+}
+
+fn is_scarce(step: TutorialStep, studio: &Studio) -> bool {
+    let Some(session) = &studio.session else {
+        return false;
+    };
+    let shown = |section| views::listed_count(session, section, &studio.filter).0;
+    match step {
+        TutorialStep::Delivery if studio.shows_delivery() => {
+            session.delivered().is_some_and(|report| {
+                let rows = report.as_ref().map_or(0, |report| {
+                    let omitted = report.left_out_not_approved.len();
+                    report.items.len() + omitted + omitted.min(1)
+                });
+                rows < 2
+            })
+        }
+        TutorialStep::Delivery => delivery_to_show(studio).is_none(),
+        TutorialStep::Surfaces => shown(Section::Surfaces) < 2,
+        TutorialStep::Policies => shown(Section::Policies) == 0,
+        TutorialStep::Projects => shown(Section::Projects) == 0,
+        _ => false,
+    }
+}
+
+fn open_page(section: Section, tab: CenterTab) -> Vec<Action> {
+    vec![
+        Action::Section(section),
+        Action::Tab(tab),
+        Action::Focus(Pane::Workbench),
+    ]
+}
+
+fn open_split(studio: &Studio) -> Vec<Action> {
+    let mut actions = vec![Action::Keep];
+    if studio.tabs.all.len() < 2 {
+        actions.push(Action::Section(match studio.section {
+            Section::Skills => Section::Glossary,
+            _ => Section::Skills,
+        }));
+    }
+    let is_split = studio.tabs.beside.is_some();
+    actions.extend((!is_split).then_some(Action::Tabs(TabAction::ToggleCompare)));
+    actions
+}
+
+fn demonstration(step: TutorialStep, studio: &Studio) -> Vec<Action> {
+    let mut actions = Vec::new();
+    if !studio.filter.is_open() && is_hidden(step, studio) {
+        actions.push(Action::Filter(Filter::default()));
+    }
+    actions.extend(match step {
+        TutorialStep::Places => {
+            let place = studio.browsed().place();
+            let here = Place::ALL.iter().position(|item| *item == place);
+            let next = here.map_or(0, |here| (here + 1) % Place::ALL.len());
+            vec![Action::Place(Place::ALL[next])]
+        }
+        TutorialStep::Delivery => {
+            let mut actions = open_delivery(studio);
+            actions.push(Action::Jump(true));
+            actions
+        }
+        TutorialStep::Details => open_delivery(studio),
+        TutorialStep::ViewAs => vec![Action::ChooseView],
+        TutorialStep::Surfaces => open_page(Section::Surfaces, CenterTab::Visual),
+        TutorialStep::Patches => open_page(Section::SoftwarePatches, CenterTab::Visual),
+        TutorialStep::Policies => open_page(Section::Policies, CenterTab::Visual),
+        TutorialStep::Reasons => open_page(Section::Tenets, CenterTab::Visual),
+        TutorialStep::Projects => open_page(Section::Projects, CenterTab::Group),
+        TutorialStep::Tabs => open_split(studio),
+        TutorialStep::Search => vec![Action::Section(Section::Search)],
+        TutorialStep::Workspace => vec![Action::Section(Section::Sources)],
+    });
+    actions
+}
+
+fn reveal(studio: &mut Studio, is_shown: bool) {
+    let pane = match studio.tutorial.step {
+        TutorialStep::Places => Pane::Sidebar,
+        TutorialStep::Patches | TutorialStep::Policies if is_shown => {
+            studio.pane = Pane::Sidebar;
+            Pane::Sidebar
+        }
+        TutorialStep::Details => {
+            let is_drawer = studio.layout.showing(Pane::Inspector) == Showing::Drawer;
+            if studio.shows_delivery() && !is_drawer {
+                studio.pane = Pane::Workbench;
+            }
+            if !studio.layout.can_dock(Pane::Inspector) {
+                return;
+            }
+            Pane::Inspector
+        }
+        _ => return,
+    };
+    if studio.layout.showing(pane) != Showing::Hidden {
+        return;
+    }
+    studio.layout.show(pane);
+    let showing = studio.layout.showing(pane);
+    if showing == Showing::Drawer {
+        studio.pane = pane;
+    }
+    studio.tutorial.opened = Some((pane, showing));
+}
+
+fn put_back(studio: &mut Studio) {
+    let Some((pane, showing)) = studio.tutorial.opened.take() else {
+        return;
+    };
+    if studio.layout.showing(pane) != showing {
+        return;
+    }
+    studio.layout.hide(pane);
+    if studio.pane == pane {
+        studio.pane = Pane::Workbench;
+    }
+}
+
+impl StudioApp {
+    pub(super) fn guide(&mut self, action: TutorialAction, ctx: &Context) {
+        if self.studio.session.is_none() {
+            return;
+        }
+        let tutorial = &mut self.studio.tutorial;
+        match action {
+            TutorialAction::Toggle if tutorial.is_open => self.leave_tutorial(),
+            TutorialAction::Toggle | TutorialAction::Start => {
+                let step = tutorial.step;
+                self.go(step);
+            }
+            TutorialAction::Restart => {
+                tutorial.done = Default::default();
+                self.go(TutorialStep::default());
+            }
+            TutorialAction::Go(step) => self.go(step),
+            TutorialAction::Show => self.demonstrate(ctx),
+            TutorialAction::Finish => {
+                self.leave_tutorial();
+                self.studio.tutorial = Tutorial::default();
+                self.settings.preferences.tutorial_completed = true;
+                self.save_settings();
+            }
+            TutorialAction::Close => self.leave_tutorial(),
+        }
+        ctx.request_repaint();
+    }
+
+    fn go(&mut self, step: TutorialStep) {
+        put_back(&mut self.studio);
+        self.studio.tutorial.go(step);
+        reveal(&mut self.studio, false);
+    }
+
+    fn leave_tutorial(&mut self) {
+        put_back(&mut self.studio);
+        self.studio.tutorial.is_open = false;
+        self.studio.tutorial.forget();
+    }
+
+    fn demonstrate(&mut self, ctx: &Context) {
+        let step = self.studio.tutorial.step;
+        for action in demonstration(step, &self.studio) {
+            self.run(action, ctx);
+        }
+        if step == TutorialStep::Reasons
+            && let Some(session) = &mut self.studio.session
+        {
+            session.panes.reasons.shows_map = false;
+        }
+        reveal(&mut self.studio, true);
+        self.studio.tutorial.forget();
+    }
+
+    pub(super) fn leaves_tutorial(&self, ctx: &Context) -> bool {
+        let studio = &self.studio;
+        let is_busy = self.palette.open
+            || studio.publish.open
+            || studio.import.open
+            || studio.peek
+            || studio.peeks_uses
+            || studio.tutorial.was_typing
+            || Popup::is_any_open(ctx);
+        studio.tutorial.is_open
+            && !is_busy
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+    }
+
+    pub(super) fn watch_tutorial(&mut self, input: Input, ctx: &Context) {
+        if !self.studio.tutorial.is_open {
+            return;
+        }
+        let is_scarce = is_scarce(self.studio.tutorial.step, &self.studio);
+        let now = Seen::of(
+            &self.studio,
+            (self.palette.open, input.has_enter, is_scarce),
+        );
+        let tutorial = &mut self.studio.tutorial;
+        tutorial.was_typing = ctx.text_edit_focused();
+        let was_scarce = std::mem::replace(&mut tutorial.is_scarce, is_scarce);
+        if tutorial.watch(now, input.is_user) || was_scarce != is_scarce {
+            ctx.request_repaint();
+        }
+    }
+}

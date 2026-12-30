@@ -34,7 +34,7 @@ impl Layout {
         self.width < NARROW
     }
 
-    fn can_dock(&self, pane: Pane) -> bool {
+    pub fn can_dock(&self, pane: Pane) -> bool {
         match pane {
             Pane::Sidebar => self.width >= NARROW,
             Pane::Workbench => true,

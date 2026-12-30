@@ -9,12 +9,12 @@ use crate::session::{Session, harness_choices};
 use crate::state::{Action, CenterTab, Pane, Section, Studio};
 use awp_core::{AnyEntityId, NavigationTarget, Scope};
 use awp_ui::{
-    DeliveryOutput, DeliveryPage, EditorOptions, IconKind, NavKey, TabAction, TabLabel, Theme,
-    UiEvent, awp_editor_for, badge, claim_pane, delivery_view, highlight_kind_for_path,
-    icon_button, labels, lock_badge, part_name, pill_button, scope_badge, skill_preview, tab_strip,
-    tr, tr_delivery, tr_remote, tr_studio,
+    Anchor, DeliveryOutput, DeliveryPage, EditorOptions, IconKind, NavKey, TabAction, TabLabel,
+    Theme, TutorialAnchors, UiEvent, awp_editor_for, badge, claim_pane, delivery_view,
+    highlight_kind_for_path, icon_button, labels, lock_badge, part_name, pill_button, scope_badge,
+    skill_preview, tab_strip, tr, tr_delivery, tr_remote, tr_studio,
 };
-use egui::{Align, CursorIcon, Label, Layout, RichText, ScrollArea, Sense, Ui};
+use egui::{Align, CursorIcon, Label, Layout, Rect, RichText, ScrollArea, Sense, Ui, Vec2};
 
 const BESIDE: f32 = 640.0;
 const ONE_ROW: f32 = 820.0;
@@ -35,7 +35,9 @@ pub fn workbench(
     if ui.input(|input| input.pointer.any_pressed()) && ui.rect_contains_pointer(space) {
         studio.pane = Pane::Workbench;
     }
-    strip(ui, studio, theme, actions);
+    let mut page = space;
+    page.set_top(strip(ui, studio, theme, actions));
+    studio.anchors.mark(Anchor::WorkbenchMain, page);
     let active = studio.tabs.active;
     let Some(beside) = studio.tabs.beside else {
         return ui
@@ -116,8 +118,8 @@ fn other(ui: &mut Ui, studio: &mut Studio, id: u64, theme: &Theme, actions: &mut
     actions.extend(asked);
 }
 
-fn strip(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) {
-    ui.horizontal(|ui| {
+fn strip(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec<Action>) -> f32 {
+    let shown = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (is_forward, icon, label, action) in [
             (false, IconKind::Back, tr_delivery!(back), Action::Back),
@@ -149,7 +151,10 @@ fn strip(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>)
             });
         });
     });
+    let place = shown.response.rect;
+    studio.anchors.mark(Anchor::TabStrip, place);
     ui.add_space(2.0);
+    ui.cursor().top()
 }
 
 fn compare(
@@ -220,6 +225,16 @@ fn side(
     body(ui, studio, keys, theme, actions)
 }
 
+fn mark_rows(anchors: &mut TutorialAnchors, row: Option<Rect>, table: Option<Rect>) {
+    let Some((row, table)) = row.zip(table) else {
+        return;
+    };
+    let near = row.expand2(Vec2::new(0.0, row.height())).intersect(table);
+    if near.is_positive() {
+        anchors.mark(Anchor::Rows, near);
+    }
+}
+
 fn body(
     ui: &mut Ui,
     studio: &mut Studio,
@@ -245,6 +260,9 @@ fn body(
     }
     if tab == CenterTab::Effective {
         let output = effective(ui, session, (keys, is_focused), theme)?;
+        if beside.is_none() {
+            mark_rows(&mut studio.anchors, output.focused_row, output.table);
+        }
         actions.extend(output.event.map(Action::Ui));
         studio.peek = (output.explain || studio.peek != output.peek) && !output.escape;
         let row = output.focused_row.filter(|_| is_focused)?;
@@ -260,7 +278,12 @@ fn body(
     if let Some(target) = target.filter(|_| tab == CenterTab::Group) {
         let own = (&studio.personal, open_views.as_slice());
         let shown = (&target, today.as_str());
+        let space = ui.max_rect();
         let output = group(ui, session, shown, own, (keys, is_focused), theme);
+        if beside.is_none() {
+            let row = output.focused.as_ref().map(|(row, _)| *row);
+            mark_rows(&mut studio.anchors, row, Some(space));
+        }
         actions.extend(output.event.map(Action::Ui));
         actions.extend(output.keeps.then_some(Action::Keep));
         studio.peek = (output.explain || studio.peek != output.peek) && !output.escape;
@@ -281,7 +304,12 @@ fn body(
     match tab {
         CenterTab::Group | CenterTab::Effective | CenterTab::Visual => {
             let walk = (keys, is_focused, today.as_str());
+            let space = ui.max_rect();
             let output = visual(ui, session, scope, walk, theme, actions);
+            if beside.is_none() {
+                let row = output.focused.as_ref().map(|(row, _)| *row);
+                mark_rows(&mut studio.anchors, row, Some(space));
+            }
             actions.extend(output.event.map(Action::Ui));
             studio.peek = (output.explain || studio.peek != output.peek) && !output.escape;
             let (row, key) = output.focused.filter(|_| is_focused)?;

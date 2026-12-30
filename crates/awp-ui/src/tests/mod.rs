@@ -6,6 +6,7 @@ mod pages;
 mod remote;
 mod studio;
 mod surfaces;
+mod tutorial;
 mod views;
 
 use crate::lineage_layout::{Lineage, Openness};

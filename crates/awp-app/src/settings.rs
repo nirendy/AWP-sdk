@@ -55,6 +55,9 @@ impl Settings {
                 restore_session: value("restore_session")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(true),
+                tutorial_completed: value("tutorial_completed")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_default(),
             },
             workspace: value("workspace").map(PathBuf::from),
         }
@@ -72,6 +75,7 @@ impl Settings {
             text_scale_pct,
             keymap_preset,
             restore_session,
+            tutorial_completed,
         } = &self.preferences;
         let theme = theme_key(*theme);
         let keymap_preset = keymap_preset
@@ -80,7 +84,7 @@ impl Settings {
             .unwrap_or("default")
             .trim_end_matches('\r');
         let text = format!(
-            "theme={theme}\nworkspace={workspace}\ntext_scale_pct={text_scale_pct}\nkeymap_preset={keymap_preset}\nrestore_session={restore_session}\n"
+            "theme={theme}\nworkspace={workspace}\ntext_scale_pct={text_scale_pct}\nkeymap_preset={keymap_preset}\nrestore_session={restore_session}\ntutorial_completed={tutorial_completed}\n"
         );
         crate::session_store::save_private(path, text.as_bytes())
     }
@@ -92,6 +96,7 @@ pub struct UserPreferences {
     pub text_scale_pct: u16,
     pub keymap_preset: String,
     pub restore_session: bool,
+    pub tutorial_completed: bool,
 }
 
 impl Default for UserPreferences {
@@ -101,6 +106,7 @@ impl Default for UserPreferences {
             text_scale_pct: 100,
             keymap_preset: "default".into(),
             restore_session: true,
+            tutorial_completed: false,
         }
     }
 }
@@ -166,6 +172,7 @@ pub enum PreferenceKey {
     TextScale,
     Keymap,
     RestoreSession,
+    Tutorial,
 }
 
 impl UserPreferences {
@@ -176,6 +183,7 @@ impl UserPreferences {
             PreferenceKey::TextScale => self.text_scale_pct = defaults.text_scale_pct,
             PreferenceKey::Keymap => self.keymap_preset = defaults.keymap_preset,
             PreferenceKey::RestoreSession => self.restore_session = defaults.restore_session,
+            PreferenceKey::Tutorial => self.tutorial_completed = defaults.tutorial_completed,
         }
     }
 

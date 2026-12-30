@@ -4,8 +4,8 @@ use crate::layout::Showing;
 use crate::scope::Filter;
 use crate::state::{Action, Pane, Studio};
 use awp_ui::{
-    IconKind, NavKey, Step, Stop, TREE_ROW, Theme, TreeItem, UiEvent, avoid_hits, claim_pane,
-    empty_state, tr_delivery, tree_row,
+    Anchor, IconKind, NavKey, Step, Stop, TREE_ROW, Theme, TreeItem, UiEvent, avoid_hits,
+    claim_pane, empty_state, tr_delivery, tree_row,
 };
 use egui::{Rect, RichText, ScrollArea, Ui, Vec2};
 
@@ -70,6 +70,7 @@ pub fn sidebar(
     let follow = studio.sidebar.take_follow();
     let mut here = None;
     ui.spacing_mut().item_spacing.y = 1.0;
+    let mut listed = ui.available_rect_before_wrap();
     let label = RichText::new(tr_delivery!(places)).size(11.0);
     ui.label(label.color(theme.text_faint));
     let place = studio.browsed().place();
@@ -114,8 +115,10 @@ pub fn sidebar(
     for row in &mut places {
         draw(ui, row);
     }
+    listed.set_bottom(ui.cursor().top());
     ui.add_space(4.0);
     ui.separator();
+    let tree = ui.available_rect_before_wrap();
     if lines.is_empty() {
         empty_state(ui, place.icon(), place.title(), place.question(), theme);
     }
@@ -139,6 +142,8 @@ pub fn sidebar(
     if ui.input(|input| input.pointer.any_pressed()) && ui.rect_contains_pointer(space) {
         studio.pane = Pane::Sidebar;
     }
+    studio.anchors.mark(Anchor::PlacesList, listed);
+    studio.anchors.mark(Anchor::SidebarTree, tree);
     if let Some(session) = &mut studio.session {
         session.folders.extend(folds);
     }

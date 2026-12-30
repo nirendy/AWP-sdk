@@ -3,7 +3,7 @@ use crate::layout::Showing;
 use crate::scope::Relation;
 use awp_ui::NavKey;
 
-const ICON_BUTTONS: f32 = 68.0;
+const ICON_BUTTONS: f32 = 102.0;
 const DRIFTED: &str = "review-draft";
 const SHELVES: [(&str, &str); 7] = [
     (

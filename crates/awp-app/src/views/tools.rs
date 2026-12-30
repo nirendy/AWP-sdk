@@ -124,6 +124,10 @@ fn settings(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Actio
         text_size: effective(&text_size),
         vim: (keymap == crate::keyboard::VIM, keymap_source),
         restore: effective(&entry(defaults.restore_session, &user.restore_session)),
+        tutorial: effective(&entry(
+            defaults.tutorial_completed,
+            &user.tutorial_completed,
+        )),
         output: chosen.map(|chosen| OutputChoice {
             targets: targets.map(|item| (&*item.id, &*item.label)).collect(),
             chosen: Some(&chosen.id),

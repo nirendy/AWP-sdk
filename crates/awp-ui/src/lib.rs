@@ -21,6 +21,7 @@ mod en_delivery;
 mod en_relations;
 mod en_remote;
 mod en_studio;
+mod en_tutorial;
 mod en_views;
 mod facts;
 mod glossary_map;
@@ -68,6 +69,9 @@ mod tab_strip;
 mod theme;
 mod tiles;
 mod tree_row;
+mod tutorial_place;
+mod tutorial_steps;
+mod tutorial_view;
 mod view_filter;
 mod widgets;
 mod workflow_choice;
@@ -140,6 +144,9 @@ pub use theme::{
 pub use tree_row::{
     TREE_ROW, TreeItem, TreeResponse, chrome_button, paint_focus, status_item, tree_row,
 };
+pub use tutorial_place::Site;
+pub use tutorial_steps::{Anchor, TutorialAnchors, TutorialStep};
+pub use tutorial_view::{TutorialAction, TutorialPage, tutorial_card_id, tutorial_view};
 pub use view_filter::ViewFilter;
 pub use widgets::{
     NavItem, badge, card, diagnostic_row, empty_state, pill_button, rating_card, search_field,

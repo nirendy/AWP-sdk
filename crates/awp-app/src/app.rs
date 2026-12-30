@@ -4,19 +4,20 @@ use crate::settings::Settings;
 use crate::state::{Action, Leave, Notice, Pane, Place, Section, Studio};
 use crate::views;
 use awp_ui::{
-    IconKind, NavKey, PaletteEntry, PaletteState, SettingsAction, Theme, ThemeKind, UiEvent,
-    apply_theme, command_palette_modal, configure_fonts, document_entries, empty_state,
-    import_modal, import_targets, paint_backdrop, publish_modal, symbol_entries, tr, tr_delivery,
-    tr_studio, tr_views, with_alpha,
+    Anchor, IconKind, NavKey, PaletteEntry, PaletteState, SettingsAction, Theme, ThemeKind,
+    TutorialAction, TutorialAnchors, UiEvent, apply_theme, command_palette_modal, configure_fonts,
+    document_entries, empty_state, import_modal, import_targets, paint_backdrop, publish_modal,
+    symbol_entries, tr, tr_delivery, tr_studio, tr_tutorial, tr_views, with_alpha,
 };
 use egui::{
-    Area, Color32, Frame, Id, Margin, Order, Panel, Popup, Pos2, Rect, Sense, Stroke, Ui, Vec2,
-    ViewportCommand,
+    Area, Color32, Frame, Id, LayerId, Margin, Order, Panel, Popup, Pos2, Rect, Sense, Stroke, Ui,
+    Vec2, ViewportCommand,
 };
 use std::path::PathBuf;
 
 mod memory;
 mod preferences;
+mod tutorial;
 
 use memory::Memory;
 
@@ -81,10 +82,14 @@ impl StudioApp {
         if self.studio.pane == Pane::Workbench {
             self.studio.layout.close_drawer();
         }
+        let input = tutorial::input(&ctx);
         let mut actions = Vec::new();
         let has_form = self.studio.publish.open || self.studio.import.open;
         if !has_form {
             actions.extend(shortcuts(&ctx, &self.studio));
+        }
+        if self.leaves_tutorial(&ctx) {
+            actions.push(Action::Tutorial(TutorialAction::Close));
         }
         let is_blocked = has_form || self.palette.open || self.studio.session.is_none();
         let mut keys = self.keyboard.read(&ctx, self.studio.pane, is_blocked);
@@ -94,11 +99,16 @@ impl StudioApp {
             keys.retain(|key| !closes(key));
         }
         paint_backdrop(
-            &ctx.layer_painter(egui::LayerId::background()),
+            &ctx.layer_painter(LayerId::background()),
             ctx.viewport_rect(),
             &self.theme,
         );
         self.panels(root, &keys, &mut actions);
+        let is_ready = self.studio.session.is_some() && self.studio.opening().is_none();
+        if self.studio.tutorial.is_open && is_ready && !has_form && !self.palette.open {
+            let action = views::tutorial(&ctx, &self.studio, &self.theme);
+            actions.extend(action.map(Action::Tutorial));
+        }
         if self.palette.open {
             let entries = palette_entries(&self.studio);
             let chosen = command_palette_modal(&ctx, &mut self.palette, &entries, &self.theme);
@@ -119,8 +129,11 @@ impl StudioApp {
             ctx.request_repaint();
         }
         for action in actions {
+            let here = self.studio.section;
+            self.studio.tutorial.hear(&action, here);
             self.run(action, &ctx);
         }
+        self.watch_tutorial(input, &ctx);
         self.studio.fetch_upstream(&ctx);
         self.remember(&ctx, false);
     }
@@ -128,6 +141,7 @@ impl StudioApp {
     fn panels(&mut self, root: &mut Ui, keys: &[NavKey], actions: &mut Vec<Action>) {
         let theme = self.theme;
         let studio = &mut self.studio;
+        studio.anchors = TutorialAnchors::default();
         let bar = |margin| {
             Frame::new()
                 .fill(with_alpha(theme.surface, 0.78))
@@ -150,10 +164,11 @@ impl StudioApp {
                 .show(root, |ui| start_page(ui, studio, &theme));
             return;
         }
-        Panel::bottom("awp_status")
+        let status = Panel::bottom("awp_status")
             .exact_size(26.0)
             .frame(bar(Margin::symmetric(6, 3)))
             .show(root, |ui| views::status_bar(ui, studio, &theme, actions));
+        studio.anchors.mark(Anchor::StatusBar, status.response.rect);
         let keys_for = |pane: Pane| match studio.pane == pane {
             true => keys,
             false => &[],
@@ -173,7 +188,7 @@ impl StudioApp {
         }
         let has_details = studio.section.tool().is_none();
         if has_details && studio.layout.showing(Pane::Inspector) == Showing::Docked {
-            Panel::right("awp_inspector")
+            let shown = Panel::right("awp_inspector")
                 .resizable(true)
                 .default_size(INSPECTOR)
                 .size_range(280.0..=420.0)
@@ -181,12 +196,22 @@ impl StudioApp {
                 .show(root, |ui| {
                     views::inspector(ui, studio, detail_keys, &theme, actions);
                 });
+            let place = shown.response.rect;
+            studio.anchors.mark(Anchor::InspectorPane, place);
         }
         let shown = egui::CentralPanel::default().frame(page).show(root, |ui| {
             views::workbench(ui, studio, work_keys, &theme, actions)
         });
         peeked = shown.inner.or(peeked);
-        let space = shown.response.rect;
+        let mut room = root.ctx().content_rect();
+        room.set_top(shown.response.rect.top());
+        room.set_bottom(status.response.rect.top());
+        let space = shown.response.rect.intersect(room);
+        studio.anchors.room = room;
+        let shade = match studio.tutorial.is_open {
+            true => Color32::TRANSPARENT,
+            false => Color32::from_black_alpha(110),
+        };
         for (pane, width, keys) in [
             (Pane::Sidebar, SIDEBAR, side_keys),
             (Pane::Inspector, INSPECTOR, detail_keys),
@@ -194,15 +219,27 @@ impl StudioApp {
             if studio.layout.showing(pane) != Showing::Drawer {
                 continue;
             }
-            let shown = drawer(root, (pane, width), space, &theme, |ui| match pane {
-                Pane::Sidebar => views::sidebar(ui, studio, keys, &theme, actions),
-                _ => {
-                    views::inspector(ui, studio, keys, &theme, actions);
-                    None
-                }
-            });
+            let shown = drawer(
+                root,
+                (pane, width),
+                (space, shade),
+                &theme,
+                |ui| match pane {
+                    Pane::Sidebar => views::sidebar(ui, studio, keys, &theme, actions),
+                    _ => {
+                        views::inspector(ui, studio, keys, &theme, actions);
+                        None
+                    }
+                },
+            );
             match shown {
-                Some(found) => peeked = found.or(peeked),
+                Some((found, drawer)) => {
+                    peeked = found.or(peeked);
+                    studio.anchors.drawer = Some(drawer);
+                    if pane == Pane::Inspector {
+                        studio.anchors.mark(Anchor::InspectorPane, drawer.1);
+                    }
+                }
                 None => {
                     studio.layout.close_drawer();
                 }
@@ -222,8 +259,8 @@ impl StudioApp {
     }
 
     pub fn run(&mut self, action: Action, ctx: &egui::Context) {
-        let is_travel = matches!(action, Action::Back | Action::Forward);
-        let before = self.studio.here().filter(|_| !is_travel);
+        let moves_itself = matches!(action, Action::Back | Action::Forward | Action::Tutorial(_));
+        let before = self.studio.here().filter(|_| !moves_itself);
         let renames = matches!(action, Action::Ui(UiEvent::ApplyQuickFix(_)));
         let active = self.studio.tabs.active;
         let left = self.studio.copy_view();
@@ -251,6 +288,7 @@ impl StudioApp {
             Action::Tabs(action) => self.studio.act_on_tabs(action),
             Action::CompareHarness(harness) => self.studio.compare_harness(harness),
             Action::Keep => self.studio.keep_tab(),
+            Action::Tutorial(action) => self.guide(action, ctx),
             Action::Palette => self.palette.toggle(),
             Action::Place(place) => {
                 self.studio.bring_place(place);
@@ -402,10 +440,10 @@ fn start_page(ui: &mut Ui, studio: &Studio, theme: &Theme) {
 fn drawer<R>(
     root: &Ui,
     (pane, width): (Pane, f32),
-    space: Rect,
+    (space, dim): (Rect, Color32),
     theme: &Theme,
     show: impl FnOnce(&mut Ui) -> R,
-) -> Option<R> {
+) -> Option<(R, (LayerId, Rect))> {
     let ctx = root.ctx();
     let id = Id::unique(("awp-drawer", pane as u8));
     let shade = Area::new(id.with("shade"))
@@ -413,8 +451,7 @@ fn drawer<R>(
         .fixed_pos(space.min)
         .show(ctx, |ui| {
             let (rect, response) = ui.allocate_exact_size(space.size(), Sense::CLICK);
-            ui.painter()
-                .rect_filled(rect, 0.0, Color32::from_black_alpha(110));
+            ui.painter().rect_filled(rect, 0.0, dim);
             response.clicked()
         });
     if shade.inner {
@@ -442,7 +479,8 @@ fn drawer<R>(
                 })
                 .inner
         });
-    Some(shown.inner)
+    let place = (shown.response.layer_id, shown.response.rect);
+    Some((shown.inner, place))
 }
 
 fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
@@ -501,6 +539,24 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
         detail: section.place().title().to_owned(),
         icon: section.icon(),
     });
+    let tutorial = [
+        (
+            TutorialAction::Start,
+            tr_tutorial!(start),
+            tr_tutorial!(palette_hint),
+        ),
+        (
+            TutorialAction::Restart,
+            tr_tutorial!(restart),
+            tr_tutorial!(restart_hint),
+        ),
+    ];
+    let tutorial = tutorial.map(|(action, title, detail)| PaletteEntry {
+        value: Action::Tutorial(action),
+        title: title.to_owned(),
+        detail: detail.to_owned(),
+        icon: IconKind::Help,
+    });
     let harnesses = session.snapshot.harnesses.iter().map(|item| PaletteEntry {
         value: Action::Ui(UiEvent::OpenHarness(item.id.clone())),
         title: item.name.clone(),
@@ -531,6 +587,7 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
         .chain(places)
         .chain(sections)
         .chain(commands)
+        .chain(tutorial)
         .chain(ThemeKind::ALL.map(theme_entry))
         .collect()
 }

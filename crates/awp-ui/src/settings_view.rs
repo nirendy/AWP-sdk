@@ -1,8 +1,8 @@
 use crate::icons::{IconKind, icon_button};
 use crate::studio_parts::hinted_badge;
 use crate::theme::{Theme, ThemeKind};
-use crate::tr_studio;
-use crate::widgets::{card, meta, pill_button, section_header};
+use crate::widgets::{badge, card, meta, pill_button, section_header};
+use crate::{tr_studio, tr_tutorial};
 use egui::{Align, Color32, Label, Layout, RichText, ScrollArea, Ui, Vec2};
 
 pub const TEXT_SIZES: std::ops::RangeInclusive<u16> = 50..=300;
@@ -46,6 +46,7 @@ pub enum Setting {
     Keymap,
     RestoreSession,
     OutputTarget,
+    Tutorial,
 }
 
 impl Setting {
@@ -59,6 +60,7 @@ impl Setting {
                 tr_studio!(setting_restore_hint),
             ),
             Self::OutputTarget => (tr_studio!(setting_output), tr_studio!(setting_output_hint)),
+            Self::Tutorial => (tr_tutorial!(setting), tr_tutorial!(setting_hint)),
         }
     }
 }
@@ -70,6 +72,7 @@ pub enum SettingsAction {
     Vim(bool),
     Restore(bool),
     Output(String),
+    StartTutorial,
     Reset(Setting),
 }
 
@@ -85,6 +88,7 @@ pub struct SettingsPage<'a> {
     pub text_size: (u16, ValueSource),
     pub vim: (bool, ValueSource),
     pub restore: (bool, ValueSource),
+    pub tutorial: (bool, ValueSource),
     pub output: Option<OutputChoice<'a>>,
     pub files: Vec<(&'static str, Option<String>)>,
 }
@@ -230,7 +234,18 @@ fn rows(ui: &mut Ui, page: &SettingsPage<'_>, theme: &Theme) -> Option<SettingsA
     let restore = setting(ui, restore, theme, |ui| {
         choice(ui, &switch, page.restore.0, theme).map(SettingsAction::Restore)
     });
-    action = action.or(size).or(keymap).or(restore);
+    let tutorial = setting(ui, (Setting::Tutorial, page.tutorial.1), theme, |ui| {
+        let (status, color) = match page.tutorial.0 {
+            true => (tr_tutorial!(completed), theme.ok),
+            false => (tr_tutorial!(not_completed), theme.neutral),
+        };
+        badge(ui, status, color, theme);
+        let icon = Some(IconKind::Help);
+        let label = tr_tutorial!(setting_start);
+        let is_started = pill_button(ui, icon, label, false, theme).clicked();
+        is_started.then_some(SettingsAction::StartTutorial)
+    });
+    action = action.or(size).or(keymap).or(restore).or(tutorial);
     let Some(output) = &page.output else {
         return action;
     };

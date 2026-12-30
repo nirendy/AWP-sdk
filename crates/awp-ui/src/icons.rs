@@ -56,6 +56,7 @@ pub enum IconKind {
     Panel,
     Pin,
     Settings,
+    Help,
 }
 
 impl IconKind {
@@ -417,6 +418,12 @@ pub fn paint_icon(
                 pen.line(&[(-0.95, row), (0.95, row)]);
                 pen.dot((knob, row), 0.24);
             }
+        }
+        IconKind::Help => {
+            pen.circle((0.0, 0.0), 0.95);
+            pen.arc((0.0, -0.22), 0.32, PI, TAU + 0.9);
+            pen.line(&[(0.2, 0.03), (0.0, 0.2), (0.0, 0.3)]);
+            pen.dot((0.0, 0.58), 0.1);
         }
         IconKind::Pin => {
             pen.line(&[(-0.5, -0.9), (0.5, -0.9)]);

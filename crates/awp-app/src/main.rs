@@ -14,6 +14,7 @@ pub mod settings;
 mod state;
 mod tabs;
 mod task;
+mod tutorial;
 mod views;
 
 #[cfg(test)]

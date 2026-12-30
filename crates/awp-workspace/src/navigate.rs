@@ -143,7 +143,7 @@ fn details(snapshot: &WorkspaceSnapshot, id: &AnyEntityId) -> Vec<(String, Strin
 fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -> Option<()> {
     out.add("id", id);
     match id {
-        AnyEntityId::Module(_) => {}
+        AnyEntityId::Module(_) | AnyEntityId::Project(_) | AnyEntityId::Adviser(_) => {}
         AnyEntityId::Premise(id) => {
             let premise = snapshot.premise(id)?;
             out.tag("status", premise.status);

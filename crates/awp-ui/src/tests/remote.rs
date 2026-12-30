@@ -1,0 +1,408 @@
+use super::*;
+use crate::publish::visible_lines;
+
+fn change(name: &str) -> FileDiff {
+    let line = |kind, text: &str| DiffLine {
+        kind,
+        text: text.into(),
+    };
+    let mut lines = vec![line(DiffLineKind::Context, "same"); 20];
+    lines.insert(10, line(DiffLineKind::Removed, "before"));
+    lines.insert(11, line(DiffLineKind::Added, "after"));
+    FileDiff {
+        file: FileId::new(name),
+        display_path: name.into(),
+        lines,
+        added: 1,
+        removed: 1,
+    }
+}
+
+fn preview(source: &str, mode: PublishMode) -> PublishPreview {
+    PublishPreview {
+        source_id: SourceId::new(source),
+        target_label: source.into(),
+        mode,
+        changes: vec![change("a.yaml")],
+        warnings: Vec::new(),
+        blocked_reason: None,
+    }
+}
+
+fn opened(previews: Vec<PublishPreview>) -> PublishModalState {
+    let messages = previews
+        .iter()
+        .map(|preview| (preview.source_id.clone(), "Sharpen".to_owned()))
+        .collect();
+    PublishModalState {
+        open: true,
+        previews,
+        messages,
+        ..Default::default()
+    }
+}
+
+struct Modal {
+    stage: Stage,
+    state: PublishModalState,
+}
+
+impl Modal {
+    fn new(state: PublishModalState) -> Self {
+        Self {
+            stage: Stage::new(),
+            state,
+        }
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> (Option<PublishAction>, Vec<(String, Pos2)>) {
+        let state = &mut self.state;
+        self.stage
+            .painted(events, |ui, theme| publish_modal(ui.ctx(), state, theme))
+    }
+
+    fn texts(&mut self) -> Vec<(String, Pos2)> {
+        self.frame(Vec::new());
+        self.frame(Vec::new()).1
+    }
+
+    fn shows(&mut self, text: &str) -> bool {
+        self.texts().iter().any(|(shown, _)| shown.contains(text))
+    }
+
+    fn click(&mut self, label: &str) -> Option<PublishAction> {
+        let texts = self.texts();
+        let (_, pos) = texts.iter().find(|(shown, _)| shown.starts_with(label))?;
+        let state = &mut self.state;
+        self.stage
+            .click(*pos, 1, |ui, theme| publish_modal(ui.ctx(), state, theme))
+    }
+}
+
+#[test]
+fn a_blocked_preview_explains_itself_and_offers_no_confirmation() {
+    let mut blocked = preview("library", PublishMode::VaultCommit);
+    blocked.blocked_reason = Some(PublishBlockReason::ReadOnlyPath {
+        file: FileId::new("locked.md"),
+    });
+    let mut modal = Modal::new(opened(vec![blocked]));
+    let reason = format!(
+        tr_remote!(publish_blocked_fmt),
+        reason = format_args!(tr_remote!(publish_locked_fmt), file = "locked.md")
+    );
+    assert!(modal.shows(&reason));
+    assert!(modal.shows("+ after"));
+    assert!(!modal.shows(tr_remote!(confirm_vault)));
+    assert_eq!(modal.click(tr_remote!(cancel)), Some(PublishAction::Close));
+}
+
+#[test]
+fn a_confirmation_needs_a_message_and_names_the_shown_source() {
+    let mut modal = Modal::new(opened(vec![
+        preview("library", PublishMode::VaultCommit),
+        preview("market", PublishMode::GitPullRequest),
+    ]));
+    let library = SourceId::new("library");
+    let market = SourceId::new("market");
+    modal.state.messages.insert(library.clone(), " ".into());
+    assert_eq!(modal.click(tr_remote!(confirm_vault)), None);
+    modal
+        .state
+        .messages
+        .insert(library.clone(), "Library".into());
+    modal.state.messages.remove(&market);
+    assert_eq!(modal.click("market"), None);
+    assert_eq!(modal.state.selected_source, 1);
+    assert_eq!(modal.click(tr_remote!(confirm_pull_request)), None);
+    assert_eq!(modal.state.messages[&library], "Library");
+    modal.state.messages.insert(market, "Sharpen ".into());
+    assert_eq!(
+        modal.click(tr_remote!(confirm_pull_request)),
+        Some(PublishAction::Confirm {
+            source_id: SourceId::new("market"),
+            message: "Sharpen".into(),
+        })
+    );
+}
+
+#[test]
+fn a_running_publish_holds_the_window_and_its_result_moves_to_the_next_source() {
+    let mut modal = Modal::new(opened(vec![
+        preview("library", PublishMode::VaultCommit),
+        preview("market", PublishMode::GitPullRequest),
+    ]));
+    modal.state.publishing = true;
+    assert!(modal.shows(tr_remote!(publishing)));
+    assert!(!modal.shows(tr_remote!(confirm_vault)));
+    assert_eq!(modal.click(tr_remote!(cancel)), None);
+    let escape = Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    assert_eq!(modal.frame(vec![escape.clone()]).0, None);
+
+    let library = SourceId::new("library");
+    let market = SourceId::new("market");
+    modal.state.finish(&library, Err("refused".into()));
+    assert!(modal.shows("refused"));
+    modal.click("library");
+    assert!(modal.shows("refused"));
+    assert!(modal.shows(tr_remote!(confirm_vault)));
+    let done = PublishResult {
+        mode: PublishMode::VaultCommit,
+        commit: Some("abc123".into()),
+        pr_url: None,
+        branch: None,
+        files: Vec::new(),
+    };
+    modal.state.finish(&library, Ok(done.clone()));
+    assert!(modal.shows("abc123"));
+    assert!(modal.shows(&format!(tr_remote!(publish_done_fmt), target = "library")));
+    assert!(!modal.shows(tr_remote!(confirm_vault)));
+    assert!(modal.shows(tr_remote!(confirm_pull_request)));
+    assert_eq!(modal.state.offered(&library), None);
+    let left: Vec<_> = modal
+        .state
+        .previews
+        .iter()
+        .map(|p| p.source_id.as_str())
+        .collect();
+    assert_eq!((left, modal.state.selected_source), (vec!["market"], 0));
+    modal.state.finish(&market, Ok(done));
+    assert!(modal.shows("abc123"));
+    assert!(!modal.shows(tr_remote!(confirm_pull_request)));
+    assert!(!modal.shows(tr_remote!(publish_nothing)));
+    assert_eq!(modal.frame(vec![escape]).0, Some(PublishAction::Close));
+}
+
+#[test]
+fn a_preview_in_preparation_can_only_be_cancelled() {
+    let mut modal = Modal::new(PublishModalState {
+        open: true,
+        preparing: true,
+        ..Default::default()
+    });
+    assert!(modal.shows(tr_remote!(publish_preparing)));
+    assert!(!modal.shows(tr_remote!(publish_nothing)));
+    assert_eq!(modal.click(tr_remote!(cancel)), Some(PublishAction::Close));
+}
+
+#[test]
+fn every_warning_and_block_names_its_subject() {
+    let file = || FileId::new("a.yaml");
+    let source_id = SourceId::new("elsewhere");
+    let mut shown = preview("library", PublishMode::VaultCommit);
+    shown.warnings = vec![
+        PublishWarning::MissingRevision { file: file() },
+        PublishWarning::StaleCache { source_id },
+        PublishWarning::DetachedDraft { file: file() },
+        PublishWarning::CheckSkipped,
+    ];
+    let mut texts = Vec::new();
+    for reason in [
+        PublishBlockReason::ReadOnlyPath { file: file() },
+        PublishBlockReason::InvalidPath { file: file() },
+        PublishBlockReason::MissingRevision { file: file() },
+        PublishBlockReason::DetachedDraft { file: file() },
+        PublishBlockReason::NoChanges,
+    ] {
+        let text = labels::publish_block(&reason);
+        let names_file = !matches!(reason, PublishBlockReason::NoChanges);
+        assert_eq!(text.contains("a.yaml"), names_file, "{text}");
+        shown.blocked_reason = Some(reason);
+        let mut modal = Modal::new(opened(vec![shown.clone()]));
+        assert!(modal.shows(&text));
+        assert!(modal.shows("elsewhere"));
+        assert!(modal.shows(tr_remote!(publish_check_skipped)));
+        texts.push(text);
+    }
+    texts.extend(shown.warnings.iter().map(labels::publish_warning));
+    let count = texts.len();
+    texts.sort();
+    texts.dedup();
+    assert_eq!(texts.len(), count);
+}
+
+#[test]
+fn a_loadout_opens_its_nested_loadouts_and_lists_its_add_ons() {
+    let mut snapshot = federated();
+    let nested = snapshot.symbols[0].id.clone();
+    let base = LoadoutId::canonical(&module(), "Base");
+    snapshot.loadouts = vec![Loadout {
+        id: base.clone(),
+        symbol: "Base".into(),
+        module: module(),
+        use_principles: Vec::new(),
+        use_bundles: Vec::new(),
+        skills: Vec::new(),
+        nested_loadouts: vec![LoadoutId::canonical(&module(), "Reading")],
+        add_ons: vec!["notify".into()],
+        span: span(0, 0),
+    }];
+    let scope = LoadoutScope::Loadout(base);
+    let show = |ui: &mut Ui, theme: &Theme| loadout_panel(ui, &snapshot, &scope, None, theme);
+    press_all(
+        &show,
+        &[("Reading", Some(UiEvent::Select(nested))), ("notify", None)],
+    );
+}
+
+#[test]
+fn a_diff_keeps_only_the_lines_near_a_change() {
+    let lines = change("a").lines;
+    let shown = |lines: &[DiffLine]| {
+        let ranges = visible_lines(lines).into_iter();
+        ranges
+            .map(|range| (range.start, range.end))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&lines), [(7, 15)]);
+    assert_eq!(shown(&lines[..5]), []);
+    assert_eq!(shown(&lines[10..12]), [(0, 2)]);
+    let apart = [&lines[..], &lines[..]].concat();
+    assert_eq!(shown(&apart), [(7, 15), (29, 37)]);
+}
+
+#[test]
+fn a_locked_editor_shows_its_state_and_ignores_typing() {
+    let mut stage = Stage::new();
+    let mut text = String::from("name");
+    let options = EditorOptions {
+        kind: HighlightKind::Yaml,
+        read_only: true,
+    };
+    let mut show = |stage: &mut Stage, events, line| {
+        stage.painted(events, |ui, theme| {
+            awp_editor_for(ui, "locked", &mut text, &[], line, options, theme)
+        })
+    };
+    show(&mut stage, Vec::new(), Some(1));
+    let (_, texts) = show(&mut stage, Vec::new(), None);
+    assert!(
+        texts
+            .iter()
+            .any(|(shown, _)| shown == tr_remote!(read_only))
+    );
+    for event in [
+        Event::Text("x".into()),
+        Event::Paste("y".into()),
+        Event::Cut,
+    ] {
+        let (output, _) = show(&mut stage, vec![event], None);
+        assert!(!output.changed);
+        assert!(output.cursor_byte.is_some());
+    }
+    assert_eq!(text, "name");
+}
+
+fn federated() -> WorkspaceSnapshot {
+    let at = |file: &str| Span {
+        file: FileId::new(file),
+        ..span(0, 0)
+    };
+    let document = |file: &str, kind| RuleDocument {
+        id: FileId::new(file),
+        title: file.into(),
+        scope: Scope::Global,
+        kind,
+        relative_path: file.into(),
+        token_count: 1,
+    };
+    let project = ProjectId::canonical(&module(), "alpha");
+    let adviser = AdviserId::canonical(&module(), "planner");
+    let loadout = LoadoutId::canonical(&module(), "Reading");
+    WorkspaceSnapshot {
+        documents: vec![
+            document("main.md", DocumentKind::WorkflowDoc),
+            document("names/daily.yaml", DocumentKind::WorkflowDoc),
+            document("SOUL.md", DocumentKind::Soul),
+        ],
+        symbols: vec![SymbolInfo {
+            id: loadout.clone().into(),
+            symbol: "Reading".into(),
+            module: module(),
+            kind: SymbolKind::Loadout,
+            scope: Scope::Global,
+            summary: String::new(),
+            span: at("list.json"),
+        }],
+        projects: vec![Project {
+            scope: Scope::Project(project.clone()),
+            id: project,
+            slug: "alpha".into(),
+            name: "Alpha".into(),
+            dispatcher: Some("route.md".into()),
+            bound_profiles: vec!["steady".into()],
+            bound_loadouts: vec![loadout.clone(), LoadoutId::canonical(&module(), "lost")],
+            workflow_files: vec![FileId::new("main.md")],
+            has_tenets: true,
+            has_glossary: false,
+            has_guards: false,
+            has_budgets: true,
+            span: at("absent.json"),
+        }],
+        advisers: vec![Adviser {
+            scope: Scope::Adviser(adviser.clone()),
+            id: adviser,
+            slug: "planner".into(),
+            name: "Planner".into(),
+            description: String::new(),
+            remit: "days".into(),
+            soul_file: Some(FileId::new("SOUL.md")),
+            loadouts: vec![loadout],
+            skills: Vec::new(),
+            workflows: vec!["daily".into(), "yearly".into()],
+            watches: Vec::new(),
+            adapters: vec!["chat".into()],
+            span: at("absent.json"),
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn cards_link_to_every_known_part_and_name_the_missing_ones() {
+    let snapshot = federated();
+    let open = |file: &str| Some(UiEvent::OpenDocument(FileId::new(file)));
+    let reading = Some(UiEvent::Select(entity(snapshot.symbols[0].id.clone())));
+    let lost = format!(tr_remote!(not_found_fmt), name = "lost");
+    let project =
+        |ui: &mut Ui, theme: &Theme| project_card(ui, &snapshot.projects[0], &snapshot, theme);
+    let adviser =
+        |ui: &mut Ui, theme: &Theme| adviser_card(ui, &snapshot.advisers[0], &snapshot, theme);
+    let chosen = Some(UiEvent::Select(snapshot.projects[0].id.clone().into()));
+    press_all(
+        &project,
+        &[
+            ("Alpha", chosen),
+            ("Reading", reading.clone()),
+            ("main.md", open("main.md")),
+            (&lost, None),
+        ],
+    );
+    press_all(
+        &adviser,
+        &[
+            ("SOUL.md", None),
+            ("Reading", reading),
+            ("names/daily.yaml", open("names/daily.yaml")),
+            ("yearly", None),
+        ],
+    );
+}
+
+fn press_all(
+    show: &dyn Fn(&mut Ui, &Theme) -> Option<UiEvent>,
+    expected: &[(&str, Option<UiEvent>)],
+) {
+    for (label, event) in expected {
+        let mut stage = Stage::new();
+        let (_, texts) = stage.painted(Vec::new(), show);
+        let found = texts.iter().find(|(shown, _)| shown == label);
+        let (_, pos) = found.unwrap_or_else(|| panic!("{label} {texts:?}"));
+        assert_eq!(&stage.click(*pos, 1, show), event, "{label}");
+    }
+}

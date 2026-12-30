@@ -1,4 +1,4 @@
-use crate::{safe_path::SafeRelPath, vault};
+use crate::{ingest, safe_path::SafeRelPath, vault};
 use anyhow::{Context, Result, bail};
 use awp_core::*;
 use awp_lang::AttachmentResolver;
@@ -24,27 +24,42 @@ pub fn load_workspace(options: &LoadOptions) -> Result<WorkspaceSnapshot> {
     if let Some(vault) = &options.vault {
         files.extend(read_files(&directory(vault)?, "vault/", vault::is_record)?);
     }
-    Ok(build(Some(utf8(&root)?.to_owned()), files))
+    Ok(build(WorkspaceSnapshot {
+        root_path: Some(utf8(&root)?.to_owned()),
+        files,
+        ..WorkspaceSnapshot::default()
+    }))
 }
 
 pub fn reanalyze(snapshot: &WorkspaceSnapshot) -> WorkspaceSnapshot {
-    build(snapshot.root_path.clone(), snapshot.files.clone())
+    rebuild(snapshot, snapshot.files.clone())
 }
 
-pub(crate) fn build(root_path: Option<String>, files: Vec<SourceFile>) -> WorkspaceSnapshot {
-    let attachments = DiskAttachments {
-        root: root_path
-            .as_deref()
-            .and_then(|root| fs::canonicalize(root).ok()),
-    };
-    let mut seed = WorkspaceSnapshot {
-        root_path,
+pub(crate) fn rebuild(snapshot: &WorkspaceSnapshot, files: Vec<SourceFile>) -> WorkspaceSnapshot {
+    build(WorkspaceSnapshot {
+        root_path: snapshot.root_path.clone(),
         files,
+        documents: snapshot.documents.clone(),
+        projects: snapshot.projects.clone(),
+        loadouts: snapshot
+            .loadouts
+            .iter()
+            .filter(|loadout| is_imported(&loadout.span.file))
+            .cloned()
+            .collect(),
+        remote_sources: snapshot.remote_sources.clone(),
         ..WorkspaceSnapshot::default()
+    })
+}
+
+pub(crate) fn build(mut seed: WorkspaceSnapshot) -> WorkspaceSnapshot {
+    let attachments = DiskAttachments {
+        root: seed.root_path.clone(),
     };
     vault::import(&mut seed);
+    ingest::import(&mut seed);
     let mut snapshot = awp_lang::analyze(seed, &attachments);
-    vault::soften_ungrounded(&mut snapshot);
+    ingest::settle(&mut snapshot);
     snapshot
 }
 
@@ -56,7 +71,19 @@ pub(crate) fn is_imported(file: &FileId) -> bool {
     !is_awp(Path::new(file.as_str()))
 }
 
-fn directory(path: &Path) -> Result<PathBuf> {
+pub(crate) fn is_compiled(snapshot: &WorkspaceSnapshot, compiled: &CompiledSkill) -> bool {
+    let is_declared = |span: &Span| !is_imported(&span.file);
+    snapshot
+        .skill(&compiled.skill_id)
+        .is_some_and(|skill| is_declared(&skill.span))
+        || compiled
+            .loadout_id
+            .as_ref()
+            .and_then(|id| snapshot.loadout(id))
+            .is_some_and(|loadout| is_declared(&loadout.span))
+}
+
+pub(crate) fn directory(path: &Path) -> Result<PathBuf> {
     let canonical =
         fs::canonicalize(path).with_context(|| format!("Cannot open {}", path.display()))?;
     if !canonical.is_dir() {
@@ -65,32 +92,35 @@ fn directory(path: &Path) -> Result<PathBuf> {
     Ok(canonical)
 }
 
-fn utf8(path: &Path) -> Result<&str> {
+pub(crate) fn utf8(path: &Path) -> Result<&str> {
     path.to_str()
         .with_context(|| format!("{} is not a UTF-8 path", path.display()))
 }
 
 fn read_files(root: &Path, prefix: &str, include: fn(&Path) -> bool) -> Result<Vec<SourceFile>> {
     let mut files = Vec::new();
-    for entry in WalkDir::new(root)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_entry(visited)
-    {
+    for entry in walk(root) {
         let entry = entry?;
         let relative = entry.path().strip_prefix(root)?;
         if !entry.file_type().is_file() || !include(relative) {
             continue;
         }
         let path = utf8(entry.path())?;
-        files.push(SourceFile {
-            id: FileId::try_from(format!("{prefix}{}", posix(relative)?))?,
-            path: path.to_owned(),
-            content: fs::read_to_string(path).with_context(|| format!("Cannot read {path}"))?,
-            version: 1,
-        });
+        files.push(SourceFile::local(
+            FileId::try_from(format!("{prefix}{}", posix(relative)?))?,
+            path,
+            fs::read_to_string(path).with_context(|| format!("Cannot read {path}"))?,
+            1,
+        ));
     }
     Ok(files)
+}
+
+pub(crate) fn walk(root: &Path) -> impl Iterator<Item = walkdir::Result<DirEntry>> {
+    WalkDir::new(root)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(visited)
 }
 
 fn visited(entry: &DirEntry) -> bool {
@@ -110,27 +140,37 @@ pub(crate) fn posix(relative: &Path) -> Result<String> {
 }
 
 struct DiskAttachments {
-    root: Option<PathBuf>,
+    root: Option<String>,
 }
 
 impl AttachmentResolver for DiskAttachments {
     fn resolve(&self, owner: &SourceFile, path: &str) -> Option<String> {
         let path = SafeRelPath::companion(path).ok()?;
-        read_companion(self.root.as_deref()?, owner, &path).map(|bytes| digest(&bytes))
+        read_companion(self.root.as_deref(), owner, &path).map(|bytes| digest(&bytes))
     }
 }
 
 pub(crate) fn read_companion(
-    root: &Path,
+    workspace: Option<&str>,
     owner: &SourceFile,
     path: &SafeRelPath,
 ) -> Option<Vec<u8>> {
+    let root = &fs::canonicalize(owner_root(workspace, owner)?).ok()?;
     Path::new(&owner.path)
         .parent()
         .into_iter()
-        .chain([root])
+        .chain([root.as_path()])
         .find_map(|base| locate(root, base, path))
         .and_then(|file| fs::read(file).ok())
+}
+
+fn owner_root<'a>(workspace: Option<&'a str>, owner: &'a SourceFile) -> Option<&'a str> {
+    workspace
+        .filter(|root| Path::new(&owner.path).starts_with(root))
+        .or_else(|| {
+            let (_, relative) = owner.id.as_str().split_once('/')?;
+            owner.path.strip_suffix(relative)
+        })
 }
 
 pub(crate) fn digest(bytes: &[u8]) -> String {

@@ -1,0 +1,224 @@
+use super::{
+    catalog::Catalog,
+    read,
+    shelf::{Shelf, members, members_of},
+};
+use crate::{layout::LOADOUT_MANIFEST, position::span, safe_path::SKILL};
+use awp_core::*;
+use serde_yaml_ng::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) struct Composer<'a> {
+    pub catalog: &'a Catalog<'a>,
+    pub manifests: &'a BTreeMap<LoadoutId, &'a SourceFile>,
+    pub skills: &'a [Skill],
+}
+
+#[derive(Default)]
+pub(super) struct Composed {
+    pub references: Vec<SymbolReference>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+struct Parts {
+    nested: Vec<LoadoutId>,
+    add_ons: Vec<String>,
+    skills: Vec<SkillId>,
+}
+
+pub(super) fn manifest<'a>(files: &[&'a SourceFile]) -> Option<&'a SourceFile> {
+    files.iter().copied().find(|file| {
+        let folder = file.id.as_str().strip_suffix(LOADOUT_MANIFEST);
+        folder.is_some_and(|folder| folder.ends_with('/'))
+    })
+}
+
+impl<'a> Composer<'a> {
+    pub fn compose(&self, loadouts: &mut [Loadout]) -> Composed {
+        let mut shelf = Shelf::new(loadouts);
+        let parts: Vec<_> = loadouts
+            .iter()
+            .map(|loadout| self.parts(loadout, &mut shelf))
+            .collect();
+        let mut composed = Composed {
+            references: shelf.references,
+            diagnostics: shelf.diagnostics,
+        };
+        for (loadout, parts) in loadouts.iter_mut().zip(parts) {
+            let Some(parts) = parts else {
+                continue;
+            };
+            loadout.nested_loadouts = parts.nested;
+            loadout.add_ons = parts.add_ons;
+            for id in parts.skills {
+                if !loadout.skills.contains(&id) {
+                    loadout.skills.push(id);
+                }
+            }
+        }
+        composed.diagnostics.extend(self.cycles(loadouts));
+        composed
+    }
+
+    fn parts(&self, loadout: &Loadout, shelf: &mut Shelf<'_>) -> Option<Parts> {
+        let source = self.manifests.get(&loadout.id)?;
+        let value = read::json(source, &mut shelf.diagnostics)?;
+        let about = value.get("loadout").unwrap_or(&value);
+        let from = members_start(source);
+        let mut add_ons: Vec<String> = Vec::new();
+        for add_on in members_of(about, "addOn") {
+            if !add_ons.iter().any(|known| known == add_on) {
+                add_ons.push(add_on.to_owned());
+            }
+        }
+        Some(Parts {
+            nested: shelf.bind(source, &loadout.module, from, &members(about)),
+            skills: add_ons
+                .iter()
+                .filter_map(|add_on| self.mount(loadout, source, add_on, shelf))
+                .collect(),
+            add_ons,
+        })
+    }
+
+    fn mount(
+        &self,
+        loadout: &Loadout,
+        source: &SourceFile,
+        add_on: &str,
+        shelf: &mut Shelf<'_>,
+    ) -> Option<SkillId> {
+        let name = add_on.strip_prefix("skill:")?;
+        let mut range = read::quoted(&source.content, members_start(source), add_on)?;
+        range.start += add_on.len() - name.len();
+        match self.find(loadout, add_on, name)[..] {
+            [] => None,
+            [skill] => {
+                shelf.references.push(SymbolReference {
+                    symbol_id: skill.id.clone().into(),
+                    span: span(source, range),
+                });
+                Some(skill.id.clone())
+            }
+            ref several => {
+                let ids = several.iter().map(|skill| &skill.id);
+                let diagnostic = read::ambiguous(source, range, name, ids);
+                shelf.diagnostics.push(diagnostic);
+                None
+            }
+        }
+    }
+
+    fn find(&self, loadout: &Loadout, add_on: &str, name: &str) -> Vec<&'a Skill> {
+        let shared: BTreeMap<_, _> = self
+            .skills
+            .iter()
+            .filter(|skill| skill.module.as_str().contains(".loadouts."))
+            .map(|skill| (&skill.id, skill))
+            .collect();
+        let index = self.catalog.index(&loadout.module);
+        let asset = index.and_then(|(_, index)| asset(index, add_on, name));
+        let names: BTreeSet<_> = asset
+            .into_iter()
+            .flat_map(|asset| ["installName", "name"].map(|key| read::text(asset, &[key])))
+            .flatten()
+            .chain([name])
+            .map(kebab_slug)
+            .collect();
+        let named: Vec<_> = shared
+            .values()
+            .copied()
+            .filter(|skill| {
+                skill.id.as_str() == name
+                    || names.contains(&kebab_slug(&skill.symbol))
+                    || names.contains(&kebab_slug(read::folder_name(&skill.span.file)))
+            })
+            .collect();
+        let is_own = |skill: &Skill| loadout.skills.contains(&skill.id);
+        if !named.iter().any(|skill| is_own(skill))
+            && let Some(file) = index.zip(asset).and_then(|((root, _), asset)| {
+                let place = asset.get("source")?;
+                let is_here = read::text(place, &["type"]) != Some("repository");
+                let path = read::text(place, &["path"]).filter(|_| is_here)?;
+                Some(format!("{root}{}/{SKILL}", path.trim_end_matches('/')))
+            })
+            && let Some(placed) = shared
+                .values()
+                .find(|skill| skill.span.file.as_str() == file)
+        {
+            return vec![placed];
+        }
+        let near = read::narrow(named, |skill| {
+            read::source_of(&skill.module) == loadout.module.as_str()
+        });
+        let own = read::narrow(near, is_own);
+        read::narrow(own, |skill| skill.symbol == name)
+    }
+
+    fn cycles(&self, loadouts: &[Loadout]) -> Vec<Diagnostic> {
+        let places: BTreeMap<_, _> = loadouts
+            .iter()
+            .enumerate()
+            .map(|(index, loadout)| (&loadout.id, index))
+            .collect();
+        let mut settled = BTreeSet::new();
+        let mut diagnostics = Vec::new();
+        for root in 0..loadouts.len() {
+            let mut trail = Vec::new();
+            if !settled.contains(&root) {
+                trail.push((root, 0));
+            }
+            while let Some((node, next)) = trail.last_mut() {
+                let node = *node;
+                let nested = loadouts[node].nested_loadouts.get(*next);
+                *next += 1;
+                let Some(id) = nested else {
+                    settled.insert(node);
+                    trail.pop();
+                    continue;
+                };
+                let Some(&child) = places.get(id) else {
+                    continue;
+                };
+                if let Some(start) = trail.iter().position(|(open, _)| *open == child) {
+                    let path = trail[start..].iter().map(|(index, _)| *index);
+                    let path = path.chain([child]).map(|index| &loadouts[index]);
+                    diagnostics.extend(self.cycle(path.collect()));
+                } else if !settled.contains(&child) {
+                    trail.push((child, 0));
+                }
+            }
+        }
+        diagnostics
+    }
+
+    fn cycle(&self, path: Vec<&Loadout>) -> Option<Diagnostic> {
+        let [.., last, first] = path[..] else {
+            return None;
+        };
+        let source = self.manifests.get(&last.id)?;
+        let range = read::quoted(&source.content, members_start(source), &first.symbol);
+        let symbols = path.iter().map(|loadout| loadout.symbol.clone()).collect();
+        let code = DiagnosticCode::CycleDetected { symbols };
+        Some(read::warning(source, range.unwrap_or_default(), code))
+    }
+}
+
+fn members_start(source: &SourceFile) -> usize {
+    read::quoted(&source.content, 0, "members").map_or(0, |range| range.start)
+}
+
+fn asset<'v>(index: &'v Value, add_on: &str, name: &str) -> Option<&'v Value> {
+    let assets = read::items(index, "assets");
+    let by_id = |asset: &&Value| read::text(asset, &["id"]) == Some(add_on);
+    let by_name = |asset: &&Value| {
+        read::text(asset, &["kind"]).is_none_or(|kind| kind == "skill")
+            && ["id", "installName", "name"]
+                .iter()
+                .any(|key| read::text(asset, &[key]) == Some(name))
+    };
+    assets
+        .iter()
+        .find(by_id)
+        .or_else(|| assets.iter().find(by_name))
+}

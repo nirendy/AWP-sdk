@@ -11,6 +11,7 @@ workspace = true
 awp-core.workspace = true
 awp-lang.workspace = true
 awp-workspace.workspace = true
+awp-remote.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

@@ -1,52 +1,21 @@
-use crate::session::{CompileProblem, Compiled, SaveProblem, Session};
-use awp_core::{FileId, SymbolKind, WorkspaceSnapshot};
-use awp_ui::{IconKind, ThemeKind, UiEvent, tr};
-use awp_workspace::LoadOptions;
-use std::{
-    fs,
-    io::ErrorKind,
-    path::{Path, PathBuf},
-    sync::mpsc::{Receiver, TryRecvError, channel},
+use crate::{
+    loading::{Loaded, Problem, load},
+    scope::ScopeFilter,
+    session::{CompileProblem, Compiled, PendingProposal, SaveReport, Session},
+    task::{Stopped, Task},
 };
+use awp_core::{DocumentKind, FileId, RuleDocument, Scope, SymbolKind};
+use awp_ui::{IconKind, PublishAction, PublishModalState, ThemeKind, UiEvent, tr, tr_remote};
+use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Problem {
-    Missing(PathBuf),
-    NotDirectory(PathBuf),
-    Unreadable(PathBuf),
-    Failed(String),
-}
+mod remote;
 
-impl Problem {
-    pub fn text(&self) -> String {
-        match self {
-            Self::Missing(path) => format!(tr!(workspace_missing_fmt), path = path.display()),
-            Self::NotDirectory(path) => format!(tr!(workspace_not_dir_fmt), path = path.display()),
-            Self::Unreadable(path) => format!(tr!(workspace_io_fmt), path = path.display()),
-            Self::Failed(detail) => format!(tr!(workspace_load_failed_fmt), detail = detail),
-        }
-    }
-}
-
-pub fn load(root: &Path) -> Result<WorkspaceSnapshot, Problem> {
-    let metadata = fs::metadata(root).map_err(|error| match error.kind() {
-        ErrorKind::NotFound => Problem::Missing(root.to_owned()),
-        ErrorKind::NotADirectory => Problem::NotDirectory(root.to_owned()),
-        _ => Problem::Unreadable(root.to_owned()),
-    })?;
-    if !metadata.is_dir() {
-        return Err(Problem::NotDirectory(root.to_owned()));
-    }
-    awp_workspace::load_workspace(&LoadOptions {
-        root: root.to_owned(),
-        vault: None,
-    })
-    .map_err(|error| Problem::Failed(format!("{error:#}")))
-}
+use remote::{Preparing, Publishing, Syncing};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Leave {
     Open(PathBuf),
+    Discard(FileId),
     Close,
 }
 
@@ -61,6 +30,11 @@ pub enum Notice {
     CompileFailed(String),
     OpenFailed(Problem),
     SettingsFailed(String),
+    SyncFailed(String),
+    Diverged(Vec<FileId>),
+    Detached(Vec<FileId>),
+    PreviewFailed(String),
+    PublishRunning,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,13 +71,28 @@ impl Notice {
             Self::CompileFailed(detail) => format!(tr!(compile_failed_fmt), detail = detail),
             Self::OpenFailed(problem) => problem.text(),
             Self::SettingsFailed(detail) => format!(tr!(settings_failed_fmt), detail = detail),
+            Self::SyncFailed(detail) => format!(tr_remote!(sync_failed_fmt), detail = detail),
+            Self::Diverged(files) => {
+                format!(tr_remote!(sync_conflict_fmt), paths = listed(files))
+            }
+            Self::Detached(files) => {
+                format!(tr_remote!(draft_detached_fmt), file = listed(files))
+            }
+            Self::PreviewFailed(detail) => {
+                format!(tr_remote!(publish_preview_failed_fmt), detail = detail)
+            }
+            Self::PublishRunning => tr_remote!(publish_running).to_owned(),
         }
     }
 
     pub fn tone(&self) -> Tone {
         match self {
             Self::Saved(_) | Self::Compiled(_) => Tone::Done,
-            Self::Conflict(_) | Self::Unsaved(..) => Tone::Question,
+            Self::Conflict(_)
+            | Self::Unsaved(..)
+            | Self::Diverged(_)
+            | Self::Detached(_)
+            | Self::PublishRunning => Tone::Question,
             _ => Tone::Failure,
         }
     }
@@ -119,6 +108,9 @@ impl Notice {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Section {
+    Global,
+    Projects,
+    Advisers,
     #[default]
     Skills,
     Workflows,
@@ -130,18 +122,24 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
+        Self::Global,
+        Self::Projects,
+        Self::Advisers,
+        Self::Loadouts,
         Self::Skills,
         Self::Workflows,
         Self::Tenets,
         Self::Glossary,
         Self::Guards,
-        Self::Loadouts,
         Self::Overlays,
     ];
 
     pub fn kinds(self) -> &'static [(SymbolKind, &'static str)] {
         match self {
+            Self::Global => &[],
+            Self::Projects => &[(SymbolKind::Project, tr_remote!(scope_projects))],
+            Self::Advisers => &[(SymbolKind::Adviser, tr_remote!(scope_advisers))],
             Self::Skills => &[(SymbolKind::Skill, tr!(skills))],
             Self::Workflows => &[(SymbolKind::Workflow, tr!(workflows))],
             Self::Tenets => &[
@@ -166,8 +164,33 @@ impl Section {
             .find(|section| section.kinds().iter().any(|(owned, _)| *owned == kind))
     }
 
+    pub fn owning(scope: &Scope) -> Option<Self> {
+        match scope {
+            Scope::Workspace => None,
+            Scope::Global => Some(Self::Global),
+            Scope::Project(_) => Some(Self::Projects),
+            Scope::Adviser(_) => Some(Self::Advisers),
+            Scope::Loadout(_) => Some(Self::Loadouts),
+        }
+    }
+
+    pub fn is_scope(self) -> bool {
+        matches!(self, Self::Global | Self::Projects | Self::Advisers)
+    }
+
+    pub fn lists(self, document: &RuleDocument) -> bool {
+        match self {
+            Self::Global => document.scope == Scope::Global,
+            Self::Workflows => document.kind == DocumentKind::WorkflowDoc,
+            Self::Guards => document.kind == DocumentKind::Budget,
+            Self::Overlays => document.kind == DocumentKind::PatchSeries,
+            _ => false,
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
+            Self::Global => tr_remote!(global_items),
             Self::Tenets => tr!(tenets),
             Self::Loadouts => tr!(loadouts_profiles),
             _ => self.kinds()[0].1,
@@ -176,6 +199,7 @@ impl Section {
 
     pub fn icon(self) -> IconKind {
         match self {
+            Self::Global => IconKind::Globe,
             Self::Tenets => IconKind::Lineage,
             _ => IconKind::for_symbol(self.kinds()[0].0),
         }
@@ -237,12 +261,17 @@ pub enum Action {
     ClearSelection,
     Confirm,
     Dismiss,
+    Refresh,
+    Scope(ScopeFilter),
+    Publish(PublishAction),
+    DropProposal(PendingProposal),
+    AskDiscard(FileId),
     Ui(UiEvent),
 }
 
 struct Opening {
     path: PathBuf,
-    result: Receiver<Result<WorkspaceSnapshot, Problem>>,
+    task: Task<Result<Loaded, Problem>>,
 }
 
 #[derive(Default)]
@@ -252,12 +281,17 @@ pub struct Studio {
     pub path_input: String,
     pub notice: Option<Notice>,
     pub section: Section,
+    pub filter: ScopeFilter,
+    pub publish: PublishModalState,
     pub tab: CenterTab,
     pub split_compiled: bool,
     pub dock: DockTab,
     pub dock_open: bool,
     pub closing: bool,
     opening: Option<Opening>,
+    syncing: Option<Syncing>,
+    preparing: Option<Preparing>,
+    publishing: Option<Publishing>,
 }
 
 impl Studio {
@@ -281,41 +315,54 @@ impl Studio {
     }
 
     fn open(&mut self, path: PathBuf, ctx: &egui::Context) {
-        let (sender, result) = channel();
-        let ctx = ctx.clone();
         let root = path.clone();
-        std::thread::spawn(move || {
-            if sender.send(load(&root)).is_ok() {
-                ctx.request_repaint();
-            }
-        });
+        let task = Task::spawn(ctx, move || load(&root));
         self.path_input = path.display().to_string();
         self.notice = None;
-        self.opening = Some(Opening { path, result });
+        self.opening = Some(Opening { path, task });
     }
 
-    pub fn poll(&mut self) -> Option<PathBuf> {
-        let opening = self.opening.as_ref()?;
-        let result = match opening.result.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => Err(Problem::Unreadable(opening.path.clone())),
-        };
+    pub fn poll(&mut self, ctx: &egui::Context) -> Option<PathBuf> {
+        if let Some(session) = &mut self.session {
+            session.poll_analysis(ctx);
+        }
+        self.poll_preview();
+        self.poll_publish(ctx);
+        self.poll_sync(ctx);
+        let opening = self
+            .opening
+            .as_ref()
+            .filter(|_| self.publishing.is_none())?;
+        let result = opening.task.poll()?;
+        let result = result
+            .unwrap_or_else(|Stopped| Err(Problem::Failed(tr_remote!(worker_stopped).to_owned())));
         self.opening = None;
-        self.finish_opening(result)
+        let opened = self.finish_opening(result);
+        if opened.is_some() {
+            self.refresh(ctx);
+        }
+        opened
     }
 
-    pub fn finish_opening(
-        &mut self,
-        result: Result<WorkspaceSnapshot, Problem>,
-    ) -> Option<PathBuf> {
+    pub fn finish_opening(&mut self, result: Result<Loaded, Problem>) -> Option<PathBuf> {
         match result {
-            Ok(snapshot) => {
-                let root = snapshot.root_path.clone().unwrap_or_default();
-                self.session = Some(Session::resuming(snapshot, self.session.take()));
+            Ok(loaded) => {
+                let location = loaded.location.clone();
+                let is_new = self
+                    .session
+                    .as_ref()
+                    .is_none_or(|session| session.location() != location);
+                self.session = Some(Session::resuming(loaded, self.session.take()));
                 self.problem = None;
-                self.path_input.clone_from(&root);
-                Some(root.into())
+                self.syncing = None;
+                self.preparing = None;
+                self.publish = PublishModalState::default();
+                self.path_input = location.display().to_string();
+                if is_new {
+                    self.filter = ScopeFilter::All;
+                    self.land();
+                }
+                Some(location)
             }
             Err(problem) => {
                 if self.session.is_some() {
@@ -328,7 +375,20 @@ impl Studio {
         }
     }
 
+    fn land(&mut self) {
+        let snapshot = self.session.as_ref().map(|session| &session.snapshot);
+        if snapshot.is_some_and(|all| !all.projects.is_empty()) {
+            self.section = Section::Projects;
+        } else if self.section.is_scope() {
+            self.section = Section::default();
+        }
+    }
+
     pub fn request_close(&mut self) -> bool {
+        if self.publishing.is_some() && self.notice != Some(Notice::PublishRunning) {
+            self.notice = Some(Notice::PublishRunning);
+            return false;
+        }
         let unsaved = self.unsaved();
         if unsaved.is_empty() {
             self.closing = true;
@@ -342,12 +402,13 @@ impl Studio {
         match self.notice.take() {
             Some(Notice::Conflict(files)) => self.save(files, true),
             Some(Notice::Unsaved(Leave::Open(path), _)) => self.open(path, ctx),
+            Some(Notice::Unsaved(Leave::Discard(file), _)) => self.discard(&file, ctx),
             Some(Notice::Unsaved(Leave::Close, _)) => self.closing = true,
             other => self.notice = other,
         }
     }
 
-    pub fn save_active(&mut self) {
+    pub fn save_active(&mut self, ctx: &egui::Context) {
         let active = self
             .session
             .as_ref()
@@ -358,26 +419,47 @@ impl Studio {
             .into_iter()
             .filter(|id| Some(id) == active.as_ref())
             .collect();
-        self.save(files, false);
+        self.store(files, ctx);
     }
 
-    pub fn save_all(&mut self) {
-        self.save(self.unsaved(), false);
+    pub fn save_all(&mut self, ctx: &egui::Context) {
+        self.store(self.unsaved(), ctx);
+    }
+
+    fn store(&mut self, files: Vec<FileId>, ctx: &egui::Context) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let is_remote = |id: &FileId| {
+            let source = session.snapshot.file(id);
+            source.is_some_and(|file| !file.origin.is_local())
+        };
+        let (remote, local): (Vec<_>, Vec<_>) = files.into_iter().partition(is_remote);
+        self.save(local, false);
+        self.preview(&remote, ctx);
     }
 
     fn save(&mut self, files: Vec<FileId>, overwrite: bool) {
         let Some(session) = self.session.as_mut().filter(|_| !files.is_empty()) else {
             return;
         };
-        self.notice = Some(match session.save(&files, overwrite) {
-            Ok(()) => Notice::Saved(files),
-            Err(SaveProblem::Conflict(files)) => Notice::Conflict(files),
-            Err(SaveProblem::Failed(detail)) => Notice::SaveFailed(detail),
+        let SaveReport {
+            saved,
+            conflicts,
+            failure,
+        } = session.save(&files, overwrite);
+        if let Some(syncing) = self.syncing.as_mut().filter(|_| !saved.is_empty()) {
+            syncing.is_stale = true;
+        }
+        self.notice = Some(match failure {
+            _ if !conflicts.is_empty() => Notice::Conflict(conflicts),
+            Some(detail) => Notice::SaveFailed(detail),
+            None => Notice::Saved(saved),
         });
     }
 
     pub fn compile(&mut self) {
-        let Some(session) = &self.session else {
+        let Some(session) = &mut self.session else {
             return;
         };
         self.notice = Some(match session.compile() {
@@ -397,8 +479,31 @@ impl Studio {
         };
         match event {
             UiEvent::Select(id) => {
-                self.section = Section::holding(id.kind()).unwrap_or(self.section);
+                let symbol = session.snapshot.symbol(&id);
+                let is_listed = symbol
+                    .is_some_and(|symbol| Section::owning(&symbol.scope) == Some(self.section));
+                if !is_listed {
+                    self.section = Section::holding(id.kind()).unwrap_or(self.section);
+                }
+                if symbol.is_some_and(|symbol| !self.filter.holds_symbol(symbol)) {
+                    self.filter = ScopeFilter::All;
+                }
                 session.select(id);
+            }
+            UiEvent::OpenDocument(id) => {
+                let Some(document) = session.snapshot.document(&id) else {
+                    return;
+                };
+                if !self.section.lists(document) {
+                    self.section = Section::owning(&document.scope).unwrap_or(self.section);
+                }
+                if !self.filter.holds(&document.scope) {
+                    self.filter = ScopeFilter::All;
+                }
+                if self.tab == CenterTab::Compiled {
+                    self.tab = CenterTab::Visual;
+                }
+                session.open_document(id);
             }
             UiEvent::Reveal(span) => {
                 session.reveal(&span);

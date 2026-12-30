@@ -1,10 +1,10 @@
 use crate::settings::Settings;
-use crate::state::{Action, Notice, Studio};
+use crate::state::{Action, Leave, Notice, Studio};
 use crate::views;
 use awp_ui::{
     IconKind, PaletteEntry, PaletteState, Theme, ThemeKind, UiEvent, apply_theme,
-    command_palette_modal, configure_fonts, empty_state, paint_backdrop, symbol_entries, tr,
-    with_alpha,
+    command_palette_modal, configure_fonts, document_entries, empty_state, paint_backdrop,
+    publish_modal, symbol_entries, tr, tr_remote, with_alpha,
 };
 use egui::{Frame, Key, Margin, Modifiers, Panel, Stroke, Ui, ViewportCommand};
 use std::path::PathBuf;
@@ -39,14 +39,17 @@ impl StudioApp {
 
     pub fn show(&mut self, root: &mut Ui) {
         let ctx = root.ctx().clone();
-        if let Some(workspace) = self.studio.poll() {
+        if let Some(workspace) = self.studio.poll(&ctx) {
             self.settings.workspace = Some(workspace);
             self.save_settings();
         }
         if ctx.input(|input| input.viewport().close_requested()) && !self.studio.request_close() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
-        let mut actions = shortcuts(&ctx);
+        let mut actions = Vec::new();
+        if !self.studio.publish.open {
+            actions.extend(shortcuts(&ctx));
+        }
         paint_backdrop(
             &ctx.layer_painter(egui::LayerId::background()),
             ctx.viewport_rect(),
@@ -62,6 +65,8 @@ impl StudioApp {
                 &self.theme,
             ));
         }
+        let publish = publish_modal(&ctx, &mut self.studio.publish, &self.theme);
+        actions.extend(publish.map(Action::Publish));
         if !actions.is_empty() {
             ctx.request_repaint();
         }
@@ -106,7 +111,8 @@ impl StudioApp {
                 .size_range(180.0..=320.0)
                 .frame(bar(Margin::same(9)))
                 .show(root, |ui| {
-                    views::explorer(ui, session, studio.section, &theme, actions);
+                    let scope = (studio.section, studio.filter);
+                    views::explorer(ui, session, scope, &theme, actions);
                 });
         }
         let dock = if studio.dock_open {
@@ -127,8 +133,8 @@ impl StudioApp {
     pub fn run(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::Open(path) => self.studio.request_open(path, ctx),
-            Action::Save => self.studio.save_active(),
-            Action::SaveAll => self.studio.save_all(),
+            Action::Save => self.studio.save_active(ctx),
+            Action::SaveAll => self.studio.save_all(ctx),
             Action::Compile => self.studio.compile(),
             Action::Theme(kind) => {
                 self.theme = apply_theme(ctx, kind);
@@ -152,6 +158,18 @@ impl StudioApp {
                 }
             }
             Action::Dismiss => self.studio.notice = None,
+            Action::Refresh => self.studio.refresh(ctx),
+            Action::Scope(filter) => self.studio.show_scope(filter),
+            Action::DropProposal(proposal) => {
+                if let Some(session) = &mut self.studio.session {
+                    session.dismiss(&proposal);
+                }
+            }
+            Action::AskDiscard(file) => {
+                let leave = Leave::Discard(file.clone());
+                self.studio.notice = Some(Notice::Unsaved(leave, vec![file]));
+            }
+            Action::Publish(action) => self.studio.act_on_publish(action, ctx),
             Action::Ui(event) => self.studio.apply(event),
         }
     }
@@ -215,10 +233,22 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
             detail: entry.detail,
             icon: entry.icon,
         });
+    let documents = document_entries(&session.snapshot)
+        .into_iter()
+        .map(|entry| PaletteEntry {
+            value: Action::Ui(UiEvent::OpenDocument(entry.value)),
+            title: entry.title,
+            detail: entry.detail,
+            icon: entry.icon,
+        });
+    let is_remote = session.manifest().is_some();
+    let refresh = (Action::Refresh, tr_remote!(refresh), IconKind::Refresh);
     let commands = [
         (Action::Compile, tr!(compile), IconKind::Compile),
         (Action::SaveAll, tr!(save_all), IconKind::Save),
     ]
+    .into_iter()
+    .chain(is_remote.then_some(refresh))
     .map(|(value, title, icon)| PaletteEntry {
         value,
         title: title.to_owned(),
@@ -226,6 +256,7 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
         icon,
     });
     symbols
+        .chain(documents)
         .chain(commands)
         .chain(ThemeKind::ALL.map(theme_entry))
         .collect()

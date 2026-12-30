@@ -1,7 +1,9 @@
-use crate::tr;
+use crate::{tr, tr_remote};
 use awp_core::{
-    DiagnosticCode, DiagnosticSeverity, EvidenceKind, GuardMode, ImpactSeverity, OverlayMode,
-    PrincipleCoverage, QuickFixKind, RatingGrade, RatingReason, RouteAction, SkillKind, SymbolKind,
+    DiagnosticCode, DiagnosticSeverity, DocumentKind, EvidenceKind, GuardMode, ImpactSeverity,
+    OverlayMode, PrincipleCoverage, PublishBlockReason, PublishMode, PublishWarning, QuickFixKind,
+    RatingGrade, RatingReason, RemoteKind, RouteAction, Scope, SkillKind, SymbolKind, SyncState,
+    WorkspaceSnapshot,
 };
 
 pub fn symbol_kind(kind: SymbolKind) -> &'static str {
@@ -18,7 +20,116 @@ pub fn symbol_kind(kind: SymbolKind) -> &'static str {
         SymbolKind::Loadout => tr!(kind_loadout),
         SymbolKind::Profile => tr!(kind_profile),
         SymbolKind::Overlay => tr!(kind_overlay),
+        SymbolKind::Project => tr!(kind_project),
+        SymbolKind::Adviser => tr!(kind_adviser),
     }
+}
+
+pub fn document_kind(kind: DocumentKind) -> &'static str {
+    match kind {
+        DocumentKind::StandingRule => tr_remote!(document_standing),
+        DocumentKind::WorkflowDoc => tr_remote!(document_workflow),
+        DocumentKind::Rubric => tr_remote!(document_rubric),
+        DocumentKind::Soul => tr_remote!(document_soul),
+        DocumentKind::SkillMarkdown => tr_remote!(document_skill),
+        DocumentKind::PatchSeries => tr_remote!(document_patches),
+        DocumentKind::Budget => tr_remote!(document_budget),
+        DocumentKind::CatalogManifest => tr_remote!(document_catalog),
+    }
+}
+
+pub fn remote_kind(kind: RemoteKind) -> &'static str {
+    match kind {
+        RemoteKind::Local => tr_remote!(remote_local),
+        RemoteKind::SilverBullet => tr_remote!(remote_silverbullet),
+        RemoteKind::GitRepo => tr_remote!(remote_git),
+    }
+}
+
+pub fn sync_state(state: &SyncState) -> &'static str {
+    match state {
+        SyncState::Idle => tr_remote!(state_idle),
+        SyncState::Syncing => tr_remote!(state_syncing),
+        SyncState::Connected => tr_remote!(state_connected),
+        SyncState::Offline { .. } => tr_remote!(state_offline),
+    }
+}
+
+pub fn publish_block(reason: &PublishBlockReason) -> String {
+    match reason {
+        PublishBlockReason::ReadOnlyPath { file } => {
+            format!(tr_remote!(publish_locked_fmt), file = file)
+        }
+        PublishBlockReason::InvalidPath { file } => {
+            format!(tr_remote!(publish_invalid_fmt), file = file)
+        }
+        PublishBlockReason::MissingRevision { file } => {
+            format!(tr_remote!(publish_revision_fmt), file = file)
+        }
+        PublishBlockReason::DetachedDraft { file } => {
+            format!(tr_remote!(publish_detached_fmt), file = file)
+        }
+        PublishBlockReason::NoChanges => tr_remote!(publish_nothing).to_owned(),
+    }
+}
+
+pub fn publish_warning(warning: &PublishWarning) -> String {
+    match warning {
+        PublishWarning::MissingRevision { file } => {
+            format!(tr_remote!(publish_unversioned_fmt), file = file)
+        }
+        PublishWarning::StaleCache { source_id } => {
+            format!(tr_remote!(publish_stale_fmt), source = source_id)
+        }
+        PublishWarning::DetachedDraft { file } => {
+            format!(tr_remote!(publish_replaces_fmt), path = file)
+        }
+        PublishWarning::CheckSkipped => tr_remote!(publish_check_skipped).to_owned(),
+    }
+}
+
+pub fn publish_mode(mode: PublishMode) -> &'static str {
+    match mode {
+        PublishMode::LocalWrite => tr_remote!(publish_local),
+        PublishMode::VaultCommit => tr_remote!(publish_vault),
+        PublishMode::GitPullRequest => tr_remote!(publish_pull_request),
+    }
+}
+
+pub fn publish_confirmation(mode: PublishMode) -> &'static str {
+    match mode {
+        PublishMode::LocalWrite => tr_remote!(confirm_local),
+        PublishMode::VaultCommit => tr_remote!(confirm_vault),
+        PublishMode::GitPullRequest => tr_remote!(confirm_pull_request),
+    }
+}
+
+pub fn scope(scope: &Scope, snapshot: Option<&WorkspaceSnapshot>) -> String {
+    let (kind, id, name) = match scope {
+        Scope::Workspace => return tr_remote!(scope_workspace).into(),
+        Scope::Global => return tr_remote!(scope_global).into(),
+        Scope::Project(id) => (
+            SymbolKind::Project,
+            id.as_str(),
+            snapshot.and_then(|all| Some(all.project(id)?.name.as_str())),
+        ),
+        Scope::Adviser(id) => (
+            SymbolKind::Adviser,
+            id.as_str(),
+            snapshot.and_then(|all| Some(all.adviser(id)?.name.as_str())),
+        ),
+        Scope::Loadout(id) => (
+            SymbolKind::Loadout,
+            id.as_str(),
+            snapshot.and_then(|all| Some(all.loadout(id)?.symbol.as_str())),
+        ),
+    };
+    let slug = id.rsplit_once(':').map_or(id, |(_, slug)| slug);
+    format!(
+        tr_remote!(scope_named_fmt),
+        kind = symbol_kind(kind),
+        name = name.unwrap_or(slug)
+    )
 }
 
 pub fn skill_kind(kind: SkillKind) -> &'static str {
@@ -137,7 +248,9 @@ pub fn diagnostic_message(code: &DiagnosticCode) -> String {
         DiagnosticCode::MissingFalsifier { symbol } => {
             format!(tr!(diag_missing_falsifier_fmt), symbol = symbol)
         }
-        DiagnosticCode::GlossaryAvoidTerm { avoided, preferred } => format!(
+        DiagnosticCode::GlossaryAvoidTerm {
+            avoided, preferred, ..
+        } => format!(
             tr!(diag_avoid_term_fmt),
             preferred = preferred,
             avoided = avoided

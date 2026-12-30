@@ -41,7 +41,7 @@ pub(super) fn declaration(word: &str) -> Option<SymbolKind> {
 pub(super) fn fields(kind: SymbolKind) -> &'static [&'static str] {
     use SymbolKind::*;
     match kind {
-        Module => &[],
+        Module | Project | Adviser => &[],
         Premise => &["statement", "when_false", "status", "owner"],
         Principle => &["rule", "prefers", "over", "frame", "ref"],
         Outcome => &["check", "evidence"],
@@ -318,12 +318,12 @@ mod tests {
             let header = if kind == Skill { ": rule" } else { "" };
             for field in fields(kind) {
                 assert!(awp_lang::keywords().contains(field));
-                let parsed = awp_lang::parse(&SourceFile {
-                    id: FileId::new("probe.awp"),
-                    path: "probe.awp".into(),
-                    content: format!("module probe {kind} Item {header} {{ {field}"),
-                    version: 1,
-                });
+                let parsed = awp_lang::parse(&SourceFile::local(
+                    FileId::new("probe.awp"),
+                    "probe.awp",
+                    format!("module probe {kind} Item {header} {{ {field}"),
+                    1,
+                ));
                 let detail = format!("{:?}", parsed.diagnostics);
                 assert!(
                     !detail.contains("Unexpected field"),

@@ -34,7 +34,9 @@ pub fn diagnostic_message(code: &DiagnosticCode) -> String {
         CycleDetected { symbols } => format!("Dependency cycle through {}", symbols.join(" → ")),
         UngroundedPrinciple { symbol } => format!("Principle {symbol} needs a premise"),
         MissingFalsifier { symbol } => format!("Specify when_false for premise {symbol}"),
-        GlossaryAvoidTerm { avoided, preferred } => {
+        GlossaryAvoidTerm {
+            avoided, preferred, ..
+        } => {
             format!("Replace “{avoided}” with “{preferred}”")
         }
         MissingAttachment { path } => format!("Cannot read attachment {path}"),

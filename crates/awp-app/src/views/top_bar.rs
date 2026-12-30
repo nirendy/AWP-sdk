@@ -1,7 +1,13 @@
+use super::proposals::proposal_menu;
+use crate::scope::ScopeFilter;
+use crate::session::Session;
 use crate::state::{Action, DockTab, Notice, Studio, Tone};
 use awp_core::WorkspaceStats;
-use awp_ui::{IconKind, Theme, ThemeKind, badge, icon_button, paint_icon, pill_button, tr};
-use egui::{Align, Key, Label, Layout, RichText, Sense, TextEdit, Ui, Vec2};
+use awp_ui::{
+    IconKind, Theme, ThemeKind, badge, icon_button, paint_icon, pill_button, remote_status_pill,
+    tr, tr_remote,
+};
+use egui::{Align, Key, Label, Layout, RichText, ScrollArea, Sense, TextEdit, Ui, Vec2};
 use std::path::PathBuf;
 
 const ICON_SIZE: f32 = 26.0;
@@ -35,6 +41,17 @@ pub fn top_bar(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Ve
             }
             if let Some(session) = &studio.session {
                 let unsaved = session.dirty();
+                let is_remote = session
+                    .active_source()
+                    .is_some_and(|source| !source.origin.is_local());
+                let is_locked = session
+                    .active_source()
+                    .is_some_and(|source| !awp_workspace::is_editable(source));
+                let save = if is_remote {
+                    tr_remote!(publish)
+                } else {
+                    tr!(save)
+                };
                 let active_unsaved = session
                     .active_source()
                     .is_some_and(|source| unsaved.contains(&source.id));
@@ -46,9 +63,13 @@ pub fn top_bar(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Ve
                         !unsaved.is_empty(),
                         Action::SaveAll,
                     ),
-                    (IconKind::Save, tr!(save), active_unsaved, Action::Save),
+                    (IconKind::Save, save, active_unsaved, Action::Save),
                 ] {
-                    if pill_button(ui, Some(icon), label, highlighted, theme).clicked() {
+                    let is_enabled = action != Action::Save || !is_locked;
+                    let button = ui.add_enabled_ui(is_enabled, |ui| {
+                        pill_button(ui, Some(icon), label, highlighted, theme)
+                    });
+                    if button.inner.clicked() {
                         actions.push(action);
                     }
                 }
@@ -65,6 +86,53 @@ pub fn top_bar(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Ve
                 path_field(ui, studio, theme, actions);
             });
         });
+    });
+    if studio.opening().is_none()
+        && let Some(session) = studio.session.as_ref().filter(|s| s.manifest().is_some())
+    {
+        ui.horizontal(|ui| sources(ui, session, studio, theme, actions));
+    }
+}
+
+fn sources(
+    ui: &mut Ui,
+    session: &Session,
+    studio: &Studio,
+    theme: &Theme,
+    actions: &mut Vec<Action>,
+) {
+    for filter in ScopeFilter::ALL {
+        let active = studio.filter == filter;
+        if pill_button(ui, filter.icon(), filter.title(), active, theme).clicked() {
+            actions.push(Action::Scope(filter));
+        }
+    }
+    let is_syncing = studio.is_syncing();
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.add_enabled_ui(!is_syncing, |ui| {
+            let label = if is_syncing {
+                tr_remote!(state_syncing)
+            } else {
+                tr_remote!(refresh)
+            };
+            if pill_button(ui, Some(IconKind::Refresh), label, is_syncing, theme)
+                .on_hover_text(tr_remote!(refresh_hint))
+                .clicked()
+            {
+                actions.push(Action::Refresh);
+            }
+        });
+        proposal_menu(ui, session, theme, actions);
+        ScrollArea::horizontal()
+            .id_salt("sources")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    for status in session.statuses(is_syncing) {
+                        remote_status_pill(ui, &status, theme);
+                    }
+                });
+            });
     });
 }
 
@@ -108,11 +176,10 @@ fn path_field(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec
     );
     let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
     let path = typed_path(&studio.path_input);
-    let current = studio
-        .session
-        .as_ref()
-        .and_then(|session| session.snapshot.root_path.as_deref())
-        .is_some_and(|root| path.as_os_str() == root);
+    let open = studio.session.as_ref();
+    let open = open.filter(|session| path == session.location());
+    let current = open.is_some();
+    let refreshes = open.is_some_and(|session| session.manifest().is_some());
     let (icon, label) = if current {
         (IconKind::Refresh, tr!(reload))
     } else {
@@ -120,7 +187,11 @@ fn path_field(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec
     };
     let clicked = pill_button(ui, Some(icon), label, false, theme).clicked();
     if (entered || clicked) && !studio.path_input.trim().is_empty() {
-        actions.push(Action::Open(path));
+        actions.push(if refreshes {
+            Action::Refresh
+        } else {
+            Action::Open(path)
+        });
     }
 }
 

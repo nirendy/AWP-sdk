@@ -1,6 +1,6 @@
 use crate::lexer::unescape;
 use awp_core::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn subspan(span: &Span, raw: &str, start: usize, end: usize) -> Span {
     let position = |offset| {
@@ -74,9 +74,10 @@ impl Prose {
 
     pub fn seeded(snapshot: &WorkspaceSnapshot) -> Self {
         let mut prose = Self::default();
+        let files: BTreeMap<_, _> = snapshot.files.iter().map(|file| (&file.id, file)).collect();
         let mut include = |span: &Span, text: &str| {
             if !text.is_empty()
-                && let Some(file) = snapshot.file(&span.file)
+                && let Some(file) = files.get(&span.file)
                 && let Some(raw) = file.content.get(span.start_byte..span.end_byte)
                 && let Some(start) = raw.find(text)
             {
@@ -137,26 +138,37 @@ impl Prose {
     }
 
     pub fn lint(self, snapshot: &WorkspaceSnapshot) -> Vec<Diagnostic> {
-        let terms: BTreeSet<_> = snapshot
-            .terms
-            .iter()
-            .flat_map(|term| {
+        let files: BTreeMap<_, _> = snapshot.files.iter().map(|file| (&file.id, file)).collect();
+        let mut shared = BTreeSet::new();
+        let mut scoped = BTreeMap::new();
+        for term in &snapshot.terms {
+            let scope = files
+                .get(&term.span.file)
+                .map(|file| &file.scope)
+                .unwrap_or(&Scope::Workspace);
+            let terms = match scope {
+                Scope::Global | Scope::Workspace => &mut shared,
+                _ => scoped.entry(scope).or_default(),
+            };
+            terms.extend(
                 term.avoid
                     .iter()
                     .filter(|s| !s.trim().is_empty())
-                    .map(|s| (s.to_lowercase(), s, &term.label))
-            })
-            .collect();
-        let mut diagnostics = Vec::new();
-        if terms.is_empty() {
-            return diagnostics;
+                    .map(|s| (s.to_lowercase(), s, &term.label, &term.id)),
+            );
         }
+        let mut diagnostics = Vec::new();
+        let empty = BTreeSet::new();
         let literals = self.literals.iter().map(|span| (span, true));
         let imported = self.imported.iter().map(|span| (span, false));
         for (span, quoted) in literals.chain(imported) {
-            let Some(file) = snapshot.file(&span.file) else {
+            let Some(file) = files.get(&span.file) else {
                 continue;
             };
+            let local = scoped.get(&file.scope).unwrap_or(&empty);
+            if shared.is_empty() && local.is_empty() {
+                continue;
+            }
             let raw = &file.content[span.start_byte..span.end_byte];
             let escape = quoted && !raw.starts_with("\"\"\"");
             let folded = if quoted {
@@ -164,7 +176,7 @@ impl Prose {
             } else {
                 Folded::new(raw.char_indices(), raw.len())
             };
-            for (pattern, avoided, preferred) in &terms {
+            for (pattern, avoided, preferred, term_id) in shared.union(local) {
                 for (start, _) in folded.text.match_indices(pattern) {
                     let end = start + pattern.len();
                     if !folded.is_whole(start, end) {
@@ -173,6 +185,7 @@ impl Prose {
                     let span = subspan(span, raw, folded.offsets[start], folded.offsets[end]);
                     diagnostics.push(Diagnostic {
                         code: DiagnosticCode::GlossaryAvoidTerm {
+                            term_id: (*term_id).clone(),
                             avoided: (*avoided).clone(),
                             preferred: (*preferred).clone(),
                         },

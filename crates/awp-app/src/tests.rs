@@ -1,9 +1,9 @@
 use crate::app::StudioApp;
+use crate::loading::{Problem, load};
+use crate::scope::ScopeFilter;
 use crate::session::{Session, avoid_hits};
 use crate::settings::Settings;
-use crate::state::{
-    Action, CenterTab, DockTab, Leave, Notice, Problem, Section, Studio, Tone, load,
-};
+use crate::state::{Action, CenterTab, DockTab, Leave, Notice, Section, Studio, Tone};
 use crate::views;
 use awp_core::*;
 use awp_ui::{ThemeKind, UiEvent};
@@ -14,6 +14,9 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
+
+#[cfg(unix)]
+mod federated;
 
 struct Scratch(PathBuf);
 
@@ -109,9 +112,12 @@ fn the_starter_opens_clean_and_the_explorer_reaches_every_symbol() {
     assert_eq!(snapshot.stats.warning_count, 0);
     let mut listed: Vec<_> = Section::ALL
         .into_iter()
-        .flat_map(|section| views::groups(snapshot, section))
+        .flat_map(|section| views::groups(snapshot, (section, ScopeFilter::All), None))
         .flat_map(|(_, members)| members)
-        .map(|symbol| symbol.id.clone())
+        .filter_map(|item| match item {
+            views::Item::Symbol(symbol) => Some(symbol.id.clone()),
+            _ => None,
+        })
         .collect();
     listed.sort();
     let mut declared: Vec<_> = snapshot
@@ -241,7 +247,7 @@ fn unsaved_and_outside_changes_need_a_confirmation() {
 
     let outside = root.read("base.awp").replace("Maintainers", "Owners");
     fs::write(root.0.join("base.awp"), &outside).unwrap();
-    studio.save_all();
+    studio.save_all(&egui::Context::default());
     assert_eq!(studio.notice, Some(Notice::Conflict(vec![base()])));
     assert_eq!(root.read("base.awp"), outside);
     studio.confirm(&ctx);
@@ -258,11 +264,11 @@ fn a_file_missing_or_replaced_on_disk_needs_a_confirmation() {
     rewrite(session(&mut studio), "Maintainers", "Editors");
     let conflict = Some(Notice::Conflict(vec![base()]));
     fs::remove_file(&path).unwrap();
-    studio.save_all();
+    studio.save_all(&egui::Context::default());
     assert_eq!(studio.notice, conflict);
     assert!(!path.exists());
     fs::create_dir(&path).unwrap();
-    studio.save_all();
+    studio.save_all(&egui::Context::default());
     assert_eq!(studio.notice, conflict);
     fs::remove_dir(&path).unwrap();
     studio.confirm(&egui::Context::default());
@@ -270,7 +276,7 @@ fn a_file_missing_or_replaced_on_disk_needs_a_confirmation() {
 
     let added = FileId::new("added.awp");
     session(&mut studio).edit(&added, ["module", "added"].join(" "));
-    studio.save_all();
+    studio.save_all(&egui::Context::default());
     assert_eq!(studio.notice, Some(Notice::Saved(vec![added])));
 }
 
@@ -318,6 +324,17 @@ fn settings_survive_a_restart_and_a_damaged_file() {
     assert_eq!(Settings::load(&path), Settings::default());
 }
 
+fn collect(shape: &Shape, texts: &mut Vec<(String, Rect)>) {
+    match shape {
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, texts)),
+        Shape::Text(text) => {
+            let place = text.galley.rect.translate(text.pos.to_vec2());
+            texts.push((text.galley.job.text.clone(), place));
+        }
+        _ => {}
+    }
+}
+
 struct Stage {
     ctx: egui::Context,
     app: StudioApp,
@@ -326,8 +343,12 @@ struct Stage {
 
 impl Stage {
     fn new() -> Self {
+        Self::open(starter_path(), None)
+    }
+
+    fn open(root: PathBuf, settings: Option<PathBuf>) -> Self {
         let ctx = egui::Context::default();
-        let app = StudioApp::new(&ctx, starter_path(), Settings::default(), None);
+        let app = StudioApp::new(&ctx, root, Settings::default(), settings);
         let mut stage = Self {
             ctx,
             app,
@@ -341,6 +362,10 @@ impl Stage {
     }
 
     fn frame(&mut self, events: Vec<Event>) {
+        self.painted(events);
+    }
+
+    fn painted(&mut self, events: Vec<Event>) -> Vec<(String, Rect)> {
         self.time += 0.05;
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(920.0, 620.0))),
@@ -348,9 +373,24 @@ impl Stage {
             events,
             ..Default::default()
         };
-        self.ctx
-            .run_ui(input, |ui| self.app.show(ui))
-            .drop_without_applying_deltas();
+        let output = self.ctx.run_ui(input, |ui| self.app.show(ui));
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut texts);
+        }
+        output.drop_without_applying_deltas();
+        texts
+    }
+
+    fn analyze(&mut self) {
+        for _ in 0..500 {
+            if session(&mut self.app.studio).is_analyzed() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            self.frame(Vec::new());
+        }
+        panic!("unanalyzed");
     }
 
     fn click(&mut self, pos: Pos2) {
@@ -413,6 +453,7 @@ fn the_palette_opens_a_symbol_and_the_next_keystroke_edits_its_source() {
     let mut stage = Stage::new();
     stage.app.studio.tab = CenterTab::Source;
     stage.press(Key::K, Modifiers::COMMAND);
+    stage.frame(Vec::new());
     stage.frame(vec![Event::Text("HiddenContext".into())]);
     stage.press(Key::Enter, Modifiers::NONE);
     stage.frame(Vec::new());
@@ -422,6 +463,8 @@ fn the_palette_opens_a_symbol_and_the_next_keystroke_edits_its_source() {
     stage.frame(vec![Event::Text("z".into())]);
     stage.app.studio.tab = CenterTab::Split;
     stage.frame(vec![Event::Text("y".into())]);
+    assert!(!session(&mut stage.app.studio).is_analyzed());
+    stage.analyze();
     let session = session(&mut stage.app.studio);
     let source = session.active_source().unwrap();
     assert!(source.content.contains("zypremise"), "{}", source.content);

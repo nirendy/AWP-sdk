@@ -22,7 +22,16 @@ pub(crate) fn imports(
             ));
         }
     }
+    let imported: BTreeSet<_> = snapshot
+        .files
+        .iter()
+        .filter(|file| !file.path.ends_with(".awp"))
+        .map(|file| &file.id)
+        .collect();
     for skill in &snapshot.skills {
+        if imported.contains(&skill.span.file) {
+            continue;
+        }
         skill_fields(
             skill.kind,
             &skill.span,

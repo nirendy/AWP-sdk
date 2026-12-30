@@ -1,0 +1,243 @@
+use crate::{
+    layout::{Owner, PROFILE, Place, Places},
+    load::{build, directory, posix, utf8, walk},
+};
+use anyhow::{Context, Result, bail};
+use awp_core::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::PathBuf,
+};
+
+pub fn load_federated(sources: &[SyncedSource]) -> Result<WorkspaceSnapshot> {
+    let mut seed = WorkspaceSnapshot::default();
+    let mut seen = BTreeSet::new();
+    for source in sources {
+        if !seen.insert(&source.id) {
+            bail!("Two sources use the ID {}", source.id);
+        }
+        seed.remote_sources.push(source.status.clone());
+        if awaits_first_sync(source) {
+            continue;
+        }
+        let root = directory(&source.root)?;
+        if source.kind == RemoteKind::Local && seed.root_path.is_none() {
+            seed.root_path = Some(utf8(&root)?.to_owned());
+        }
+        let prefix = if sources.len() > 1 || source.kind != RemoteKind::Local {
+            format!("{}/", source.id)
+        } else {
+            String::new()
+        };
+        Intake {
+            source,
+            prefix,
+            places: Places::new(&source.layout)?,
+            owners: Owners::new(&source.id),
+        }
+        .read(root, &mut seed)?;
+    }
+    Ok(build(seed))
+}
+
+fn awaits_first_sync(source: &SyncedSource) -> bool {
+    source.kind != RemoteKind::Local
+        && source.status.state != SyncState::Connected
+        && !source.root.exists()
+}
+
+struct Intake<'a> {
+    source: &'a SyncedSource,
+    prefix: String,
+    places: Places,
+    owners: Owners,
+}
+
+impl Intake<'_> {
+    fn read(mut self, root: PathBuf, seed: &mut WorkspaceSnapshot) -> Result<()> {
+        let mut files = Vec::new();
+        for entry in walk(&root) {
+            let entry = entry?;
+            let relative = posix(entry.path().strip_prefix(&root)?)?;
+            if entry.file_type().is_dir() {
+                self.folder(&relative, seed)?;
+            } else if entry.file_type().is_file() {
+                files.push((relative, entry.into_path()));
+            }
+        }
+        let seats: BTreeSet<_> = files
+            .iter()
+            .filter_map(|(relative, _)| match self.places.file(relative)?.owner {
+                Owner::Adviser(slug) if relative.ends_with(&format!("/{slug}/{PROFILE}")) => {
+                    Some(slug.to_owned())
+                }
+                _ => None,
+            })
+            .collect();
+        for (relative, path) in &files {
+            let Some(Place { owner, document }) = self.places.file(relative) else {
+                continue;
+            };
+            if matches!(owner, Owner::Adviser(slug) if !seats.contains(slug)) {
+                continue;
+            }
+            let Some(scope) = self.owners.scope(owner) else {
+                continue;
+            };
+            let id = self.file_id(relative)?;
+            if let Some(kind) = document {
+                seed.documents.push(RuleDocument {
+                    id: id.clone(),
+                    title: String::new(),
+                    scope: scope.clone(),
+                    kind,
+                    relative_path: relative.clone(),
+                    token_count: 0,
+                });
+            }
+            let path = utf8(path)?;
+            seed.files.push(SourceFile {
+                id,
+                path: path.to_owned(),
+                content: fs::read_to_string(path).with_context(|| format!("Cannot read {path}"))?,
+                version: 1,
+                scope,
+                origin: self.origin(relative),
+            });
+        }
+        Ok(())
+    }
+
+    fn folder(&mut self, relative: &str, seed: &mut WorkspaceSnapshot) -> Result<()> {
+        let Some(owner) = self.places.folder(relative) else {
+            return Ok(());
+        };
+        let span = Span {
+            file: self.file_id(relative)?,
+            start_byte: 0,
+            end_byte: 0,
+            start_line: 1,
+            start_col: 1,
+            end_line: 1,
+            end_col: 1,
+        };
+        match (owner, self.owners.scope(owner)) {
+            (Owner::Project(slug), Some(Scope::Project(id))) => seed.projects.push(Project {
+                scope: Scope::Project(id.clone()),
+                id,
+                slug: slug.to_owned(),
+                name: slug.to_owned(),
+                dispatcher: None,
+                bound_profiles: Vec::new(),
+                bound_loadouts: Vec::new(),
+                workflow_files: Vec::new(),
+                has_tenets: false,
+                has_glossary: false,
+                has_guards: false,
+                has_budgets: false,
+                span,
+            }),
+            (Owner::Loadout(slug), Some(Scope::Loadout(id))) => seed.loadouts.push(Loadout {
+                id,
+                symbol: slug.to_owned(),
+                module: self.owners.module.clone(),
+                use_principles: Vec::new(),
+                use_bundles: Vec::new(),
+                skills: Vec::new(),
+                nested_loadouts: Vec::new(),
+                add_ons: Vec::new(),
+                span,
+            }),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn file_id(&self, relative: &str) -> Result<FileId> {
+        Ok(FileId::try_from(format!("{}{relative}", self.prefix))?)
+    }
+
+    fn origin(&self, relative: &str) -> SourceOrigin {
+        if let Some(origin) = self.source.file_origins.get(relative) {
+            return origin.clone();
+        }
+        let source_id = self.source.id.clone();
+        match self.source.kind {
+            RemoteKind::Local if self.source.file_origins.is_empty() => SourceOrigin::Local,
+            RemoteKind::Local => SourceOrigin::LocalManaged {
+                source_id,
+                relative_path: relative.to_owned(),
+                read_only: true,
+            },
+            RemoteKind::SilverBullet => SourceOrigin::SilverBullet {
+                source_id,
+                space: self.source.label.clone(),
+                remote_path: relative.to_owned(),
+                revision: None,
+                read_only: true,
+            },
+            RemoteKind::GitRepo => SourceOrigin::GitRemote {
+                source_id,
+                repo_url: String::new(),
+                relative_path: relative.to_owned(),
+                branch: String::new(),
+                read_only: true,
+            },
+        }
+    }
+}
+
+struct Owners {
+    module: ModuleId,
+    projects: BTreeMap<String, ProjectId>,
+    advisers: BTreeMap<String, AdviserId>,
+    loadouts: BTreeMap<String, LoadoutId>,
+}
+
+impl Owners {
+    fn new(source: &SourceId) -> Self {
+        Self {
+            module: ModuleId::new(source.as_str()),
+            projects: BTreeMap::new(),
+            advisers: BTreeMap::new(),
+            loadouts: BTreeMap::new(),
+        }
+    }
+
+    fn scope(&mut self, owner: Owner<'_>) -> Option<Scope> {
+        let module = &self.module;
+        match owner {
+            Owner::Workspace => Some(Scope::Workspace),
+            Owner::Global => Some(Scope::Global),
+            Owner::Project(slug) => claim(&mut self.projects, slug, |name| {
+                ProjectId::from_symbol(module, name)
+            })
+            .map(Scope::Project),
+            Owner::Adviser(slug) => claim(&mut self.advisers, slug, |name| {
+                AdviserId::from_symbol(module, name)
+            })
+            .map(Scope::Adviser),
+            Owner::Loadout(slug) => claim(&mut self.loadouts, slug, |name| {
+                LoadoutId::from_symbol(module, name)
+            })
+            .map(Scope::Loadout),
+        }
+    }
+}
+
+fn claim<T: Clone + PartialEq>(
+    ids: &mut BTreeMap<String, T>,
+    slug: &str,
+    make: impl Fn(&str) -> Result<T, InvalidId>,
+) -> Option<T> {
+    if let Some(id) = ids.get(slug) {
+        return Some(id.clone());
+    }
+    let id = std::iter::once(slug.to_owned())
+        .chain((2..).map(|serial| format!("{slug}-{serial}")))
+        .map_while(|name| make(&name).ok())
+        .find(|id| !ids.values().any(|taken| taken == id))?;
+    ids.insert(slug.to_owned(), id.clone());
+    Some(id)
+}

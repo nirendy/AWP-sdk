@@ -19,22 +19,30 @@ pub(crate) struct Resolver {
 impl Resolver {
     pub fn seeded(snapshot: &mut WorkspaceSnapshot) -> Self {
         let mut resolver = Self::default();
+        let files: BTreeMap<_, _> = snapshot.files.iter().map(|file| (&file.id, file)).collect();
         let mut existing: BTreeMap<_, _> = snapshot
             .symbols
             .drain(..)
             .map(|s| (s.id.clone(), s))
             .collect();
+        for info in existing.values_mut() {
+            if let Some(file) = files.get(&info.span.file) {
+                info.scope = file.scope.clone();
+            }
+        }
         macro_rules! seed {
             ($items:ident, $summary:ident) => {
                 snapshot.$items.retain(|item| {
                     let id = AnyEntityId::from(item.id.clone());
+                    let file = files.get(&item.span.file).copied();
                     let info = existing.remove(&id).unwrap_or_else(|| SymbolInfo {
                         kind: id.kind(),
                         id,
                         symbol: item.symbol.clone(),
                         module: item.module.clone(),
                         summary: item.$summary.clone(),
-                        span: seed_span(&snapshot.files, &item.span, &item.symbol),
+                        span: seed_span(file, &item.span, &item.symbol),
+                        scope: file.map(|file| file.scope.clone()).unwrap_or_default(),
                     });
                     resolver.register(info)
                 });
@@ -52,6 +60,28 @@ impl Resolver {
         seed!(loadouts, symbol);
         seed!(profiles, symbol);
         seed!(overlays, upstream);
+        macro_rules! catalog {
+            ($items:ident) => {
+                for item in &snapshot.$items {
+                    existing
+                        .entry(item.id.clone().into())
+                        .or_insert_with_key(|id| {
+                            let file = files.get(&item.span.file).copied();
+                            SymbolInfo {
+                                id: id.clone(),
+                                kind: id.kind(),
+                                symbol: item.slug.clone(),
+                                module: ModuleId::new(id.as_str().split_once('#').unwrap().0),
+                                summary: item.name.clone(),
+                                span: seed_span(file, &item.span, &item.slug),
+                                scope: file.map_or(&item.scope, |file| &file.scope).clone(),
+                            }
+                        });
+                }
+            };
+        }
+        catalog!(projects);
+        catalog!(advisers);
         for info in existing.into_values() {
             resolver.register(info);
         }
@@ -97,7 +127,7 @@ impl Resolver {
         true
     }
 
-    pub fn declare(&mut self, item: &Declaration) -> bool {
+    pub fn declare(&mut self, item: &Declaration, scope: &Scope) -> bool {
         let summary = [
             "statement",
             "rule",
@@ -119,6 +149,7 @@ impl Resolver {
             symbol: item.name.text.clone(),
             summary,
             span: item.name.span.clone(),
+            scope: scope.clone(),
         })
     }
 
@@ -240,7 +271,9 @@ impl Resolver {
             };
         }
         match id {
-            AnyEntityId::Module(_) => unreachable!(),
+            AnyEntityId::Module(_) | AnyEntityId::Project(_) | AnyEntityId::Adviser(_) => {
+                unreachable!()
+            }
             AnyEntityId::Premise(id) => snapshot.premises.push(Premise {
                 id,
                 module,
@@ -371,6 +404,8 @@ impl Resolver {
                     use_principles,
                     use_bundles,
                     skills: ids!("include", Skill),
+                    nested_loadouts: Vec::new(),
+                    add_ons: Vec::new(),
                     module,
                 });
             }
@@ -403,8 +438,8 @@ impl Resolver {
     }
 }
 
-fn seed_span(files: &[SourceFile], span: &Span, symbol: &str) -> Span {
-    if let Some(file) = files.iter().find(|file| file.id == span.file)
+fn seed_span(file: Option<&SourceFile>, span: &Span, symbol: &str) -> Span {
+    if let Some(file) = file
         && let Some(raw) = file.content.get(span.start_byte..span.end_byte)
         && let Some(start) = raw.find(symbol)
     {

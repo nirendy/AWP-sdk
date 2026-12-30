@@ -75,6 +75,8 @@ fn nested_bundle_defaults_respect_skill_drops_and_stay_in_their_loadout() {
             use_principles: vec![removed.id.clone()],
             use_bundles: vec![outer],
             skills: vec![skill_id.clone()],
+            nested_loadouts: Vec::new(),
+            add_ons: Vec::new(),
             span: source_span(),
         }],
         principles: vec![shared, local, removed, unrelated],

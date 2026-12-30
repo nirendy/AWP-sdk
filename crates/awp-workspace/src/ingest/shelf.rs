@@ -1,0 +1,100 @@
+use super::read;
+use crate::position::span;
+use awp_core::*;
+use serde_yaml_ng::Value;
+
+pub(super) struct Shelf<'a> {
+    loadouts: &'a [Loadout],
+    pub references: Vec<SymbolReference>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl<'a> Shelf<'a> {
+    pub fn new(loadouts: &'a [Loadout]) -> Self {
+        Self {
+            loadouts,
+            references: Vec::new(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    pub fn holds(&self, id: &LoadoutId) -> bool {
+        self.loadouts.iter().any(|loadout| &loadout.id == id)
+    }
+
+    pub fn bind(
+        &mut self,
+        source: &SourceFile,
+        module: &ModuleId,
+        from: usize,
+        citations: &[&str],
+    ) -> Vec<LoadoutId> {
+        let mut bound = Vec::new();
+        for citation in citations {
+            let slug = citation.strip_prefix("loadout:").unwrap_or(citation);
+            let range = read::quoted(&source.content, from, citation).unwrap_or_default();
+            let recorded = match self.find(module, slug)[..] {
+                [found] => {
+                    self.references.push(SymbolReference {
+                        symbol_id: found.id.clone().into(),
+                        span: span(source, range),
+                    });
+                    Some(found.id.clone())
+                }
+                [] => {
+                    if !self.loadouts.is_empty() {
+                        self.diagnostics.push(read::warning(
+                            source,
+                            range,
+                            DiagnosticCode::UnresolvedSymbol {
+                                symbol: slug.to_owned(),
+                            },
+                        ));
+                    }
+                    let qualified = slug.parse().ok();
+                    qualified.or_else(|| LoadoutId::from_symbol(module, slug).ok())
+                }
+                ref several => {
+                    let ids = several.iter().map(|loadout| &loadout.id);
+                    let diagnostic = read::ambiguous(source, range, slug, ids);
+                    self.diagnostics.push(diagnostic);
+                    None
+                }
+            };
+            extend(&mut bound, recorded);
+        }
+        bound
+    }
+
+    fn find(&self, module: &ModuleId, slug: &str) -> Vec<&'a Loadout> {
+        let loadouts = self.loadouts.iter();
+        if let Some(exact) = loadouts.clone().find(|item| item.id.as_str() == slug) {
+            return vec![exact];
+        }
+        let named = loadouts
+            .filter(|item| kebab_slug(&item.symbol) == kebab_slug(slug))
+            .collect();
+        let near = read::narrow(named, |item| &item.module == module);
+        read::narrow(near, |item| item.symbol == slug)
+    }
+}
+
+pub(super) fn members(value: &Value) -> Vec<&str> {
+    members_of(value, "loadout")
+}
+
+pub(super) fn members_of<'a>(value: &'a Value, kind: &str) -> Vec<&'a str> {
+    read::items(value, "members")
+        .iter()
+        .filter(|member| read::text(member, &["kind"]) == Some(kind))
+        .filter_map(|member| read::text(member, &["ref"]))
+        .collect()
+}
+
+pub(super) fn extend(bound: &mut Vec<LoadoutId>, more: impl IntoIterator<Item = LoadoutId>) {
+    for id in more {
+        if !bound.contains(&id) {
+            bound.push(id);
+        }
+    }
+}

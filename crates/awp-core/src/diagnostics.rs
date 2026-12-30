@@ -1,4 +1,4 @@
-use crate::{ProfileId, SkillKind, Span, SymbolKind};
+use crate::{ProfileId, SkillKind, Span, SymbolKind, TermId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +44,7 @@ pub enum DiagnosticCode {
         symbol: String,
     },
     GlossaryAvoidTerm {
+        term_id: TermId,
         avoided: String,
         preferred: String,
     },

@@ -1,4 +1,4 @@
-use crate::{AnyEntityId, FileId, ModuleId, Span, SymbolKind};
+use crate::{AnyEntityId, FileId, ModuleId, Scope, Span, SymbolKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7,6 +7,8 @@ pub struct SymbolInfo {
     pub symbol: String,
     pub module: ModuleId,
     pub kind: SymbolKind,
+    #[serde(default)]
+    pub scope: Scope,
     pub summary: String,
     pub span: Span,
 }

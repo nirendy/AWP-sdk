@@ -1,10 +1,11 @@
-use super::{explorer::empty_workspace, visual::visual};
+use super::{explorer::empty_workspace, proposals::file_proposals, visual::visual};
 use crate::session::Session;
-use crate::state::{Action, CenterTab, Studio};
-use awp_core::AnyEntityId;
+use crate::state::{Action, CenterTab, Section, Studio};
+use awp_core::{AnyEntityId, Scope};
 use awp_ui::{
-    IconKind, Theme, UiEvent, awp_editor, badge, empty_state, icon_button, labels, pill_button,
-    skill_preview, tr,
+    EditorOptions, IconKind, Theme, UiEvent, awp_editor_for, badge, empty_state,
+    highlight_kind_for_path, icon_button, labels, lock_badge, pill_button, scope_badge,
+    skill_preview, tr, tr_remote,
 };
 use egui::{Align, Label, Layout, RichText, ScrollArea, Ui};
 
@@ -23,15 +24,17 @@ pub fn center(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec
             });
         }
     });
+    let is_syncing = studio.is_syncing();
+    let scope = (studio.section, studio.filter);
     let Some(session) = &mut studio.session else {
         return;
     };
     if session.snapshot.files.is_empty() {
-        empty_workspace(ui, theme);
+        empty_workspace(ui, session, is_syncing, theme);
         return;
     }
     match studio.tab {
-        CenterTab::Visual => visual(ui, session, studio.section, theme, actions),
+        CenterTab::Visual => visual(ui, session, scope, theme, actions),
         CenterTab::Source => source(ui, session, theme, actions),
         CenterTab::Compiled => compiled(ui, session, theme),
         CenterTab::Split => {
@@ -58,7 +61,7 @@ pub fn center(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec
                     if studio.split_compiled {
                         compiled(ui, session, theme);
                     } else {
-                        visual(ui, session, studio.section, theme, actions);
+                        visual(ui, session, scope, theme, actions);
                     }
                 });
             egui::CentralPanel::default()
@@ -69,11 +72,27 @@ pub fn center(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec
 }
 
 fn selection(ui: &mut Ui, session: &Session, theme: &Theme, actions: &mut Vec<Action>) {
-    if session.selected().is_none() {
+    if session.selected().is_none() && session.document().is_none() {
         return;
     }
     if icon_button(ui, IconKind::Close, 26.0, false, tr!(show_workspace), theme).clicked() {
         actions.push(Action::ClearSelection);
+    }
+    if session
+        .active_source()
+        .is_some_and(|file| !awp_workspace::is_editable(file))
+    {
+        lock_badge(ui, theme);
+    }
+    if let Some(document) = session.document() {
+        badge(
+            ui,
+            labels::document_kind(document.kind),
+            theme.accent,
+            theme,
+        );
+        scope_badge(ui, &document.scope, &session.snapshot, theme);
+        return;
     }
     let Some(symbol) = session.selected_symbol() else {
         return;
@@ -85,15 +104,24 @@ fn selection(ui: &mut Ui, session: &Session, theme: &Theme, actions: &mut Vec<Ac
     {
         actions.push(Action::Ui(UiEvent::Reveal(symbol.span.clone())));
     }
-    badge(ui, labels::symbol_kind(symbol.kind), theme.accent, theme);
+    if Section::owning(&symbol.scope) != Section::holding(symbol.kind) {
+        badge(ui, labels::symbol_kind(symbol.kind), theme.accent, theme);
+    }
+    if symbol.scope != Scope::Workspace {
+        scope_badge(ui, &symbol.scope, &session.snapshot, theme);
+    }
 }
 
 fn source(ui: &mut Ui, session: &mut Session, theme: &Theme, actions: &mut Vec<Action>) {
     let Some(file) = session.active_source() else {
-        empty_workspace(ui, theme);
+        empty_workspace(ui, session, false, theme);
         return;
     };
     let id = file.id.clone();
+    let options = EditorOptions {
+        kind: highlight_kind_for_path(id.as_str()),
+        read_only: !awp_workspace::is_editable(file),
+    };
     let salt = session.editor_salt(&id);
     let mut text = file.content.clone();
     let diagnostics: Vec<_> = session
@@ -106,6 +134,30 @@ fn source(ui: &mut Ui, session: &mut Session, theme: &Theme, actions: &mut Vec<A
         if session.dirty().contains(&id) {
             badge(ui, tr!(unsaved), theme.warn, theme);
         }
+        for (shown, text, hint) in [
+            (
+                session.is_diverged(&id),
+                tr_remote!(changed_at_source),
+                tr_remote!(changed_at_source_hint),
+            ),
+            (
+                session.is_detached(&id),
+                tr_remote!(draft_detached),
+                tr_remote!(publish_detached_hint),
+            ),
+        ] {
+            if shown {
+                ui.scope(|ui| badge(ui, text, theme.accent2, theme))
+                    .response
+                    .on_hover_text(hint);
+            }
+        }
+        if (session.is_diverged(&id) || session.is_detached(&id))
+            && pill_button(ui, None, tr_remote!(discard_draft), false, theme).clicked()
+        {
+            actions.push(Action::AskDiscard(id.clone()));
+        }
+        file_proposals(ui, session, &id, theme, actions);
         ui.add(Label::new(path).truncate());
     });
     let layer = ui.layer_id();
@@ -120,11 +172,11 @@ fn source(ui: &mut Ui, session: &mut Session, theme: &Theme, actions: &mut Vec<A
     let shared = egui::UiBuilder::new().scope_id(egui::Id::unique("awp-source"));
     let output = ui
         .scope_builder(shared, |ui| {
-            awp_editor(ui, &salt, &mut text, &diagnostics, line, theme)
+            awp_editor_for(ui, &salt, &mut text, &diagnostics, line, options, theme)
         })
         .inner;
     if output.changed {
-        session.edit(&id, text);
+        session.type_text(&id, text, ui.ctx());
     }
     actions.extend(output.event.map(Action::Ui));
 }

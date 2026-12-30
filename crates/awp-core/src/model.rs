@@ -1,6 +1,6 @@
 use crate::{
-    BundleId, GuardId, LoadoutId, ModuleId, OutcomeId, OverlayId, PremiseId, PrincipleId,
-    ProfileId, SkillId, Span, TermId, WorkflowId,
+    AdviserId, BundleId, FileId, GuardId, LoadoutId, ModuleId, OutcomeId, OverlayId, PremiseId,
+    PrincipleId, ProfileId, ProjectId, Scope, SkillId, Span, TermId, WorkflowId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -223,6 +223,10 @@ pub struct Loadout {
     pub use_principles: Vec<PrincipleId>,
     pub use_bundles: Vec<BundleId>,
     pub skills: Vec<SkillId>,
+    #[serde(default)]
+    pub nested_loadouts: Vec<LoadoutId>,
+    #[serde(default)]
+    pub add_ons: Vec<String>,
     pub span: Span,
 }
 
@@ -264,4 +268,61 @@ pub struct IntentionalDrop {
     pub item: String,
     pub reason: String,
     pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    pub id: ProjectId,
+    pub slug: String,
+    pub name: String,
+    pub scope: Scope,
+    pub dispatcher: Option<String>,
+    pub bound_profiles: Vec<String>,
+    pub bound_loadouts: Vec<LoadoutId>,
+    pub workflow_files: Vec<FileId>,
+    pub has_tenets: bool,
+    pub has_glossary: bool,
+    pub has_guards: bool,
+    pub has_budgets: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Adviser {
+    pub id: AdviserId,
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub remit: String,
+    pub scope: Scope,
+    pub soul_file: Option<FileId>,
+    pub loadouts: Vec<LoadoutId>,
+    pub skills: Vec<SkillId>,
+    pub workflows: Vec<String>,
+    pub watches: Vec<String>,
+    pub adapters: Vec<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentKind {
+    StandingRule,
+    WorkflowDoc,
+    Rubric,
+    Soul,
+    SkillMarkdown,
+    PatchSeries,
+    Budget,
+    CatalogManifest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleDocument {
+    pub id: FileId,
+    pub title: String,
+    pub scope: Scope,
+    pub kind: DocumentKind,
+    pub relative_path: String,
+    pub token_count: usize,
 }

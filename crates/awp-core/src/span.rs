@@ -1,4 +1,4 @@
-use crate::FileId;
+use crate::{FileId, Scope, SourceOrigin};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -31,4 +31,26 @@ pub struct SourceFile {
     pub path: String,
     pub content: String,
     pub version: u64,
+    #[serde(default)]
+    pub scope: Scope,
+    #[serde(default)]
+    pub origin: SourceOrigin,
+}
+
+impl SourceFile {
+    pub fn local(
+        id: FileId,
+        path: impl Into<String>,
+        content: impl Into<String>,
+        version: u64,
+    ) -> Self {
+        Self {
+            id,
+            path: path.into(),
+            content: content.into(),
+            version,
+            scope: Scope::Workspace,
+            origin: SourceOrigin::Local,
+        }
+    }
 }

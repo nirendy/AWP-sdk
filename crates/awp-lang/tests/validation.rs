@@ -7,12 +7,7 @@ fn workspace(sources: &[&str], resolver: &dyn AttachmentResolver) -> WorkspaceSn
         .enumerate()
         .map(|(index, text)| {
             let path = format!("{index}.awp");
-            SourceFile {
-                id: FileId::new(&path),
-                path,
-                content: text.to_string(),
-                version: 1,
-            }
+            SourceFile::local(FileId::new(&path), path, *text, 1)
         })
         .collect();
     analyze(

@@ -3,8 +3,8 @@ use awp_core::{
     AnyEntityId, Guard, GuardMode, Overlay, PrincipleId, Skill, Term, WorkspaceSnapshot,
 };
 use awp_ui::{
-    IconKind, RailScope, Theme, UiEvent, badge, card, diagnostic_row, labels, pill_button,
-    section_header, symbol_row, tr, workflow_rail,
+    IconKind, RailScope, Theme, UiEvent, adviser_card, badge, card, diagnostic_row, labels,
+    pill_button, project_card, section_header, symbol_row, tr, workflow_rail,
 };
 use egui::{Color32, RichText, Ui};
 
@@ -16,6 +16,15 @@ pub fn card_for(
     id: &AnyEntityId,
     theme: &Theme,
 ) -> Option<UiEvent> {
+    match id {
+        AnyEntityId::Project(id) => {
+            return project_card(ui, snapshot.project(id)?, snapshot, theme);
+        }
+        AnyEntityId::Adviser(id) => {
+            return adviser_card(ui, snapshot.adviser(id)?, snapshot, theme);
+        }
+        _ => {}
+    }
     card(ui, theme, |ui| {
         ui.set_width(ui.available_width());
         match id {

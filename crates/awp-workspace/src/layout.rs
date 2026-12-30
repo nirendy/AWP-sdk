@@ -35,6 +35,8 @@ pub(crate) struct Places {
     standing: Vec<String>,
     workflow_names: Option<String>,
     projects: Option<String>,
+    entities: Option<String>,
+    graphs: Vec<String>,
     advisers: Option<String>,
     catalog: Option<String>,
     loadouts: Option<String>,
@@ -55,6 +57,8 @@ impl Places {
             standing: all(&layout.standing_dirs)?,
             workflow_names: one(&layout.workflow_names_dir)?,
             projects: one(&layout.projects_dir)?,
+            entities: one(&layout.project_entities_dir)?,
+            graphs: all(&layout.workflows_graph_dirs)?,
             advisers: one(&layout.advisers_dir)?,
             loadouts: catalog.as_deref().map(|root| join(root, "loadouts")),
             catalog,
@@ -99,11 +103,37 @@ impl Places {
     }
 
     fn project<'a>(&self, path: &'a str) -> Option<Place<'a>> {
+        if let Some(dir) = &self.entities
+            && let Some(slug) = inside(dir, path).and_then(|name| name.strip_suffix(".md"))
+            && !slug.starts_with('.')
+            && !slug.contains('/')
+        {
+            return Some(Place {
+                owner: Owner::Project(slug),
+                document: Some(DocumentKind::ProjectEntity),
+            });
+        }
         let (slug, rest) = owned(&self.projects, path)?;
+        let name = rest.rsplit('/').next()?;
+        let loadout = rest.starts_with("specs/loadouts/");
         let document = match rest {
             "budgets.yaml" | "budgets.yml" => Some(DocumentKind::Budget),
             PROJECT_MANIFEST | PROJECT_WORKFLOW => None,
-            _ if direct("workflows", rest, is_markdown) => Some(DocumentKind::WorkflowDoc),
+            "overview.md" => Some(DocumentKind::Overview),
+            "verification.yaml" | "verification.yml" => Some(DocumentKind::Verification),
+            "retired-skills.yaml" | "retired-skills.yml" => Some(DocumentKind::RetiredSkills),
+            _ if rest.starts_with("workflows/") && is_markdown(rest) => {
+                Some(DocumentKind::WorkflowDoc)
+            }
+            _ if rest.starts_with("decisions/") && is_markdown(rest) => Some(match name {
+                "index.md" => DocumentKind::Overview,
+                _ if name.ends_with(".spec.md") => DocumentKind::DecisionSpec,
+                _ => DocumentKind::Decision,
+            }),
+            _ if rest.starts_with("specs/") && is_markdown(rest) => Some(DocumentKind::ProjectSpec),
+            _ if loadout && yaml_stem(name) == Some("budgets") => Some(DocumentKind::Budget),
+            _ if loadout && is_own_record(name) => None,
+            _ if loadout && name.ends_with(".json") => Some(DocumentKind::ProjectSpec),
             _ if is_own_record(rest)
                 || direct("tenets", rest, is_yaml)
                 || direct("glossary", rest, is_yaml) =>
@@ -138,6 +168,13 @@ impl Places {
         let document = match rest {
             LOADOUT_MANIFEST => None,
             "patches/index.json" => Some(DocumentKind::PatchSeries),
+            "patches/checks.json" => Some(DocumentKind::Verification),
+            _ if rest.starts_with("patches/") && rest.ends_with(".patch") => {
+                Some(DocumentKind::PatchDiff)
+            }
+            _ if rest.starts_with("patches/") && rest.ends_with("/README.md") => {
+                Some(DocumentKind::PatchReadme)
+            }
             _ if is_skill(rest) => Some(DocumentKind::SkillMarkdown),
             _ => return None,
         };
@@ -151,17 +188,35 @@ impl Places {
         let any = |folders: &[String], accepts: fn(&str) -> bool| {
             folders.iter().any(|folder| direct(folder, path, accepts))
         };
-        let document = if any(&self.tenets, is_yaml) {
+        let catalog = self.catalog.as_deref().and_then(|dir| inside(dir, path));
+        let document = if any(&self.graphs, |name| {
+            name.ends_with(".ts") && name != "stage.ts"
+        }) {
+            Some(DocumentKind::WorkflowGraphSource)
+        } else if any(&self.tenets, |name| yaml_stem(name) == Some("budgets")) {
+            Some(DocumentKind::Budget)
+        } else if any(&self.tenets, is_yaml) {
             None
         } else if any(&self.workflows, is_markdown) || any(self.workflow_names.as_slice(), is_yaml)
         {
             Some(DocumentKind::WorkflowDoc)
         } else if any(&self.standing, is_markdown) {
             Some(DocumentKind::StandingRule)
-        } else if any(self.catalog.as_slice(), is_catalog_manifest) {
-            Some(DocumentKind::CatalogManifest)
         } else {
-            return None;
+            let name = catalog?;
+            Some(match name {
+                "add-on-interactions.json" => DocumentKind::AddOnInteractions,
+                "skill-coverage.json" => DocumentKind::SkillCoverage,
+                "registries.json" => DocumentKind::CatalogManifest,
+                _ if direct("add-on-contracts", name, |s| s.ends_with(".json")) => {
+                    DocumentKind::AddOnContract
+                }
+                _ if name.starts_with("runtime-patches/") && name.ends_with(".patch") => {
+                    DocumentKind::PatchDiff
+                }
+                _ if is_catalog_manifest(name) => DocumentKind::CatalogManifest,
+                _ => return None,
+            })
         };
         Some(Place {
             owner: Owner::Global,
@@ -225,7 +280,10 @@ fn is_skill(path: &str) -> bool {
 }
 
 fn is_own_record(path: &str) -> bool {
-    matches!(yaml_stem(path), Some("tenets" | "glossary" | "guards"))
+    matches!(
+        yaml_stem(path),
+        Some("tenets" | "base-tenets" | "proposed-tenets" | "glossary" | "guards")
+    )
 }
 
 fn is_catalog_manifest(name: &str) -> bool {

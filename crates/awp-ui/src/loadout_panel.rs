@@ -1,7 +1,8 @@
 use crate::icons::{IconKind, paint_icon};
-use crate::lineage_canvas::{impact_badges, impact_color};
+use crate::lineage_scene::{impact_badges, impact_color};
 use crate::scope_cards::composition_card;
 use crate::theme::{Theme, cr, lerp_color, with_alpha};
+use crate::view_filter::{Index, ViewFilter};
 use crate::widgets::{
     NavItem, badge, card, elided, empty_state, meta, paint_left, pill_button, section_header,
     segment_rects, sidebar_nav_row, token_meter, token_stack,
@@ -533,10 +534,16 @@ fn premise_bars(
 pub fn what_if_panel(
     ui: &mut Ui,
     snapshot: &WorkspaceSnapshot,
+    filter: ViewFilter<'_>,
     falsified: Option<&PremiseId>,
     theme: &Theme,
 ) -> Option<UiEvent> {
-    let premises: Vec<_> = snapshot.premises.iter().collect();
+    let index = Index::new(snapshot);
+    let is_kept = |premise: &&Premise| {
+        let id = premise.id.clone().into();
+        (filter.keep)(&index.scope(&id, &premise.span.file))
+    };
+    let premises: Vec<_> = snapshot.premises.iter().filter(is_kept).collect();
     if ui.available_width() < 520.0 {
         let chosen = premise_bars(ui, snapshot, premises, falsified, theme);
         return impact_list(ui, snapshot, falsified, theme).or(chosen);

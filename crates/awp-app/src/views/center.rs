@@ -25,7 +25,7 @@ pub fn center(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Vec
         }
     });
     let is_syncing = studio.is_syncing();
-    let scope = (studio.section, studio.filter);
+    let scope = (studio.section, &studio.filter);
     let Some(session) = &mut studio.session else {
         return;
     };
@@ -98,8 +98,12 @@ fn selection(ui: &mut Ui, session: &Session, theme: &Theme, actions: &mut Vec<Ac
         return;
     };
     let icon = IconKind::for_symbol(symbol.kind);
-    if pill_button(ui, Some(icon), &symbol.symbol, false, theme)
-        .on_hover_text(tr!(mode_source))
+    if pill_button(ui, Some(icon), symbol.label(), false, theme)
+        .on_hover_text(
+            [&symbol.symbol, tr!(mode_source)]
+                .map(|text: &str| text)
+                .join("\n"),
+        )
         .clicked()
     {
         actions.push(Action::Ui(UiEvent::Reveal(symbol.span.clone())));
@@ -218,10 +222,9 @@ fn compiled(ui: &mut Ui, session: &mut Session, theme: &Theme) {
             for variant in variants {
                 let loadout = variant.loadout_id.as_ref();
                 let label = loadout.map_or(tr!(standalone), |id| {
-                    session
-                        .snapshot
-                        .loadout(id)
-                        .map_or(id.as_str(), |loadout| &loadout.symbol)
+                    let loadout = AnyEntityId::from(id.clone());
+                    let loadout = session.snapshot.symbol(&loadout);
+                    loadout.map_or(id.as_str(), |loadout| loadout.label())
                 });
                 let active = variant.relative_path == skill.relative_path;
                 if pill_button(ui, None, label, active, theme)

@@ -1,6 +1,7 @@
 use super::{
+    markdown_skill::Markdown,
     read,
-    shelf::{Shelf, members},
+    shelf::{Shelf, members, members_of},
 };
 use crate::{
     layout::{PROFILE, PROJECT_MANIFEST, PROJECT_WORKFLOW, SEAT_WORKFLOWS},
@@ -24,7 +25,7 @@ impl<'a> Folder<'a> {
         self.files
             .iter()
             .copied()
-            .find(|file| read::file_name(&file.id) == name)
+            .find(|file| !self.kinds.contains_key(&file.id) && read::file_name(&file.id) == name)
     }
 
     fn documents(&self, kind: DocumentKind) -> impl Iterator<Item = &'a SourceFile> {
@@ -38,6 +39,7 @@ impl<'a> Folder<'a> {
         self.files.iter().any(|file| {
             !self.kinds.contains_key(&file.id)
                 && match read::file_name(&file.id).split('.').next() {
+                    Some("base-tenets" | "proposed-tenets") => name == "tenets",
                     Some(stem @ ("tenets" | "glossary" | "guards")) => stem == name,
                     _ => read::folder_name(&file.id) == name,
                 }
@@ -61,16 +63,50 @@ pub(super) fn project(project: &mut Project, folder: &Folder<'_>, shelf: &mut Sh
     let workflow = adapter
         .and_then(|source| read::json(source, &mut shelf.diagnostics))
         .unwrap_or(Value::Null);
-    project.name = bindings
-        .get("project")
-        .and_then(|about| read::text(about, &["name"]))
+    let entity = folder.documents(DocumentKind::ProjectEntity).next();
+    project.entity_file = entity.map(|f| f.id.clone());
+    let front = entity
+        .and_then(|file| {
+            read::yaml_slice(
+                file,
+                Markdown::split(&file.content).front?,
+                &mut shelf.diagnostics,
+            )
+        })
+        .unwrap_or_default();
+    let field = |key: &str| read::text(&front, &[key]).map(str::to_owned);
+    project.description = field("description").unwrap_or_default();
+    project.category = field("project_category");
+    project.status = field("status");
+    project.repositories = read::strings(&front, "repositories");
+    project.overview_file = folder
+        .documents(DocumentKind::Overview)
+        .find(|f| read::file_name(&f.id) == "overview.md")
+        .map(|f| f.id.clone());
+    project.has_decisions = folder.documents(DocumentKind::Decision).next().is_some();
+    project.has_specs = folder
+        .documents(DocumentKind::ProjectSpec)
+        .chain(folder.documents(DocumentKind::DecisionSpec))
+        .next()
+        .is_some();
+    project.bound_add_ons = members_of(&bindings, "addOn")
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    project.name = read::text(&front, &["title"])
+        .or_else(|| {
+            bindings
+                .get("project")
+                .and_then(|about| read::text(about, &["name"]))
+        })
         .unwrap_or(&project.slug)
         .to_owned();
-    project.dispatcher = workflow
-        .get("projectAdapter")
-        .and_then(|adapter| adapter.get("interface"))
-        .and_then(|interface| read::text(interface, &["dispatcher"]))
-        .map(str::to_owned);
+    project.adapter =
+        adapter.and_then(|source| Some(summary(source, workflow.get("projectAdapter")?)));
+    project.dispatcher = project
+        .adapter
+        .as_ref()
+        .and_then(|adapter| adapter.dispatcher.clone());
     project.bound_profiles = read::strings(&bindings, "profiles");
     let module = read::module_of(project.id.as_str());
     project.bound_loadouts = manifest
@@ -84,7 +120,11 @@ pub(super) fn project(project: &mut Project, folder: &Folder<'_>, shelf: &mut Sh
     project.has_glossary = folder.has_records("glossary");
     project.has_guards = folder.has_records("guards");
     project.has_budgets = folder.documents(DocumentKind::Budget).next().is_some();
-    if let Some(source) = manifest.or(adapter).or(folder.files.first().copied()) {
+    if let Some(source) = entity
+        .or(manifest)
+        .or(adapter)
+        .or(folder.files.first().copied())
+    {
         project.span = anchor(source, &[&project.name, &project.slug]);
     }
 }
@@ -115,12 +155,37 @@ pub(super) fn adviser(
         .content
         .find(slug)
         .map_or(0..0, |start| start..start + slug.len());
+    let bot = profile
+        .get("adapters")
+        .and_then(Value::as_mapping)
+        .into_iter()
+        .flatten()
+        .filter(|(_, adapter)| adapter.get("desired").and_then(Value::as_bool) != Some(false))
+        .map(|(_, adapter)| adapter)
+        .find(|value| read::text(value, &["agent_name", "agent_folder"]).is_some());
+    let runtime_name = bot.and_then(|value| read::text(value, &["agent_name"]));
+    let name = read::text(&profile, &["name", "title"]).unwrap_or(slug);
+    if let Some(other) = runtime_name.filter(|other| *other != name) {
+        let detail = format!(
+            "Adviser {slug} is named {name:?} in the profile and {other:?} in the bot adapter."
+        );
+        diagnostics.push(read::warning(
+            source,
+            declared.clone(),
+            DiagnosticCode::SyntaxError { detail },
+        ));
+    }
     Some(Adviser {
+        presence: read::text(&profile, &["presence"]).map(Into::into),
+        council_seat: profile.get("council_seat").and_then(Value::as_bool),
+        runtime_name: runtime_name.map(Into::into),
+        bot_id: bot
+            .and_then(|value| read::text(value, &["agent_folder"]))
+            .map(Into::into),
+        marketplace_only: false,
         id: id.clone(),
         slug: slug.to_owned(),
-        name: read::text(&profile, &["name", "title"])
-            .unwrap_or(slug)
-            .to_owned(),
+        name: name.into(),
         description: text(&["description"]),
         remit: text(&["remit"]),
         scope: Scope::Adviser(id.clone()),
@@ -135,4 +200,43 @@ pub(super) fn adviser(
         adapters,
         span: span(source, declared),
     })
+}
+
+fn summary(source: &SourceFile, adapter: &Value) -> ProjectAdapterSummary {
+    let interface = adapter.get("interface").unwrap_or(adapter);
+    let dispatcher = read::text(interface, &["dispatcher"]).map(|path| {
+        if let Some(tail) = path.strip_prefix(".awp/")
+            && let Some((root, _)) = source.id.as_str().rsplit_once('/')
+        {
+            format!("{root}/{tail}")
+        } else {
+            path.to_owned()
+        }
+    });
+    let markers = match interface.get("markers") {
+        Some(Value::Mapping(items)) => items
+            .values()
+            .filter_map(|v| v.as_str().map(Into::into))
+            .collect(),
+        _ => read::strings(interface, "markers"),
+    };
+    let modules = read::items(adapter, "modules")
+        .iter()
+        .map(|item| {
+            let text = |key: &str| read::text(item, &[key]).unwrap_or_default().to_owned();
+            AdapterModuleSummary {
+                id: text("id"),
+                kind: text("kind"),
+                label: text("label"),
+                enabled: item.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                resource_count: read::items(item, "resources").len(),
+            }
+        })
+        .collect();
+    ProjectAdapterSummary {
+        entrypoint: read::text(interface, &["entrypoint"]).map(Into::into),
+        dispatcher,
+        markers,
+        modules,
+    }
 }

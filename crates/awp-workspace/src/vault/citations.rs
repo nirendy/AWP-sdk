@@ -20,7 +20,7 @@ struct Scope {
     tenets: Vec<Cited>,
 }
 
-pub(super) struct Citations {
+pub(crate) struct Citations {
     scopes: Index<Scope>,
     modules: BTreeMap<String, FileId>,
 }
@@ -42,11 +42,12 @@ pub(super) fn tenet_id(module: &ModuleId, record: &Record<'_>) -> Option<AnyEnti
         .or_else(|| Some(record.key.split_once(':')?.0.to_owned()))?;
     let withdrawn = record
         .text(&["status"])
-        .is_some_and(|status| is_withdrawn(&status));
+        .is_some_and(|status| status != "deprecated" && is_withdrawn(&status));
     let symbol = slug(record.key);
     match role.as_str() {
         "premise" => PremiseId::from_symbol(module, symbol).ok().map(Into::into),
-        "principle" | "vision" if !withdrawn => PrincipleId::from_symbol(module, symbol)
+        "vision" if !withdrawn => VisionId::from_symbol(module, symbol).ok().map(Into::into),
+        "principle" if !withdrawn => PrincipleId::from_symbol(module, symbol)
             .ok()
             .map(Into::into),
         _ => None,
@@ -54,7 +55,7 @@ pub(super) fn tenet_id(module: &ModuleId, record: &Record<'_>) -> Option<AnyEnti
 }
 
 impl Citations {
-    pub fn new(documents: &[Document<'_>]) -> Self {
+    pub(super) fn new(documents: &[Document<'_>]) -> Self {
         let mut scopes: Index<Scope> = BTreeMap::new();
         let mut modules = BTreeMap::new();
         for document in documents {
@@ -88,7 +89,7 @@ impl Citations {
                     })
                 })
                 .collect();
-            if !scope.tenets.is_empty() {
+            if !scope.tenets.is_empty() || !scope.reexports.is_empty() {
                 modules.insert(document.module.to_string(), file.clone());
             }
         }
@@ -109,7 +110,7 @@ impl Citations {
         Self { scopes, modules }
     }
 
-    pub fn resolve(&self, file: &FileId, citation: &str) -> Option<&Cited> {
+    pub(super) fn resolve(&self, file: &FileId, citation: &str) -> Option<&Cited> {
         let (aliases, key) = citation.rsplit_once('#').unwrap_or(("", citation));
         let mut file = file;
         for alias in aliases.split('#').filter(|alias| !alias.is_empty()) {
@@ -121,6 +122,31 @@ impl Citations {
                 .or_else(|| self.modules.get(alias))?;
         }
         self.find(file, key, &mut Visited::new())
+    }
+
+    pub(crate) fn decision_tenet(&self, file: &FileId, citation: &str) -> Option<AnyEntityId> {
+        let (root, _) = file.as_str().rsplit_once("/decisions/")?;
+        let named = ["tenets", "base-tenets", "proposed-tenets"]
+            .into_iter()
+            .flat_map(|stem| {
+                ["yaml", "yml"].map(move |ext| FileId::new(format!("{root}/{stem}.{ext}")))
+            });
+        let prefix = format!("{root}/tenets/");
+        let mut parts = self
+            .scopes
+            .range(FileId::new(&prefix)..)
+            .map(|(id, _)| id)
+            .take_while(|id| id.as_str().starts_with(&prefix))
+            .filter(|id| {
+                let name = &id.as_str()[prefix.len()..];
+                !name.contains('/') && (name.ends_with(".yaml") || name.ends_with(".yml"))
+            });
+        named
+            .filter(|id| self.scopes.contains_key(id))
+            .find_map(|id| self.resolve(&id, citation))
+            .or_else(|| parts.find_map(|id| self.resolve(id, citation)))
+            .or_else(|| self.resolve(file, citation))
+            .map(|c| c.id.clone())
     }
 
     pub fn premises(&self, file: &FileId, key: &str) -> Vec<PremiseId> {
@@ -137,7 +163,13 @@ impl Citations {
         scope
             .tenets
             .iter()
-            .find(|tenet| tenet.key == key || slug(&tenet.key) == key)
+            .find(|tenet| {
+                tenet.key == key
+                    || slug(&tenet.key) == key
+                    || key.split_once(':').is_some_and(|(kind, name)| {
+                        kind == tenet.id.kind().as_str() && name == slug(&tenet.key)
+                    })
+            })
             .or_else(|| {
                 scope
                     .reexports
@@ -170,7 +202,10 @@ impl Citations {
 
 fn sibling_tenets(file: &FileId) -> Option<FileId> {
     let (directory, name) = file.as_str().rsplit_once('/')?;
-    let extension = name.strip_prefix("guards.")?;
+    let (stem, extension) = name.rsplit_once('.')?;
+    if !matches!(stem, "guards" | "proposed-tenets" | "base-tenets") {
+        return None;
+    }
     Some(FileId::new(format!("{directory}/tenets.{extension}")))
 }
 

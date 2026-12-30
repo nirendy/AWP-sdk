@@ -1,11 +1,16 @@
 use crate::{
-    AdviserId, BundleId, FileId, GuardId, LoadoutId, ModuleId, OutcomeId, OverlayId, PremiseId,
-    PrincipleId, ProfileId, ProjectId, Scope, SkillId, Span, TermId, WorkflowId,
+    AdviserId, AnyEntityId, BundleId, DecisionId, FileId, GuardId, LoadoutId, ModuleId, OutcomeId,
+    OverlayId, PremiseId, PrincipleId, ProfileId, ProjectId, Scope, SkillId, Span, TermId,
+    VisionId, WorkflowId,
 };
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Premise {
+    #[serde(default)]
+    pub priority: Option<u8>,
+    #[serde(default)]
+    pub confidence: Option<u8>,
     pub id: PremiseId,
     pub symbol: String,
     pub module: ModuleId,
@@ -16,9 +21,10 @@ pub struct Premise {
     pub span: Span,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PremiseStatus {
+    #[default]
     Accepted,
     Proposed,
     Deprecated,
@@ -26,6 +32,18 @@ pub enum PremiseStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Principle {
+    #[serde(default)]
+    pub from_visions: Vec<VisionId>,
+    #[serde(default)]
+    pub from_principles: Vec<PrincipleId>,
+    #[serde(default)]
+    pub status: PremiseStatus,
+    #[serde(default)]
+    pub priority: Option<u8>,
+    #[serde(default)]
+    pub confidence: Option<u8>,
+    #[serde(default)]
+    pub standalone: bool,
     pub id: PrincipleId,
     pub symbol: String,
     pub module: ModuleId,
@@ -86,6 +104,12 @@ pub struct Bundle {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Term {
+    #[serde(default)]
+    pub related: Vec<String>,
+    #[serde(default)]
+    pub imports: Vec<String>,
+    #[serde(default)]
+    pub status: Option<String>,
     pub id: TermId,
     pub symbol: String,
     pub module: ModuleId,
@@ -97,6 +121,10 @@ pub struct Term {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Guard {
+    #[serde(default)]
+    pub serves_tenets: Vec<AnyEntityId>,
+    #[serde(default)]
+    pub tensions_tenets: Vec<AnyEntityId>,
     pub id: GuardId,
     pub symbol: String,
     pub module: ModuleId,
@@ -193,6 +221,12 @@ pub struct Attachment {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workflow {
+    #[serde(default)]
+    pub triggers: Vec<String>,
+    #[serde(default)]
+    pub loadout: Option<LoadoutId>,
+    #[serde(default)]
+    pub edges: Vec<WorkflowEdge>,
     pub id: WorkflowId,
     pub symbol: String,
     pub module: ModuleId,
@@ -206,6 +240,16 @@ pub struct Workflow {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowStep {
+    #[serde(default)]
+    pub entry: bool,
+    #[serde(default)]
+    pub loadout: Option<LoadoutId>,
+    #[serde(default)]
+    pub triggers: Vec<String>,
+    #[serde(default)]
+    pub skill_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<OverlayId>,
     pub order: usize,
     pub symbol: String,
     pub title: String,
@@ -213,6 +257,15 @@ pub struct WorkflowStep {
     pub manual_gate: bool,
     pub next: Vec<String>,
     pub span: Span,
+}
+
+impl WorkflowStep {
+    pub fn invocation(&self) -> Option<AnyEntityId> {
+        self.skill
+            .clone()
+            .map(Into::into)
+            .or_else(|| self.overlay.clone().map(Into::into))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +325,26 @@ pub struct IntentionalDrop {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub repositories: Vec<String>,
+    #[serde(default)]
+    pub bound_add_ons: Vec<String>,
+    #[serde(default)]
+    pub entity_file: Option<FileId>,
+    #[serde(default)]
+    pub overview_file: Option<FileId>,
+    #[serde(default)]
+    pub adapter: Option<ProjectAdapterSummary>,
+    #[serde(default)]
+    pub has_decisions: bool,
+    #[serde(default)]
+    pub has_specs: bool,
     pub id: ProjectId,
     pub slug: String,
     pub name: String,
@@ -289,6 +362,16 @@ pub struct Project {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Adviser {
+    #[serde(default)]
+    pub presence: Option<String>,
+    #[serde(default)]
+    pub council_seat: Option<bool>,
+    #[serde(default)]
+    pub runtime_name: Option<String>,
+    #[serde(default)]
+    pub bot_id: Option<String>,
+    #[serde(default)]
+    pub marketplace_only: bool,
     pub id: AdviserId,
     pub slug: String,
     pub name: String,
@@ -307,6 +390,19 @@ pub struct Adviser {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DocumentKind {
+    Decision,
+    DecisionSpec,
+    ProjectSpec,
+    ProjectEntity,
+    Overview,
+    PatchDiff,
+    PatchReadme,
+    AddOnContract,
+    AddOnInteractions,
+    SkillCoverage,
+    WorkflowGraphSource,
+    Verification,
+    RetiredSkills,
     StandingRule,
     WorkflowDoc,
     Rubric,
@@ -325,4 +421,68 @@ pub struct RuleDocument {
     pub kind: DocumentKind,
     pub relative_path: String,
     pub token_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionStatus {
+    Accepted,
+    Proposed,
+    Deprecated,
+    Superseded,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vision {
+    pub id: VisionId,
+    pub symbol: String,
+    pub module: ModuleId,
+    pub statement: String,
+    pub status: PremiseStatus,
+    pub priority: Option<u8>,
+    pub confidence: Option<u8>,
+    pub owner: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decision {
+    pub id: DecisionId,
+    pub symbol: String,
+    pub module: ModuleId,
+    pub title: String,
+    pub area: String,
+    pub status: DecisionStatus,
+    pub summary: String,
+    pub review_trigger: Option<String>,
+    pub serves: Vec<AnyEntityId>,
+    pub tensions: Vec<AnyEntityId>,
+    pub upstream: Vec<String>,
+    pub spec_file: Option<FileId>,
+    pub body_lines: usize,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdapterModuleSummary {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    pub enabled: bool,
+    pub resource_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectAdapterSummary {
+    pub entrypoint: Option<String>,
+    pub dispatcher: Option<String>,
+    pub markers: Vec<String>,
+    pub modules: Vec<AdapterModuleSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowEdge {
+    pub from: String,
+    pub to: String,
+    pub kind: String,
+    pub label: Option<String>,
 }

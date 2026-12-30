@@ -1,4 +1,5 @@
 mod manifest;
+mod scopes;
 
 use super::*;
 use std::fs;

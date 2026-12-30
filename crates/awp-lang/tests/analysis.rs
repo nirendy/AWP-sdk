@@ -109,6 +109,8 @@ fn rename_replaces_only_the_name_after_a_unicode_module_and_preserves_source_off
 fn imported_entities_bind_before_awp_declarations_and_keep_yaml_available_for_navigation() {
     let yaml = source("base.yaml", "key: Existing\nvalue: External");
     let premise = Premise {
+        priority: Default::default(),
+        confidence: Default::default(),
         id: PremiseId::new("base#premise:existing"),
         module: ModuleId::new("base"),
         symbol: "Existing".into(),
@@ -354,6 +356,8 @@ skill Bad : rule { trigger "Pick" route "Choose" -> invoke Absent }
 fn imported_links_can_target_local_declarations_but_dangling_imports_are_reported() {
     let imported = source("checks.yaml", "guard: Check");
     let guard = Guard {
+        serves_tenets: Default::default(),
+        tensions_tenets: Default::default(),
         id: GuardId::new("base#guard:check"),
         symbol: "Check".into(),
         module: ModuleId::new("base"),

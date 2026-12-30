@@ -45,14 +45,41 @@ impl FromStr for ScopeFilter {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Selection {
     pub files: BTreeSet<FileId>,
     pub skills: BTreeSet<SkillId>,
     pub profiles: BTreeSet<ProfileId>,
 }
 
+impl Selection {
+    pub fn union(scopes: &[ScopeFilter], snapshot: &WorkspaceSnapshot) -> Result<Option<Self>> {
+        let mut union = Self::default();
+        let mut is_whole = scopes.is_empty();
+        for scope in scopes {
+            match scope.select(snapshot)? {
+                Some(selection) => {
+                    union.files.extend(selection.files);
+                    union.skills.extend(selection.skills);
+                    union.profiles.extend(selection.profiles);
+                }
+                None => is_whole = true,
+            }
+        }
+        Ok((!is_whole).then_some(union))
+    }
+
+    pub fn holds(&self, symbol: &SymbolInfo) -> bool {
+        match &symbol.id {
+            AnyEntityId::Skill(id) if self.skills.contains(id) => true,
+            AnyEntityId::Profile(id) if self.profiles.contains(id) => true,
+            _ => self.files.contains(&symbol.span.file),
+        }
+    }
+}
+
 impl ScopeFilter {
-    pub fn select(&self, snapshot: &WorkspaceSnapshot) -> Result<Option<Selection>> {
+    fn select(&self, snapshot: &WorkspaceSnapshot) -> Result<Option<Selection>> {
         let mut scopes = BTreeSet::new();
         let mut opened: Option<&Loadout> = None;
         let mut profiles: BTreeSet<&ProfileId> = BTreeSet::new();

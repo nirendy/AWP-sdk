@@ -9,6 +9,8 @@ pub struct SymbolInfo {
     pub kind: SymbolKind,
     #[serde(default)]
     pub scope: Scope,
+    #[serde(default)]
+    pub display_name: Option<String>,
     pub summary: String,
     pub span: Span,
 }
@@ -51,4 +53,10 @@ pub struct WorkspaceStats {
     pub warning_count: usize,
     pub total_trigger_tokens: usize,
     pub total_body_tokens: usize,
+}
+
+impl SymbolInfo {
+    pub fn label(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.symbol)
+    }
 }

@@ -82,10 +82,29 @@ impl Intake<'_> {
             if matches!(owner, Owner::Adviser(slug) if !seats.contains(slug)) {
                 continue;
             }
+            let id = self.file_id(relative)?;
+            let path = utf8(path)?;
+            let bytes = fs::read(path).with_context(|| format!("Cannot read {path}"))?;
+            let Ok(content) = String::from_utf8(bytes) else {
+                seed.diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Warning,
+                    code: DiagnosticCode::SyntaxError {
+                        detail: format!("Skipped {id}: invalid UTF-8"),
+                    },
+                    span: start(id),
+                    quick_fix: None,
+                });
+                continue;
+            };
+            if let Owner::Project(slug) = owner
+                && document == Some(DocumentKind::ProjectEntity)
+            {
+                self.owners.match_entity(slug);
+                self.register(owner, relative, seed)?;
+            }
             let Some(scope) = self.owners.scope(owner) else {
                 continue;
             };
-            let id = self.file_id(relative)?;
             if let Some(kind) = document {
                 seed.documents.push(RuleDocument {
                     id: id.clone(),
@@ -96,11 +115,10 @@ impl Intake<'_> {
                     token_count: 0,
                 });
             }
-            let path = utf8(path)?;
             seed.files.push(SourceFile {
                 id,
                 path: path.to_owned(),
-                content: fs::read_to_string(path).with_context(|| format!("Cannot read {path}"))?,
+                content,
                 version: 1,
                 scope,
                 origin: self.origin(relative),
@@ -113,31 +131,46 @@ impl Intake<'_> {
         let Some(owner) = self.places.folder(relative) else {
             return Ok(());
         };
-        let span = Span {
-            file: self.file_id(relative)?,
-            start_byte: 0,
-            end_byte: 0,
-            start_line: 1,
-            start_col: 1,
-            end_line: 1,
-            end_col: 1,
-        };
+        self.register(owner, relative, seed)
+    }
+
+    fn register(
+        &mut self,
+        owner: Owner<'_>,
+        relative: &str,
+        seed: &mut WorkspaceSnapshot,
+    ) -> Result<()> {
+        let span = start(self.file_id(relative)?);
         match (owner, self.owners.scope(owner)) {
-            (Owner::Project(slug), Some(Scope::Project(id))) => seed.projects.push(Project {
-                scope: Scope::Project(id.clone()),
-                id,
-                slug: slug.to_owned(),
-                name: slug.to_owned(),
-                dispatcher: None,
-                bound_profiles: Vec::new(),
-                bound_loadouts: Vec::new(),
-                workflow_files: Vec::new(),
-                has_tenets: false,
-                has_glossary: false,
-                has_guards: false,
-                has_budgets: false,
-                span,
-            }),
+            (Owner::Project(slug), Some(Scope::Project(id)))
+                if !seed.projects.iter().any(|p| p.id == id) =>
+            {
+                seed.projects.push(Project {
+                    description: Default::default(),
+                    category: Default::default(),
+                    status: Default::default(),
+                    repositories: Default::default(),
+                    bound_add_ons: Default::default(),
+                    entity_file: Default::default(),
+                    overview_file: Default::default(),
+                    adapter: Default::default(),
+                    has_decisions: Default::default(),
+                    has_specs: Default::default(),
+                    scope: Scope::Project(id.clone()),
+                    id,
+                    slug: slug.to_owned(),
+                    name: slug.to_owned(),
+                    dispatcher: None,
+                    bound_profiles: Vec::new(),
+                    bound_loadouts: Vec::new(),
+                    workflow_files: Vec::new(),
+                    has_tenets: false,
+                    has_glossary: false,
+                    has_guards: false,
+                    has_budgets: false,
+                    span,
+                })
+            }
             (Owner::Loadout(slug), Some(Scope::Loadout(id))) => seed.loadouts.push(Loadout {
                 id,
                 symbol: slug.to_owned(),
@@ -205,6 +238,22 @@ impl Owners {
         }
     }
 
+    fn match_entity(&mut self, slug: &str) {
+        if self.projects.contains_key(slug) {
+            return;
+        }
+        let key = kebab_slug(slug);
+        let mut matches = self
+            .projects
+            .iter()
+            .filter(|(name, _)| kebab_slug(name) == key);
+        if let Some((_, id)) = matches.next()
+            && matches.next().is_none()
+        {
+            self.projects.insert(slug.to_owned(), id.clone());
+        }
+    }
+
     fn scope(&mut self, owner: Owner<'_>) -> Option<Scope> {
         let module = &self.module;
         match owner {
@@ -240,4 +289,16 @@ fn claim<T: Clone + PartialEq>(
         .find(|id| !ids.values().any(|taken| taken == id))?;
     ids.insert(slug.to_owned(), id.clone());
     Some(id)
+}
+
+fn start(file: FileId) -> Span {
+    Span {
+        file,
+        start_byte: 0,
+        end_byte: 0,
+        start_line: 1,
+        start_col: 1,
+        end_line: 1,
+        end_col: 1,
+    }
 }

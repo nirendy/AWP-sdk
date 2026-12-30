@@ -26,6 +26,10 @@ fn segments(file: &SourceFile) -> Vec<String> {
         .pop()
         .and_then(|name| name.rsplit_once('.'))
         .map_or("", |(stem, _)| stem);
+    let stem = match (stem, &file.scope) {
+        ("base-tenets", Scope::Global) => "base",
+        _ => stem,
+    };
     if let Some(&directory @ ("tenets" | "glossary")) = parts.last() {
         parts.pop();
         if stem != directory {

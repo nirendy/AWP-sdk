@@ -1,24 +1,23 @@
-use crate::icons::{IconKind, icon_button, paint_icon};
-use crate::lineage_layout::{Edge, Lineage, LineageScope, Node, Trace};
-use crate::theme::{Theme, cr, lerp_color, with_alpha};
-use crate::widgets::{
-    badge, badge_text, elided, empty_state, meta, paint_badge, paint_left, pill_button,
-};
-use crate::{UiEvent, labels, tr};
-use awp_core::{
-    AnyEntityId, FalsificationReport, FramingMode, GroundingMode, ImpactSeverity, PremiseId,
-    SymbolKind, WorkspaceSnapshot,
-};
+use crate::icons::{IconKind, icon_button};
+use crate::lineage_layout::{Lineage, Openness};
+use crate::lineage_scene::{Scene, impact_badges};
+use crate::lineage_select::{Graph, LaneKey, Layers, LineageScope};
+use crate::theme::{Theme, cr, with_alpha};
+use crate::view_filter::ViewFilter;
+use crate::widgets::{badge, empty_state, pill_button, search_field};
+use crate::{UiEvent, tr, tr_views};
+use awp_core::{AnyEntityId, FalsificationReport, ImpactSeverity, PremiseId, WorkspaceSnapshot};
 use egui::emath::TSTransform;
-use egui::epaint::CubicBezierShape;
 use egui::{
-    Align, Align2, Color32, CursorIcon, FontId, Layout, Painter, Pos2, Rect, Response, RichText,
-    Role, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo,
+    Align, CursorIcon, Layout, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,
+    UiBuilder, Vec2, WidgetInfo,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-const HEADER_HEIGHT: f32 = 30.0;
-const FOOTER_HEIGHT: f32 = 44.0;
+pub(crate) const HEADER_HEIGHT: f32 = 30.0;
+const FOOTER_HEIGHT: f32 = 40.0;
+const MARGIN: f32 = 16.0;
+const FIT_RANGE: (f32, f32) = (0.78, 1.1);
 const ZOOM_RANGE: (f32, f32) = (0.35, 3.0);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +25,10 @@ pub struct LineageState {
     pub pan: Vec2,
     pub zoom: f32,
     pub traced: Option<AnyEntityId>,
+    pub follow: bool,
+    pub layers: Layers,
+    pub search: String,
+    pub lanes: BTreeMap<LaneKey, bool>,
 }
 
 impl Default for LineageState {
@@ -34,6 +37,10 @@ impl Default for LineageState {
             pan: Vec2::ZERO,
             zoom: 1.0,
             traced: None,
+            follow: false,
+            layers: Layers::default(),
+            search: String::new(),
+            lanes: BTreeMap::new(),
         }
     }
 }
@@ -44,17 +51,18 @@ impl LineageState {
         self.zoom = 1.0;
     }
 
+    pub fn focus(&mut self, traced: Option<AnyEntityId>) {
+        self.reset_view();
+        self.follow = traced.is_some();
+        self.traced = traced;
+    }
+
     pub(crate) fn transform(&self, view: Rect, graph: Rect) -> TSTransform {
-        let fit = (view.width() / graph.width().max(1.0))
-            .min(view.height() / graph.height().max(1.0))
-            .clamp(0.55, 1.15);
+        let fit = (view.width() / graph.width().max(1.0)).clamp(FIT_RANGE.0, FIT_RANGE.1);
         let scale = fit * self.zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
-        let visible = (graph.size() * fit).min(view.size()) / fit;
-        let focus = graph.min + visible * 0.5;
-        TSTransform::new(
-            view.center().to_vec2() + self.pan - focus.to_vec2() * scale,
-            scale,
-        )
+        let slack = (view.width() - graph.width() * scale).max(0.0) * 0.5;
+        let corner = view.min.to_vec2() + Vec2::new(slack, 0.0);
+        TSTransform::new(corner + self.pan - graph.min.to_vec2() * scale, scale)
     }
 
     pub(crate) fn zoom_at(&mut self, pointer: Pos2, factor: f32, view: Rect, graph: Rect) {
@@ -62,34 +70,55 @@ impl LineageState {
         self.zoom = (self.zoom * factor).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
         self.pan += pointer - self.transform(view, graph) * anchor;
     }
-}
 
-struct Scene<'a> {
-    snapshot: &'a WorkspaceSnapshot,
-    lineage: Lineage,
-    trace: Option<Trace>,
-    falsified: Option<&'a PremiseId>,
-    impact: HashMap<&'a AnyEntityId, ImpactSeverity>,
-    theme: &'a Theme,
+    fn settle(&mut self, view: Rect, graph: Rect) {
+        let shown = self.transform(view, graph) * graph;
+        let slack = |low: f32, high: f32, from: f32, to: f32| {
+            let (first, last) = ((to - high).min(0.0), (from - low).max(0.0));
+            0.0_f32.clamp(first.min(last), last.max(first))
+        };
+        let spare = (view.height() - shown.height()).max(0.0);
+        self.pan.x += slack(shown.left(), shown.right(), view.left(), view.right());
+        if spare > 0.0 {
+            self.pan.y += view.top() - shown.top();
+        } else {
+            self.pan.y += slack(shown.top(), shown.bottom(), view.top(), view.bottom());
+        }
+    }
+
+    fn reveal(&mut self, place: Rect, view: Rect, graph: Rect) {
+        let shown = self.transform(view, graph) * place;
+        let offset = view.center() - shown.center();
+        if shown.left() < view.left() || shown.right() > view.right() {
+            self.pan.x += offset.x;
+        }
+        self.pan.y += offset.y;
+    }
 }
 
 pub fn lineage_canvas(
     ui: &mut Ui,
     snapshot: &WorkspaceSnapshot,
-    scope: &LineageScope,
+    (scope, filter): (&LineageScope, ViewFilter<'_>),
     falsified: Option<&PremiseId>,
     state: &mut LineageState,
     theme: &Theme,
 ) -> Option<UiEvent> {
-    let lineage = Lineage::new(snapshot, scope);
-    if lineage.nodes.is_empty() {
-        empty_state(
-            ui,
-            IconKind::Lineage,
-            tr!(no_edges),
-            tr!(no_edges_hint),
-            theme,
-        );
+    let graph = Graph::new(snapshot, scope, filter, state.layers);
+    let search = state.search.trim().to_lowercase();
+    let lineage = Lineage::new(
+        graph,
+        &Openness {
+            chosen: &state.lanes,
+            focus: filter.focus,
+            traced: state.traced.as_ref(),
+            search: &search,
+        },
+    );
+    toolbar(ui, state, &lineage, theme);
+    if lineage.lanes.is_empty() {
+        let (title, hint) = (tr!(no_edges), tr!(no_edges_hint));
+        empty_state(ui, IconKind::Lineage, title, hint, theme);
         return None;
     }
     let traced = state.traced.as_ref().and_then(|id| lineage.find(id));
@@ -102,6 +131,7 @@ pub fn lineage_canvas(
             .and_then(|id| snapshot.falsification_for(id))
             .map(impact_by_id)
             .unwrap_or_default(),
+        search,
         theme,
     };
     let available = ui.available_size();
@@ -116,27 +146,32 @@ pub fn lineage_canvas(
     );
     response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, tr!(rail_lineage)));
     let view = Rect::from_min_max(
-        rect.min + Vec2::new(20.0, HEADER_HEIGHT),
-        rect.max - Vec2::new(20.0, FOOTER_HEIGHT),
+        rect.min + Vec2::new(MARGIN, HEADER_HEIGHT + 6.0),
+        rect.max - Vec2::new(MARGIN, FOOTER_HEIGHT),
     );
-    let graph = scene.lineage.bounds();
-    navigate(ui, &response, state, view, graph);
-    let transform = state.transform(view, graph);
-    let hovered = response
-        .hover_pos()
-        .filter(|_| !response.dragged())
-        .and_then(|pos| scene.lineage.hit(transform.inverse() * pos));
+    let bounds = scene.lineage.bounds();
+    if std::mem::take(&mut state.follow)
+        && let Some(index) = traced
+    {
+        state.reveal(scene.lineage.nodes[index].rect, view, bounds);
+    }
+    navigate(ui, &response, state, view, bounds);
+    let transform = state.transform(view, bounds);
+    let pointer = response.hover_pos().filter(|_| !response.dragged());
+    let pointer = pointer
+        .filter(|pos| pos.y > rect.top() + HEADER_HEIGHT && pos.y < rect.bottom() - FOOTER_HEIGHT)
+        .map(|pos| transform.inverse() * pos);
+    let hovered = pointer.and_then(|point| scene.lineage.hit(point));
+    let banner = pointer
+        .and_then(|point| scene.lineage.banner_at(point))
+        .map(|lane| lane.key.clone());
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, cr(10.0), with_alpha(theme.bg_bottom, 0.6));
-    scene.paint_grid(&painter, rect, &transform);
-    for (index, edge) in scene.lineage.edges.iter().enumerate() {
-        scene.paint_edge(&painter, index, edge, &transform);
-    }
-    for index in 0..scene.lineage.nodes.len() {
-        scene.paint_node(&painter, index, hovered == Some(index), &transform);
-    }
+    let body = painter.with_clip_rect(rect.with_min_y(rect.top() + HEADER_HEIGHT));
+    scene.paint(&body, view, (hovered, banner.as_ref()), &transform);
     scene.paint_headers(&painter, rect, &transform);
+    scroll_thumb(&painter, view, transform * bounds, theme);
     painter.rect_stroke(
         rect,
         cr(10.0),
@@ -145,8 +180,10 @@ pub fn lineage_canvas(
     );
 
     let mut event = None;
-    if let Some(index) = hovered {
+    if hovered.is_some() || banner.is_some() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if let Some(index) = hovered {
         scene.tooltip(ui, &response, &scene.lineage.nodes[index]);
     }
     if response.double_clicked()
@@ -159,16 +196,91 @@ pub fn lineage_canvas(
         });
         state.traced = Some(id);
     } else if response.clicked() {
-        state.traced = hovered
-            .map(|index| scene.lineage.nodes[index].id.clone())
-            .filter(|id| state.traced.as_ref() != Some(id));
+        if let Some(key) = banner {
+            let lanes = scene.lineage.lanes.iter();
+            let is_open = lanes.clone().any(|l| l.key == key && l.is_open);
+            if is_open && traced.is_some_and(|index| scene.lane_of(index) == Some(&key)) {
+                state.traced = None;
+            }
+            state.lanes.insert(key, !is_open);
+        } else {
+            state.traced = hovered
+                .map(|index| scene.lineage.nodes[index].id.clone())
+                .filter(|id| state.traced.as_ref() != Some(id));
+        }
     }
     let footer = Rect::from_min_max(
         Pos2::new(rect.left() + 10.0, rect.bottom() - FOOTER_HEIGHT),
-        rect.max - Vec2::new(10.0, 6.0),
+        rect.max - Vec2::new(10.0, 4.0),
     );
+    let strip = footer.expand2(Vec2::new(9.0, 3.0));
+    painter.rect_filled(strip, cr(9.0), theme.surface);
     let action = scene.footer(ui, footer, state);
     event.or(action)
+}
+
+fn toolbar(ui: &mut Ui, state: &mut LineageState, lineage: &Lineage, theme: &Theme) {
+    ui.horizontal_wrapped(|ui| {
+        for (icon, label, is_open) in [
+            (IconKind::ChevronDown, tr_views!(expand_all), true),
+            (IconKind::ChevronRight, tr_views!(collapse_all), false),
+        ] {
+            if pill_button(ui, Some(icon), label, false, theme).clicked() {
+                let lanes = lineage.lanes.iter();
+                state.lanes = lanes.map(|lane| (lane.key.clone(), is_open)).collect();
+                if !is_open {
+                    state.traced = None;
+                }
+                state.reset_view();
+            }
+        }
+        ui.separator();
+        let layers = &mut state.layers;
+        for (icon, label, shown) in [
+            (IconKind::Vision, tr_views!(visions), &mut layers.visions),
+            (
+                IconKind::Decision,
+                tr_views!(decisions),
+                &mut layers.decisions,
+            ),
+            (IconKind::Guard, tr!(guards), &mut layers.guards),
+            (IconKind::Skill, tr!(skills), &mut layers.skills),
+        ] {
+            if pill_button(ui, Some(icon), label, *shown, theme).clicked() {
+                *shown = !*shown;
+            }
+        }
+        ui.separator();
+        search_field(
+            ui,
+            &mut state.search,
+            tr_views!(search_tenets),
+            190.0,
+            theme,
+        );
+        if !state.search.trim().is_empty() {
+            let text = format!(tr_views!(matches_fmt), count = lineage.matches);
+            let color = if lineage.matches == 0 {
+                theme.warn
+            } else {
+                theme.accent
+            };
+            badge(ui, &text, color, theme);
+        }
+    });
+}
+
+fn scroll_thumb(painter: &egui::Painter, view: Rect, shown: Rect, theme: &Theme) {
+    if shown.height() <= view.height() + 1.0 {
+        return;
+    }
+    let share = view.height() / shown.height();
+    let start = ((view.top() - shown.top()) / shown.height()).clamp(0.0, 1.0 - share);
+    let thumb = Rect::from_min_size(
+        Pos2::new(view.right() + 7.0, view.top() + start * view.height()),
+        Vec2::new(4.0, (share * view.height()).max(18.0)),
+    );
+    painter.rect_filled(thumb, cr(2.0), with_alpha(theme.text_dim, 0.5));
 }
 
 fn impact_by_id(report: &FalsificationReport) -> HashMap<&AnyEntityId, ImpactSeverity> {
@@ -185,348 +297,19 @@ fn navigate(ui: &Ui, response: &Response, state: &mut LineageState, view: Rect, 
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
     if let Some(pointer) = response.hover_pos() {
-        let factor = ui.input_mut(|input| {
+        let (scroll, factor) = ui.input_mut(|input| {
             let scroll = std::mem::take(&mut input.smooth_scroll_delta);
-            input.zoom_delta() * (scroll.y / 320.0).exp()
+            (scroll, input.zoom_delta())
         });
+        state.pan += scroll;
         if factor != 1.0 {
             state.zoom_at(pointer, factor, view, graph);
         }
     }
-}
-
-pub(crate) fn impact_color(severity: ImpactSeverity, theme: &Theme) -> Color32 {
-    match severity {
-        ImpactSeverity::Falls => theme.danger,
-        ImpactSeverity::Weakened => theme.warn,
-    }
-}
-
-fn scaled_font(size: f32, scale: f32) -> FontId {
-    FontId::proportional((size * scale * 2.0).round().max(2.0) * 0.5)
-}
-
-fn grounding_label(grounding: GroundingMode) -> &'static str {
-    match grounding {
-        GroundingMode::All => tr!(all_grounding),
-        GroundingMode::Any => tr!(any_grounding),
-    }
+    state.settle(view, graph);
 }
 
 impl Scene<'_> {
-    fn toggled(&self, premise: &PremiseId) -> Option<PremiseId> {
-        (self.falsified != Some(premise)).then(|| premise.clone())
-    }
-
-    fn is_false(&self, id: &AnyEntityId) -> bool {
-        matches!(id, AnyEntityId::Premise(premise) if self.falsified == Some(premise))
-    }
-
-    fn tint(&self, id: &AnyEntityId) -> Option<Color32> {
-        if self.is_false(id) {
-            Some(self.theme.danger)
-        } else {
-            self.impact
-                .get(id)
-                .map(|&severity| impact_color(severity, self.theme))
-        }
-    }
-
-    fn color(&self, kind: SymbolKind) -> Color32 {
-        match kind {
-            SymbolKind::Premise => self.theme.accent2,
-            SymbolKind::Outcome => self.theme.ok,
-            _ => self.theme.accent,
-        }
-    }
-
-    fn paint_grid(&self, painter: &Painter, rect: Rect, transform: &TSTransform) {
-        let mut step = 32.0 * transform.scaling;
-        while step < 18.0 {
-            step *= 2.0;
-        }
-        let color = with_alpha(self.theme.text_faint, 0.16);
-        let start = |edge: f32, origin: f32| edge + (origin - edge).rem_euclid(step);
-        let mut x = start(rect.left(), transform.translation.x);
-        while x < rect.right() {
-            let mut y = start(rect.top(), transform.translation.y);
-            while y < rect.bottom() {
-                painter.circle_filled(Pos2::new(x, y), 0.9, color);
-                y += step;
-            }
-            x += step;
-        }
-    }
-
-    fn paint_headers(&self, painter: &Painter, rect: Rect, transform: &TSTransform) {
-        let strip = Rect::from_min_size(rect.min, Vec2::new(rect.width(), HEADER_HEIGHT - 4.0));
-        painter.rect_filled(strip, cr(10.0), with_alpha(self.theme.surface, 0.92));
-        for (column, title) in [tr!(premises), tr!(principles), tr!(outcomes)]
-            .into_iter()
-            .enumerate()
-        {
-            let nodes = self
-                .lineage
-                .nodes
-                .iter()
-                .filter(|node| node.column == column);
-            let Some(node) = nodes.clone().next() else {
-                continue;
-            };
-            let center = Pos2::new((*transform * node.rect).center().x, strip.center().y);
-            let mut text = String::from(title);
-            text.push_str(" · ");
-            text.push_str(&nodes.count().to_string());
-            painter.text(
-                center,
-                Align2::CENTER_CENTER,
-                text,
-                FontId::proportional(11.5),
-                self.theme.text_dim,
-            );
-        }
-    }
-
-    fn paint_edge(&self, painter: &Painter, index: usize, edge: &Edge, transform: &TSTransform) {
-        let nodes = &self.lineage.nodes;
-        let from = *transform * nodes[edge.from].rect.right_center();
-        let to = *transform * nodes[edge.to].rect.left_center();
-        if !Rect::from_two_pos(from, to)
-            .expand(2.0)
-            .intersects(painter.clip_rect())
-        {
-            return;
-        }
-        let traced = self
-            .trace
-            .as_ref()
-            .map(|trace| trace.edges.contains(&index));
-        let tint = self
-            .tint(&nodes[edge.from].id)
-            .and_then(|_| self.tint(&nodes[edge.to].id));
-        let (color, width) = match (tint, traced) {
-            (Some(color), _) => (color, 2.0),
-            (None, Some(true)) => (self.theme.accent, 2.0),
-            (None, _) => (
-                lerp_color(self.theme.stroke, self.theme.text_dim, 0.45),
-                1.3,
-            ),
-        };
-        let fade = if traced == Some(false) { 0.18 } else { 0.9 };
-        let stroke = Stroke::new(
-            width * transform.scaling.clamp(0.6, 1.6),
-            with_alpha(color, fade),
-        );
-        let bend = Vec2::new((to.x - from.x).abs() * 0.5, 0.0);
-        let curve = CubicBezierShape::from_points_stroke(
-            [from, from + bend, to - bend, to],
-            false,
-            Color32::TRANSPARENT,
-            stroke,
-        );
-        if edge.grounding == GroundingMode::Any {
-            painter.extend(Shape::dashed_line(
-                &curve.flatten(Some(0.2)),
-                stroke,
-                6.0,
-                4.0,
-            ));
-        } else {
-            painter.add(curve);
-        }
-        painter.circle_filled(to, stroke.width * 1.5, stroke.color);
-    }
-
-    fn paint_node(&self, painter: &Painter, index: usize, hovered: bool, transform: &TSTransform) {
-        let theme = self.theme;
-        let node = &self.lineage.nodes[index];
-        let rect = *transform * node.rect;
-        if !rect.expand(24.0).intersects(painter.clip_rect()) {
-            return;
-        }
-        let scale = transform.scaling;
-        let mut painter = painter.clone();
-        if self
-            .trace
-            .as_ref()
-            .is_some_and(|trace| !trace.nodes.contains(&index))
-        {
-            painter.multiply_opacity(0.32);
-        }
-        let color = self.color(node.id.kind());
-        let tint = self.tint(&node.id);
-        let edge = tint.unwrap_or(if hovered {
-            color
-        } else {
-            lerp_color(theme.stroke, color, 0.35)
-        });
-        let fill = match tint {
-            Some(tint) => lerp_color(theme.surface, tint, 0.16),
-            None if hovered => theme.surface_hi,
-            None => theme.surface,
-        };
-        let emphasized = hovered || tint.is_some();
-        painter.rect(
-            rect,
-            cr(8.0 * scale),
-            fill,
-            Stroke::new(if emphasized { 1.6_f32 } else { 1.0_f32 }, edge),
-            StrokeKind::Inside,
-        );
-        let icon = Rect::from_center_size(
-            Pos2::new(rect.left() + 19.0 * scale, rect.center().y),
-            Vec2::splat(16.0 * scale),
-        );
-        paint_icon(
-            &painter,
-            icon,
-            IconKind::for_symbol(node.id.kind()),
-            tint.unwrap_or(color),
-            1.4 * scale.clamp(0.7, 1.4),
-        );
-        let left = rect.left() + 34.0 * scale;
-        let width = rect.right() - 10.0 * scale - left;
-        let title = elided(
-            &painter,
-            &node.title,
-            scaled_font(12.5, scale),
-            theme.text,
-            width,
-        );
-        let show_summary = scale >= 0.6 && !node.summary.is_empty();
-        let title_y = if show_summary { -8.0 } else { 0.0 };
-        paint_left(
-            &painter,
-            Pos2::new(left, rect.center().y + title_y * scale),
-            title,
-        );
-        if show_summary {
-            let summary = elided(
-                &painter,
-                &node.summary,
-                scaled_font(10.5, scale),
-                theme.text_dim,
-                width,
-            );
-            paint_left(
-                &painter,
-                Pos2::new(left, rect.center().y + 9.0 * scale),
-                summary,
-            );
-        }
-        if let Some(grounding) = node.grounding {
-            self.paint_grounding(&painter, rect, grounding, scale);
-        }
-    }
-
-    fn paint_grounding(&self, painter: &Painter, rect: Rect, grounding: GroundingMode, scale: f32) {
-        let color = match grounding {
-            GroundingMode::All => self.theme.accent,
-            GroundingMode::Any => self.theme.accent2,
-        };
-        let galley = painter.layout_no_wrap(
-            grounding_label(grounding).to_owned(),
-            scaled_font(9.5, scale),
-            badge_text(color, self.theme),
-        );
-        let size = galley.size() + Vec2::new(10.0, 2.0) * scale;
-        let pill = Rect::from_center_size(
-            Pos2::new(rect.left() - size.x * 0.5 - 7.0 * scale, rect.center().y),
-            size,
-        );
-        painter.rect_filled(pill, cr(size.y * 0.5), self.theme.surface);
-        paint_badge(painter, pill, galley, color);
-    }
-
-    fn tooltip(&self, ui: &Ui, response: &Response, node: &Node) {
-        let theme = self.theme;
-        egui::Tooltip::always_open(
-            ui.ctx().clone(),
-            response.layer_id,
-            response.id,
-            egui::PopupAnchor::Pointer,
-        )
-        .gap(14.0)
-        .width(320.0)
-        .show(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&node.title).strong().color(theme.text));
-                let kind = node.id.kind();
-                badge(ui, labels::symbol_kind(kind), self.color(kind), theme);
-                if self.is_false(&node.id) {
-                    badge(ui, tr!(marked_false), theme.danger, theme);
-                } else if let Some(&severity) = self.impact.get(&node.id) {
-                    badge(
-                        ui,
-                        labels::impact(severity),
-                        impact_color(severity, theme),
-                        theme,
-                    );
-                }
-            });
-            if !node.summary.is_empty() {
-                ui.label(RichText::new(&node.summary).color(theme.text));
-            }
-            for line in self.details(node) {
-                ui.label(meta(line, theme));
-            }
-        });
-    }
-
-    fn details(&self, node: &Node) -> Vec<String> {
-        let mut lines = Vec::new();
-        let count = |outgoing: bool| {
-            self.lineage
-                .edges
-                .iter()
-                .filter(|edge| {
-                    let end = if outgoing { edge.from } else { edge.to };
-                    self.lineage.nodes[end].id == node.id
-                })
-                .count()
-        };
-        match &node.id {
-            AnyEntityId::Premise(id) => {
-                if let Some(text) = self
-                    .snapshot
-                    .premise(id)
-                    .and_then(|premise| premise.when_false.clone())
-                {
-                    lines.push(text);
-                }
-                lines.push(format!(tr!(supported_principles_fmt), count = count(true)));
-                lines.push(tr!(premise_hint).to_owned());
-            }
-            AnyEntityId::Principle(id) => {
-                lines.push(format!(tr!(supporting_premises_fmt), count = count(false)));
-                lines.push(format!(tr!(verified_outcomes_fmt), count = count(true)));
-                match node.grounding {
-                    Some(GroundingMode::All) => lines.push(tr!(all_grounding_hint).to_owned()),
-                    Some(GroundingMode::Any) => lines.push(tr!(any_grounding_hint).to_owned()),
-                    None => {}
-                }
-                if let Some(principle) = self.snapshot.principle(id) {
-                    let framing = match principle.frame {
-                        FramingMode::PositiveOnly => tr!(positive_framing),
-                        FramingMode::Balanced => tr!(balanced_framing),
-                    };
-                    lines.push(framing.to_owned());
-                }
-            }
-            AnyEntityId::Outcome(id) => {
-                if let Some(outcome) = self.snapshot.outcome(id) {
-                    lines.push(labels::evidence(outcome.evidence).to_owned());
-                }
-                lines.push(format!(tr!(supported_principles_fmt), count = count(false)));
-            }
-            _ => {}
-        }
-        if self.trace.is_none() && !matches!(node.id, AnyEntityId::Premise(_)) {
-            lines.push(tr!(trace_hint).to_owned());
-        }
-        lines
-    }
-
     fn footer(&self, ui: &mut Ui, rect: Rect, state: &mut LineageState) -> Option<UiEvent> {
         let theme = self.theme;
         let mut event = None;
@@ -535,16 +318,8 @@ impl Scene<'_> {
                 .max_rect(rect)
                 .layout(Layout::right_to_left(Align::Center)),
         );
-        if icon_button(
-            &mut child,
-            IconKind::Refresh,
-            26.0,
-            false,
-            tr!(reset_view),
-            theme,
-        )
-        .clicked()
-        {
+        let hint = tr!(reset_view);
+        if icon_button(&mut child, IconKind::Refresh, 26.0, false, hint, theme).clicked() {
             state.reset_view();
         }
         child.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -570,37 +345,18 @@ impl Scene<'_> {
                 }
             }
             if let Some(premise) = self.falsified {
-                if pill_button(
-                    ui,
-                    Some(IconKind::Close),
-                    tr!(clear_falsification),
-                    false,
-                    theme,
-                )
-                .clicked()
-                {
+                let label = tr!(clear_falsification);
+                if pill_button(ui, Some(IconKind::Close), label, false, theme).clicked() {
                     event = Some(UiEvent::Falsify(None));
                 }
                 if let Some(report) = self.snapshot.falsification_for(premise) {
                     impact_badges(ui, report.falls_count, report.weakened_count, theme);
                 }
             }
+            if traced.is_none() && self.falsified.is_none() {
+                self.legend(ui);
+            }
         });
         event
     }
-}
-
-pub(crate) fn impact_badges(ui: &mut Ui, falls: usize, weakened: usize, theme: &Theme) {
-    badge(
-        ui,
-        &format!(tr!(falls_count_fmt), count = falls),
-        theme.danger,
-        theme,
-    );
-    badge(
-        ui,
-        &format!(tr!(weakened_count_fmt), count = weakened),
-        theme.warn,
-        theme,
-    );
 }

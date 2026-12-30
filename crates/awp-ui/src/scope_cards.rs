@@ -1,103 +1,31 @@
+use crate::budget_view::budget_rows;
+use crate::decision_map::status_color;
+use crate::decision_view::area_counts;
+use crate::facts::{Link, explore, fact, links, names, row};
 use crate::highlight::{HighlightKind, highlight_kind_for_path, highlighted};
 use crate::icons::IconKind;
 use crate::markdown::markdown_preview;
-use crate::remote::{scope_badge, scope_color};
+use crate::overlay_records::Records;
+use crate::remote::scope_badge;
 use crate::theme::Theme;
+use crate::view_filter::{Index, ViewFilter};
 use crate::widgets::{badge, card, meta, pill_button, section_header};
-use crate::{UiEvent, labels, tr, tr_remote};
+use crate::{UiEvent, labels, tr, tr_remote, tr_views};
 use awp_core::{
-    Adviser, AnyEntityId, DocumentKind, FileId, Loadout, LoadoutId, Project, RuleDocument, Scope,
-    Span, WorkspaceSnapshot,
+    Adviser, AnyEntityId, Decision, DecisionStatus, DocumentKind, FileId, Loadout, LoadoutId,
+    Project, RuleDocument, Scope, Span, SymbolKind, WorkspaceSnapshot,
 };
 use egui::{Label, RichText, ScrollArea, Ui};
-
-const NAME_WIDTH: f32 = 116.0;
-
-struct Link {
-    label: String,
-    icon: IconKind,
-    event: Option<UiEvent>,
-}
-
-impl Link {
-    fn document(snapshot: &WorkspaceSnapshot, id: &FileId) -> Self {
-        let document = snapshot.document(id);
-        Self {
-            label: document.map_or(id.as_str(), |item| &item.title).to_owned(),
-            icon: IconKind::Document,
-            event: document.map(|_| UiEvent::OpenDocument(id.clone())),
-        }
-    }
-
-    fn symbol(snapshot: &WorkspaceSnapshot, id: AnyEntityId) -> Self {
-        let slug = id.as_str().rsplit(':').next().unwrap_or_default();
-        let symbol = snapshot.symbol(&id);
-        Self {
-            label: symbol.map_or(slug, |item| &item.symbol).to_owned(),
-            icon: IconKind::for_symbol(id.kind()),
-            event: symbol.is_some().then_some(UiEvent::Select(id)),
-        }
-    }
-}
-
-fn row(ui: &mut Ui, name: &str, theme: &Theme, show: impl FnOnce(&mut Ui)) {
-    ui.horizontal_top(|ui| {
-        let left = ui.cursor().left();
-        ui.label(RichText::new(name).color(theme.text_faint));
-        ui.add_space((left + NAME_WIDTH - ui.cursor().left()).max(0.0));
-        ui.vertical(show);
-    });
-}
-
-fn fact(ui: &mut Ui, name: &str, value: &str, theme: &Theme) {
-    if !value.is_empty() {
-        row(ui, name, theme, |ui| {
-            ui.label(RichText::new(value).color(theme.text));
-        });
-    }
-}
-
-fn links(ui: &mut Ui, name: &str, links: Vec<Link>, theme: &Theme) -> Option<UiEvent> {
-    if links.is_empty() {
-        return None;
-    }
-    let mut chosen = None;
-    row(ui, name, theme, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            for Link { label, icon, event } in links {
-                if event.is_none() {
-                    let text = format!(tr_remote!(not_found_fmt), name = label);
-                    badge(ui, &text, theme.warn, theme);
-                } else if pill_button(ui, Some(icon), &label, false, theme).clicked() {
-                    chosen = event;
-                }
-            }
-        });
-    });
-    chosen
-}
-
-fn names(ui: &mut Ui, name: &str, values: &[String], theme: &Theme) {
-    if !values.is_empty() {
-        row(ui, name, theme, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for value in values {
-                    badge(ui, value, theme.neutral, theme);
-                }
-            });
-        });
-    }
-}
 
 fn loadouts(
     ui: &mut Ui,
     name: &str,
     ids: &[LoadoutId],
-    snapshot: &WorkspaceSnapshot,
+    index: &Index<'_>,
     theme: &Theme,
 ) -> Option<UiEvent> {
     let ids = ids.iter().cloned().map(AnyEntityId::from);
-    let items = ids.map(|id| Link::symbol(snapshot, id)).collect();
+    let items = ids.map(|id| Link::symbol(index, &id)).collect();
     links(ui, name, items, theme)
 }
 
@@ -112,11 +40,13 @@ pub(crate) fn composition_card(
     }
     card(ui, theme, |ui| {
         ui.set_width(ui.available_width());
-        section_header(ui, IconKind::Loadout, &loadout.symbol, None, theme);
+        let records = Records::new(snapshot, ViewFilter::everything());
+        let title = records.index.label(&loadout.id.clone().into());
+        section_header(ui, IconKind::Loadout, &title, None, theme);
         let nested = &loadout.nested_loadouts;
-        let event = loadouts(ui, tr_remote!(nested_loadouts), nested, snapshot, theme);
-        names(ui, tr_remote!(add_ons), &loadout.add_ons, theme);
-        event
+        let name = tr_remote!(nested_loadouts);
+        let event = loadouts(ui, name, nested, &records.index, theme);
+        add_ons(ui, &records, &loadout.add_ons, theme).or(event)
     })
 }
 
@@ -150,64 +80,265 @@ fn title(
     .inner
 }
 
+fn add_ons(ui: &mut Ui, records: &Records<'_>, ids: &[String], theme: &Theme) -> Option<UiEvent> {
+    let items = ids.iter().map(|id| records.add_on_link(id));
+    let (known, unknown): (Vec<_>, Vec<_>) = items.partition(|link| link.event.is_some());
+    let event = links(ui, tr_remote!(add_ons), known, theme);
+    let unknown: Vec<_> = unknown.into_iter().map(|link| link.label).collect();
+    names(ui, tr_views!(other_add_ons), &unknown, theme);
+    event
+}
+
+fn parts(ui: &mut Ui, project: &Project, theme: &Theme) {
+    let parts = [
+        (project.has_decisions, tr_views!(decisions)),
+        (project.has_tenets, tr_remote!(part_tenets)),
+        (project.has_glossary, tr_remote!(part_glossary)),
+        (project.has_guards, tr_remote!(part_guards)),
+        (project.has_budgets, tr_remote!(part_budgets)),
+        (project.has_specs, tr_views!(specs)),
+    ];
+    for (name, color, wanted) in [
+        (tr_remote!(defines), theme.ok, true),
+        (tr_remote!(not_defined), theme.neutral, false),
+    ] {
+        let parts = parts.iter().filter(|(present, _)| *present == wanted);
+        let mut parts = parts.map(|(_, part)| part).peekable();
+        if parts.peek().is_some() {
+            row(ui, name, theme, |ui| {
+                ui.horizontal_wrapped(|ui| parts.for_each(|part| badge(ui, part, color, theme)));
+            });
+        }
+    }
+}
+
+fn dispatcher(
+    ui: &mut Ui,
+    project: &Project,
+    snapshot: &WorkspaceSnapshot,
+    theme: &Theme,
+) -> Option<UiEvent> {
+    let path = project.dispatcher.as_deref()?;
+    let bare = path.trim_start_matches("./").trim_start_matches(".awp/");
+    let own = project
+        .workflow_files
+        .iter()
+        .find(|id| id.as_str() == path || id.as_str().ends_with(bare));
+    let link = match own {
+        Some(id) => Link::document(snapshot, id),
+        None => Link {
+            label: path.to_owned(),
+            icon: IconKind::Route,
+            color: None,
+            hint: String::new(),
+            event: None,
+        },
+    };
+    links(ui, tr_remote!(dispatcher), vec![link], theme)
+}
+
+fn adapter(ui: &mut Ui, project: &Project, theme: &Theme) {
+    let Some(adapter) = &project.adapter else {
+        return;
+    };
+    let entrypoint = adapter.entrypoint.as_deref().unwrap_or_default();
+    fact(ui, tr_views!(entrypoint), entrypoint, theme);
+    names(ui, tr_views!(markers), &adapter.markers, theme);
+    if adapter.modules.is_empty() {
+        return;
+    }
+    row(ui, tr_views!(modules), theme, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for module in &adapter.modules {
+                let name = match module.label.is_empty() {
+                    true => &module.id,
+                    false => &module.label,
+                };
+                let count = module.resource_count;
+                let text = format!(tr_views!(resources_fmt), name = name, count = count);
+                let color = if module.enabled {
+                    theme.ok
+                } else {
+                    theme.neutral
+                };
+                badge(ui, &text, color, theme);
+            }
+        });
+    });
+}
+
+fn decisions(ui: &mut Ui, held: &[&Decision], theme: &Theme) {
+    if held.is_empty() {
+        return;
+    }
+    row(ui, tr_views!(decisions), theme, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for status in [
+                DecisionStatus::Accepted,
+                DecisionStatus::Proposed,
+                DecisionStatus::Deprecated,
+                DecisionStatus::Superseded,
+            ] {
+                let count = held.iter().filter(|item| item.status == status).count();
+                if count > 0 {
+                    let name = labels::decision_status(status);
+                    let text = [name, &count.to_string()].join(" · ");
+                    badge(ui, &text, status_color(status, theme), theme);
+                }
+            }
+            for (area, count) in area_counts(held.iter().copied()) {
+                if !area.is_empty() {
+                    let text = [area, &count.to_string()].join(" · ");
+                    badge(ui, &text, theme.accent2, theme);
+                }
+            }
+        });
+    });
+}
+
+fn jumps(ui: &mut Ui, project: &Project, theme: &Theme) -> Option<UiEvent> {
+    let mut event = None;
+    ui.horizontal_wrapped(|ui| {
+        for (shown, kind, label) in [
+            (
+                project.has_tenets || project.has_decisions,
+                SymbolKind::Principle,
+                tr_views!(jump_tenets),
+            ),
+            (
+                project.has_decisions,
+                SymbolKind::Decision,
+                tr_views!(jump_decisions),
+            ),
+            (
+                project.has_glossary,
+                SymbolKind::Term,
+                tr_views!(jump_glossary),
+            ),
+            (
+                !project.workflow_files.is_empty(),
+                SymbolKind::Workflow,
+                tr!(workflows),
+            ),
+            (project.has_guards, SymbolKind::Guard, tr!(guards)),
+        ] {
+            if shown {
+                event = explore(ui, (&project.scope, kind), label, theme).or(event.take());
+            }
+        }
+    });
+    event
+}
+
 pub fn project_card(
     ui: &mut Ui,
     project: &Project,
     snapshot: &WorkspaceSnapshot,
     theme: &Theme,
 ) -> Option<UiEvent> {
+    let records = Records::new(snapshot, ViewFilter::everything());
+    let index = &records.index;
     card(ui, theme, |ui| {
         ui.set_width(ui.available_width());
+        ui.spacing_mut().interact_size.y = 26.0;
         let place = (&project.scope, &project.span);
         let id = project.id.clone().into();
         let mut event = title(ui, id, &project.name, place, snapshot, theme);
-        let parts = [
-            (project.has_tenets, tr_remote!(part_tenets)),
-            (project.has_glossary, tr_remote!(part_glossary)),
-            (project.has_guards, tr_remote!(part_guards)),
-            (project.has_budgets, tr_remote!(part_budgets)),
-        ];
-        for (name, color, wanted) in [
-            (tr_remote!(defines), theme.ok, true),
-            (tr_remote!(not_defined), theme.neutral, false),
-        ] {
-            let parts = parts.iter().filter(|(present, _)| *present == wanted);
-            let mut parts = parts.map(|(_, part)| part).peekable();
-            if parts.peek().is_some() {
-                row(ui, name, theme, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        parts.for_each(|part| badge(ui, part, color, theme))
-                    });
-                });
-            }
+        if !project.description.is_empty() {
+            let text = RichText::new(&project.description).size(13.0);
+            ui.label(text.color(theme.text));
         }
-        if let Some(path) = &project.dispatcher {
-            let own = project.workflow_files.iter().find(|id| {
-                snapshot
-                    .document(id)
-                    .is_some_and(|item| item.relative_path.ends_with(path.as_str()))
-            });
-            match own {
-                Some(id) => {
-                    let mut link = Link::document(snapshot, id);
-                    link.label.clone_from(path);
-                    event = links(ui, tr_remote!(dispatcher), vec![link], theme).or(event);
-                }
-                None => fact(ui, tr_remote!(dispatcher), path, theme),
-            }
-        }
-        names(
-            ui,
-            tr_remote!(bound_profiles),
-            &project.bound_profiles,
-            theme,
-        );
+        event = jumps(ui, project, theme).or(event);
+        let status = project.status.as_deref().unwrap_or_default();
+        fact(ui, tr_views!(status), status, theme);
+        let category = project.category.as_deref().unwrap_or_default();
+        fact(ui, tr_views!(category), category, theme);
+        names(ui, tr_views!(repositories), &project.repositories, theme);
+        parts(ui, project, theme);
+        let own = snapshot.decisions.iter();
+        let own = own
+            .filter(|item| index.scope(&item.id.clone().into(), &item.span.file) == project.scope);
+        decisions(ui, &own.collect::<Vec<_>>(), theme);
+        event = dispatcher(ui, project, snapshot, theme).or(event);
+        adapter(ui, project, theme);
+        let name = tr_remote!(bound_profiles);
+        names(ui, name, &project.bound_profiles, theme);
         let name = tr_remote!(bound_loadouts);
-        event = loadouts(ui, name, &project.bound_loadouts, snapshot, theme).or(event);
+        event = loadouts(ui, name, &project.bound_loadouts, index, theme).or(event);
+        event = add_ons(ui, &records, &project.bound_add_ons, theme).or(event);
+        for registry in snapshot.budgets.iter().filter(|b| b.scope == project.scope) {
+            row(ui, tr_remote!(part_budgets), theme, |ui| {
+                event = budget_rows(ui, registry, theme).or(event.take());
+            });
+        }
+        let files = project.overview_file.iter().chain(&project.entity_file);
+        let files = files.map(|id| Link::document(snapshot, id)).collect();
+        event = links(ui, tr_views!(document_overview), files, theme).or(event);
         let files = project.workflow_files.iter();
         let files = files.map(|id| Link::document(snapshot, id)).collect();
         links(ui, tr_remote!(workflow_files), files, theme).or(event)
     })
+}
+
+fn seat_badges(ui: &mut Ui, adviser: &Adviser, theme: &Theme) {
+    ui.horizontal_wrapped(|ui| {
+        if let Some(presence) = &adviser.presence {
+            let color = match AdviserGroup::of(adviser) {
+                AdviserGroup::Live => theme.ok,
+                _ => theme.neutral,
+            };
+            badge(ui, presence, color, theme);
+        }
+        match adviser.council_seat {
+            Some(true) => badge(ui, tr_views!(council_seat), theme.accent, theme),
+            Some(false) => badge(ui, tr_views!(no_council_seat), theme.neutral, theme),
+            None => {}
+        }
+        if adviser.marketplace_only {
+            badge(ui, tr_views!(advisers_market), theme.warn, theme);
+        }
+        match (&adviser.runtime_name, &adviser.bot_id) {
+            (Some(name), _) => {
+                let text = format!(tr_views!(bot_fmt), name = name);
+                badge(ui, &text, theme.accent2, theme);
+            }
+            (None, Some(bot)) => {
+                let text = format!(tr_views!(bot_fmt), name = bot);
+                badge(ui, &text, theme.accent2, theme);
+            }
+            (None, None) => badge(ui, tr_views!(no_bot), theme.neutral, theme),
+        }
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AdviserGroup {
+    Live,
+    Quiet,
+    MarketplaceOnly,
+}
+
+impl AdviserGroup {
+    pub const ALL: [Self; 3] = [Self::Live, Self::Quiet, Self::MarketplaceOnly];
+
+    pub fn of(adviser: &Adviser) -> Self {
+        let presence = adviser.presence.as_deref().unwrap_or_default();
+        if adviser.marketplace_only {
+            Self::MarketplaceOnly
+        } else if matches!(presence, "quiet" | "background" | "hidden") {
+            Self::Quiet
+        } else {
+            Self::Live
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Live => tr_views!(advisers_live),
+            Self::Quiet => tr_views!(advisers_quiet),
+            Self::MarketplaceOnly => tr_views!(advisers_market),
+        }
+    }
 }
 
 pub fn adviser_card(
@@ -220,7 +351,9 @@ pub fn adviser_card(
         ui.set_width(ui.available_width());
         let place = (&adviser.scope, &adviser.span);
         let id = adviser.id.clone().into();
+        let index = &Index::new(snapshot);
         let mut event = title(ui, id, &adviser.name, place, snapshot, theme);
+        seat_badges(ui, adviser, theme);
         if !adviser.description.is_empty() {
             ui.label(
                 RichText::new(&adviser.description)
@@ -234,9 +367,9 @@ pub fn adviser_card(
             event = links(ui, tr_remote!(soul_file), vec![link], theme).or(event);
         }
         let name = tr_remote!(mounted_loadouts);
-        event = loadouts(ui, name, &adviser.loadouts, snapshot, theme).or(event);
+        event = loadouts(ui, name, &adviser.loadouts, index, theme).or(event);
         let skills = adviser.skills.iter().cloned().map(AnyEntityId::from);
-        let skills = skills.map(|id| Link::symbol(snapshot, id)).collect();
+        let skills = skills.map(|id| Link::symbol(index, &id)).collect();
         event = links(ui, tr_remote!(seat_skills), skills, theme).or(event);
         let (known, unknown): (Vec<_>, Vec<_>) = adviser
             .workflows
@@ -266,7 +399,13 @@ fn workflow<'a>(snapshot: &'a WorkspaceSnapshot, name: &str) -> Option<&'a FileI
         .map(|item| &item.id)
 }
 
-pub fn document_preview(ui: &mut Ui, document: &RuleDocument, content: &str, theme: &Theme) {
+pub fn document_preview(
+    ui: &mut Ui,
+    document: &RuleDocument,
+    content: &str,
+    snapshot: &WorkspaceSnapshot,
+    theme: &Theme,
+) {
     card(ui, theme, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
@@ -277,8 +416,7 @@ pub fn document_preview(ui: &mut Ui, document: &RuleDocument, content: &str, the
                 theme.accent,
                 theme,
             );
-            let scope = labels::scope(&document.scope, None);
-            badge(ui, &scope, scope_color(&document.scope, theme), theme);
+            scope_badge(ui, &document.scope, snapshot, theme);
             let tokens = format!(tr!(tokens_fmt), count = document.token_count);
             badge(ui, &tokens, theme.neutral, theme);
         });

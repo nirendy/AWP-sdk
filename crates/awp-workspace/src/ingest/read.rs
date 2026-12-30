@@ -131,3 +131,14 @@ pub(super) fn source_of(module: &ModuleId) -> &str {
 pub(super) fn module_of(id: &str) -> ModuleId {
     ModuleId::new(id.split_once('#').map_or(id, |(module, _)| module))
 }
+
+pub(super) fn module(scope: &Scope) -> Option<ModuleId> {
+    let (id, group) = match scope {
+        Scope::Project(id) => (id.as_str(), "projects"),
+        Scope::Adviser(id) => (id.as_str(), "advisers"),
+        Scope::Loadout(id) => (id.as_str(), "loadouts"),
+        _ => return None,
+    };
+    let (_, slug) = id.rsplit_once(':')?;
+    ModuleId::try_from(format!("{}.{group}.{slug}", module_of(id))).ok()
+}

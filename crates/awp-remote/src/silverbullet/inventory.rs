@@ -29,6 +29,12 @@ fn roots<'a>(
             .or_default()
             .extend(globs.iter().map(String::as_str));
     }
+    if let Some(dir) = &layout.project_entities_dir {
+        roots.entry(dir).or_default().insert("*.md");
+    }
+    for dir in &layout.workflows_graph_dirs {
+        roots.entry(dir).or_default().insert("*.ts");
+    }
     for path in &layout.rubric_paths {
         let dir = path.rsplit_once('/').map_or(".", |(parent, _)| parent);
         roots.entry(dir).or_default().insert(path);
@@ -70,15 +76,21 @@ impl Space<'_> {
                 }
                 let entry: Listing = serde_json::from_value(file.clone())?;
                 validation::relative(&entry.path)?;
-                ensure!(
-                    dir == "."
-                        || entry
-                            .path
-                            .strip_prefix(dir)
-                            .is_some_and(|tail| tail.starts_with('/')),
-                    "Entry outside {dir}"
-                );
-                if allowed.is_match(&entry.path) {
+                let relative = if dir == "." {
+                    entry.path.as_str()
+                } else {
+                    entry
+                        .path
+                        .strip_prefix(dir)
+                        .and_then(|tail| tail.strip_prefix('/'))
+                        .with_context(|| format!("Entry outside {dir}"))?
+                };
+                let skip = usize::from(layout.projects_dir.as_deref() == Some(dir));
+                let excluded = relative
+                    .split('/')
+                    .skip(skip)
+                    .any(|part| matches!(part, "mirror" | "sessions" | "journal" | "node_modules"));
+                if allowed.is_match(&entry.path) && !excluded {
                     listings.insert(entry.path.clone(), entry);
                 }
             }

@@ -3,7 +3,7 @@ use super::*;
 fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]) {
     use SymbolKind::*;
     match kind {
-        Module | Project | Adviser => unreachable!(),
+        Module | Vision | Decision | Project | Adviser => unreachable!(),
         Premise => (&["statement"], &["when_false", "status", "owner"]),
         Principle => (&["rule"], &["prefers", "over", "frame", "ref"]),
         Outcome => (&["check", "evidence"], &[]),
@@ -249,6 +249,11 @@ impl Parser {
         };
         let end = self.bump();
         let step = WorkflowStep {
+            entry: Default::default(),
+            loadout: Default::default(),
+            triggers: Default::default(),
+            overlay: None,
+            skill_ref: Default::default(),
             order,
             symbol,
             title,

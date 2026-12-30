@@ -1,4 +1,10 @@
-use crate::{commands, input::Input, lsp::run_lsp_stdio, scope::ScopeFilter};
+use crate::{
+    commands,
+    import::{Import, import_external},
+    input::Input,
+    lsp::run_lsp_stdio,
+    scope::ScopeFilter,
+};
 use anyhow::{Result, anyhow, bail};
 use clap::{Args, Parser, Subcommand};
 use std::{
@@ -47,6 +53,15 @@ enum Command {
     Graph {
         #[command(flatten)]
         workspace: Workspace,
+        #[command(flatten)]
+        scopes: Scopes,
+    },
+    #[command(about = "Preview or add an external skill")]
+    ImportExternal {
+        #[command(flatten)]
+        workspace: Workspace,
+        #[command(flatten)]
+        import: Box<Import>,
     },
     #[command(
         about = "Show what depends on a premise",
@@ -104,14 +119,19 @@ struct Workspace {
 }
 
 #[derive(Args)]
-struct View {
+struct Scopes {
     #[arg(
-        long,
+        long = "scope",
         value_name = "SCOPE",
-        default_value = "all",
-        help = "all, global, project:<slug>, adviser:<slug>, loadout:<slug> or an exact ID such as source#project:<slug>"
+        help = "all, global, project:<slug>, adviser:<slug>, loadout:<slug> or an exact ID such as source#project:<slug>. Repeat to combine scopes. (default: all)"
     )]
-    scope: ScopeFilter,
+    chosen: Vec<ScopeFilter>,
+}
+
+#[derive(Args)]
+struct View {
+    #[command(flatten)]
+    scopes: Scopes,
     #[arg(long, help = "Print JSON")]
     json: bool,
 }
@@ -147,7 +167,9 @@ impl Source {
 pub fn try_run_cli_from_args(args: &[String]) -> Option<Result<()>> {
     match args.get(1)?.as_str() {
         "check" | "sync" | "compile" | "graph" | "what-if" | "measure" | "refs" | "rename"
-        | "lsp" | "--help" | "-h" | "--version" | "-V" => Some(run(args, &mut stdout().lock())),
+        | "import-external" | "lsp" | "--help" | "-h" | "--version" | "-V" => {
+            Some(run(args, &mut stdout().lock()))
+        }
         _ => None,
     }
 }
@@ -166,7 +188,7 @@ fn run(args: &[String], out: &mut impl Write) -> Result<()> {
     };
     match cli.command {
         Command::Check { workspace, view } => {
-            commands::check(workspace.input(), &view.scope, view.json, out)
+            commands::check(workspace.input(), &view.scopes.chosen, view.json, out)
         }
         Command::Sync { manifest, json } => commands::sync(&manifest, json, out),
         Command::Compile {
@@ -180,7 +202,12 @@ fn run(args: &[String], out: &mut impl Write) -> Result<()> {
                 commands::compile(workspace.input(), &directory, out)
             }
         }
-        Command::Graph { workspace } => commands::graph(workspace.input(), out),
+        Command::Graph { workspace, scopes } => {
+            commands::graph(workspace.input(), &scopes.chosen, out)
+        }
+        Command::ImportExternal { workspace, import } => {
+            import_external(workspace.input(), &import, out)
+        }
         Command::WhatIf {
             target,
             source,
@@ -190,7 +217,7 @@ fn run(args: &[String], out: &mut impl Write) -> Result<()> {
             commands::what_if(source.input(root), &premise, json, out)
         }
         Command::Measure { workspace, view } => {
-            commands::measure(workspace.input(), &view.scope, view.json, out)
+            commands::measure(workspace.input(), &view.scopes.chosen, view.json, out)
         }
         Command::Refs {
             target,

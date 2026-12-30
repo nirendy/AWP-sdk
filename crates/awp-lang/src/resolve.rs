@@ -31,11 +31,14 @@ impl Resolver {
             }
         }
         macro_rules! seed {
-            ($items:ident, $summary:ident) => {
+            (@label $item:ident, $field:ident) => { Some($item.$field.clone()) };
+            (@label $item:ident) => { None };
+            ($items:ident, $summary:ident $(, $label:ident)?) => {
                 snapshot.$items.retain(|item| {
                     let id = AnyEntityId::from(item.id.clone());
                     let file = files.get(&item.span.file).copied();
                     let info = existing.remove(&id).unwrap_or_else(|| SymbolInfo {
+                        display_name: seed!(@label item $(, $label)?),
                         kind: id.kind(),
                         id,
                         symbol: item.symbol.clone(),
@@ -49,14 +52,16 @@ impl Resolver {
                 snapshot.$items.sort_by(|a, b| a.id.cmp(&b.id));
             };
         }
+        seed!(visions, statement);
+        seed!(decisions, summary, title);
         seed!(premises, statement);
         seed!(principles, rule);
         seed!(outcomes, check);
         seed!(bundles, symbol);
-        seed!(terms, definition);
+        seed!(terms, definition, label);
         seed!(guards, prevents);
-        seed!(skills, title);
-        seed!(workflows, title);
+        seed!(skills, title, title);
+        seed!(workflows, title, title);
         seed!(loadouts, symbol);
         seed!(profiles, symbol);
         seed!(overlays, upstream);
@@ -68,6 +73,7 @@ impl Resolver {
                         .or_insert_with_key(|id| {
                             let file = files.get(&item.span.file).copied();
                             SymbolInfo {
+                                display_name: Some(item.name.clone()),
                                 id: id.clone(),
                                 kind: id.kind(),
                                 symbol: item.slug.clone(),
@@ -143,6 +149,11 @@ impl Resolver {
         .find_map(|key| item.fields.text(key))
         .unwrap_or_else(|| item.name.text.clone());
         self.register(SymbolInfo {
+            display_name: match item.id.kind() {
+                SymbolKind::Term => item.fields.text("label"),
+                SymbolKind::Skill | SymbolKind::Workflow => item.fields.text("title"),
+                _ => None,
+            },
             id: item.id.clone(),
             kind: item.id.kind(),
             module: item.module.clone(),
@@ -271,10 +282,16 @@ impl Resolver {
             };
         }
         match id {
-            AnyEntityId::Module(_) | AnyEntityId::Project(_) | AnyEntityId::Adviser(_) => {
+            AnyEntityId::Vision(_)
+            | AnyEntityId::Decision(_)
+            | AnyEntityId::Module(_)
+            | AnyEntityId::Project(_)
+            | AnyEntityId::Adviser(_) => {
                 unreachable!()
             }
             AnyEntityId::Premise(id) => snapshot.premises.push(Premise {
+                priority: Default::default(),
+                confidence: Default::default(),
                 id,
                 module,
                 symbol,
@@ -285,6 +302,12 @@ impl Resolver {
                 owner: fields.text("owner"),
             }),
             AnyEntityId::Principle(id) => snapshot.principles.push(Principle {
+                from_visions: Default::default(),
+                from_principles: Default::default(),
+                status: Default::default(),
+                priority: Default::default(),
+                confidence: Default::default(),
+                standalone: false,
                 id,
                 symbol,
                 span,
@@ -318,6 +341,9 @@ impl Resolver {
                 });
             }
             AnyEntityId::Term(id) => snapshot.terms.push(Term {
+                related: Default::default(),
+                imports: Default::default(),
+                status: Default::default(),
                 id,
                 module,
                 span,
@@ -326,18 +352,24 @@ impl Resolver {
                 avoid: fields.strings("avoid"),
                 symbol,
             }),
-            AnyEntityId::Guard(id) => snapshot.guards.push(Guard {
-                id,
-                symbol,
-                span,
-                prevents: fields.text("prevents").unwrap(),
-                mode: fields.guard_mode.unwrap(),
-                runs_at: fields.text("runs_at").unwrap(),
-                check: fields.text("check"),
-                serves: ids!("serves", Principle),
-                tensions: ids!("tensions", Principle),
-                module,
-            }),
+            AnyEntityId::Guard(id) => {
+                let serves: Vec<_> = ids!("serves", Principle);
+                let tensions: Vec<_> = ids!("tensions", Principle);
+                snapshot.guards.push(Guard {
+                    serves_tenets: serves.iter().cloned().map(Into::into).collect(),
+                    tensions_tenets: tensions.iter().cloned().map(Into::into).collect(),
+                    id,
+                    symbol,
+                    span,
+                    prevents: fields.text("prevents").unwrap(),
+                    mode: fields.guard_mode.unwrap(),
+                    runs_at: fields.text("runs_at").unwrap(),
+                    check: fields.text("check"),
+                    serves,
+                    tensions,
+                    module,
+                });
+            }
             AnyEntityId::Skill(id) => {
                 let kind = fields.skill_kind.unwrap();
                 let (use_principles, use_bundles) = self.uses(&module, &fields);
@@ -385,6 +417,9 @@ impl Resolver {
                 });
             }
             AnyEntityId::Workflow(id) => snapshot.workflows.push(Workflow {
+                triggers: Default::default(),
+                loadout: Default::default(),
+                edges: Default::default(),
                 id,
                 span,
                 title: title(),

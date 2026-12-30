@@ -56,8 +56,8 @@ pub(crate) fn build(mut seed: WorkspaceSnapshot) -> WorkspaceSnapshot {
     let attachments = DiskAttachments {
         root: seed.root_path.clone(),
     };
-    vault::import(&mut seed);
-    ingest::import(&mut seed);
+    let citations = vault::import(&mut seed);
+    ingest::import(&mut seed, &citations);
     let mut snapshot = awp_lang::analyze(seed, &attachments);
     ingest::settle(&mut snapshot);
     snapshot

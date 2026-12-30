@@ -46,18 +46,8 @@ impl<'a> Markdown<'a> {
     }
 }
 
-pub(super) fn module(scope: &Scope) -> Option<ModuleId> {
-    let (id, group) = match scope {
-        Scope::Adviser(id) => (id.as_str(), "advisers"),
-        Scope::Loadout(id) => (id.as_str(), "loadouts"),
-        _ => return None,
-    };
-    let (_, slug) = id.rsplit_once(':')?;
-    ModuleId::try_from(format!("{}.{group}.{slug}", read::module_of(id))).ok()
-}
-
 pub(super) fn read(source: &SourceFile, diagnostics: &mut Vec<Diagnostic>) -> Option<Skill> {
-    let module = module(&source.scope)?;
+    let module = read::module(&source.scope)?;
     let markdown = Markdown::split(&source.content);
     let range = markdown.front.clone().unwrap_or_default();
     let front = read::yaml_slice(source, range.clone(), diagnostics);

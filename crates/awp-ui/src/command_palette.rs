@@ -50,9 +50,10 @@ pub fn symbol_entries(snapshot: &WorkspaceSnapshot) -> Vec<PaletteEntry<AnyEntit
         .iter()
         .map(|symbol| PaletteEntry {
             value: symbol.id.clone(),
-            title: symbol.symbol.clone(),
+            title: symbol.label().to_owned(),
             detail: [
                 labels::symbol_kind(symbol.kind),
+                symbol.display_name.as_ref().map_or("", |_| &symbol.symbol),
                 symbol.module.as_str(),
                 &symbol.summary,
             ]

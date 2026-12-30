@@ -1,4 +1,6 @@
 mod analysis;
+mod catalog;
+pub use catalog::*;
 mod coverage;
 mod diagnostics;
 mod ide;

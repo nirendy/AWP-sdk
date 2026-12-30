@@ -1,5 +1,6 @@
 use super::proposals::proposal_menu;
-use crate::scope::ScopeFilter;
+use super::scope_picker::{chosen_chips, scope_picker};
+use crate::scope::{Filter, ScopeFilter};
 use crate::session::Session;
 use crate::state::{Action, DockTab, Notice, Studio, Tone};
 use awp_core::WorkspaceStats;
@@ -90,24 +91,35 @@ pub fn top_bar(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut Ve
     if studio.opening().is_none()
         && let Some(session) = studio.session.as_ref().filter(|s| s.manifest().is_some())
     {
-        ui.horizontal(|ui| sources(ui, session, studio, theme, actions));
+        let is_syncing = studio.is_syncing();
+        let filter = &studio.filter;
+        let search = &mut studio.picker;
+        ui.horizontal(|ui| {
+            categories(ui, filter, theme, actions);
+            scope_picker(ui, (&session.snapshot, filter), search, theme, actions);
+            sources(ui, session, is_syncing, theme, actions);
+        });
+        chosen_chips(ui, &session.snapshot, filter, theme, actions);
+    }
+}
+
+fn categories(ui: &mut Ui, held: &Filter, theme: &Theme, actions: &mut Vec<Action>) {
+    for filter in ScopeFilter::ALL {
+        let is_replaced = filter == ScopeFilter::All && !held.picked.is_empty();
+        let active = held.category == filter && !is_replaced;
+        if pill_button(ui, filter.icon(), filter.title(), active, theme).clicked() {
+            actions.push(Action::Scope(filter));
+        }
     }
 }
 
 fn sources(
     ui: &mut Ui,
     session: &Session,
-    studio: &Studio,
+    is_syncing: bool,
     theme: &Theme,
     actions: &mut Vec<Action>,
 ) {
-    for filter in ScopeFilter::ALL {
-        let active = studio.filter == filter;
-        if pill_button(ui, filter.icon(), filter.title(), active, theme).clicked() {
-            actions.push(Action::Scope(filter));
-        }
-    }
-    let is_syncing = studio.is_syncing();
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.add_enabled_ui(!is_syncing, |ui| {
             let label = if is_syncing {

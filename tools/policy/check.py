@@ -38,11 +38,11 @@ EXAMPLE_PATH = re.compile(r'examples/[a-z0-9_/-]+\.(?:awp|md|yaml|json|txt)')
 ID_FIELDS = {
     f'{kind}_id': f'{kind.title()}Id'
     for kind in (
-        'premise principle outcome bundle term guard skill workflow loadout profile overlay '
+        'premise vision principle decision outcome bundle term guard skill workflow loadout profile overlay '
         'module file source project adviser'
     ).split()
 }
-UI_COPY = {Path('crates/awp-ui/src/en.rs'), Path('crates/awp-ui/src/en_remote.rs')}
+UI_COPY = {Path('crates/awp-ui/src/en.rs'), Path('crates/awp-ui/src/en_remote.rs'), Path('crates/awp-ui/src/en_views.rs')}
 DISPLAY_CALL = re.compile(
     rb'(?:\b(?:label|button|small_button|link|hint_text|on_hover_text|heading|checkbox|selectable_label|'
     rb'collapsing|menu_button|radio|radio_value|run_native)|(?:RichText|Label|Button|Window)::new)$'
@@ -100,7 +100,7 @@ def check_source(path, crate, bodies):
                     yield f'{at}: same implementation as {bodies[body]}'
                 bodies[body] = at
         if check_copy and node.type in {'string_literal', 'raw_string_literal'} and display_copy(node):
-            yield f'{at}: put display copy in awp-ui/src/en.rs or en_remote.rs and use tr!(key)'
+            yield f'{at}: put display copy in awp-ui/src/en.rs or en_remote.rs or en_views.rs and use tr!(key)'
 
 
 def check_manifest(path, crate, workspace, allowed):

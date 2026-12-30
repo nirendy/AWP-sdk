@@ -82,7 +82,7 @@ impl Session {
         });
     }
 
-    pub(super) fn settle(&mut self) {
+    pub fn settle(&mut self) {
         if self.live.is_behind {
             self.replace(awp_workspace::reanalyze(&self.snapshot));
         }

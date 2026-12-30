@@ -298,7 +298,7 @@ fn a_locked_editor_shows_its_state_and_ignores_typing() {
     assert_eq!(text, "name");
 }
 
-fn federated() -> WorkspaceSnapshot {
+pub(super) fn federated() -> WorkspaceSnapshot {
     let at = |file: &str| Span {
         file: FileId::new(file),
         ..span(0, 0)
@@ -321,6 +321,7 @@ fn federated() -> WorkspaceSnapshot {
             document("SOUL.md", DocumentKind::Soul),
         ],
         symbols: vec![SymbolInfo {
+            display_name: Default::default(),
             id: loadout.clone().into(),
             symbol: "Reading".into(),
             module: module(),
@@ -330,6 +331,16 @@ fn federated() -> WorkspaceSnapshot {
             span: at("list.json"),
         }],
         projects: vec![Project {
+            description: Default::default(),
+            category: Default::default(),
+            status: Default::default(),
+            repositories: Default::default(),
+            bound_add_ons: Default::default(),
+            entity_file: Default::default(),
+            overview_file: Default::default(),
+            adapter: Default::default(),
+            has_decisions: Default::default(),
+            has_specs: Default::default(),
             scope: Scope::Project(project.clone()),
             id: project,
             slug: "alpha".into(),
@@ -345,6 +356,11 @@ fn federated() -> WorkspaceSnapshot {
             span: at("absent.json"),
         }],
         advisers: vec![Adviser {
+            presence: Default::default(),
+            council_seat: Default::default(),
+            runtime_name: Default::default(),
+            bot_id: Default::default(),
+            marketplace_only: Default::default(),
             scope: Scope::Adviser(adviser.clone()),
             id: adviser,
             slug: "planner".into(),
@@ -405,4 +421,14 @@ fn press_all(
         let (_, pos) = found.unwrap_or_else(|| panic!("{label} {texts:?}"));
         assert_eq!(&stage.click(*pos, 1, show), event, "{label}");
     }
+}
+
+#[test]
+fn document_headers_show_the_project_title_instead_of_the_slug() {
+    let snapshot = federated();
+    let mut document = snapshot.documents[0].clone();
+    document.scope = snapshot.projects[0].scope.clone();
+    let texts =
+        Stage::new().texts(|ui, theme| document_preview(ui, &document, "", &snapshot, theme));
+    assert!(texts.contains(&labels::scope(&document.scope, Some(&snapshot))));
 }

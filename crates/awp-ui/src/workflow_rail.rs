@@ -2,10 +2,7 @@ use crate::icons::{IconKind, paint_icon};
 use crate::theme::{Theme, cr, with_alpha};
 use crate::widgets::{badge, card, empty_state, meta, pill_button, section_header};
 use crate::{UiEvent, labels, tr};
-use awp_core::{
-    AnyEntityId, Phase, Route, RouteAction, Skill, SkillId, Workflow, WorkflowId, WorkflowStep,
-    WorkspaceSnapshot,
-};
+use awp_core::{Phase, Route, RouteAction, Skill, SkillId, WorkspaceSnapshot};
 use egui::{
     Align2, Color32, CursorIcon, FontId, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
 };
@@ -13,39 +10,21 @@ use egui::{
 const RAIL_WIDTH: f32 = 34.0;
 const NODE_RADIUS: f32 = 12.0;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RailScope {
-    Skill(SkillId),
-    Workflow(WorkflowId),
-}
-
-pub fn workflow_rail(
+pub fn skill_rail(
     ui: &mut Ui,
     snapshot: &WorkspaceSnapshot,
-    scope: &RailScope,
+    id: &SkillId,
     theme: &Theme,
 ) -> Option<UiEvent> {
-    let shown = match scope {
-        RailScope::Skill(id) => snapshot
-            .skill(id)
-            .map(|skill| skill_rail(ui, snapshot, skill, theme)),
-        RailScope::Workflow(id) => snapshot
-            .workflow(id)
-            .map(|workflow| process_rail(ui, snapshot, workflow, theme)),
+    let Some(skill) = snapshot.skill(id) else {
+        let (title, hint) = (tr!(missing_scope), tr!(missing_scope_hint));
+        empty_state(ui, IconKind::Workflow, title, hint, theme);
+        return None;
     };
-    shown.unwrap_or_else(|| {
-        empty_state(
-            ui,
-            IconKind::Workflow,
-            tr!(missing_scope),
-            tr!(missing_scope_hint),
-            theme,
-        );
-        None
-    })
+    phases(ui, snapshot, skill, theme)
 }
 
-fn skill_rail(
+fn phases(
     ui: &mut Ui,
     snapshot: &WorkspaceSnapshot,
     skill: &Skill,
@@ -164,135 +143,7 @@ fn flow_arrow(ui: &mut Ui, theme: &Theme) {
     }
 }
 
-fn process_rail(
-    ui: &mut Ui,
-    snapshot: &WorkspaceSnapshot,
-    workflow: &Workflow,
-    theme: &Theme,
-) -> Option<UiEvent> {
-    let mut event = tenet_chips(ui, snapshot, workflow, theme);
-    if workflow.steps.is_empty() {
-        empty_state(
-            ui,
-            IconKind::Workflow,
-            tr!(no_steps),
-            tr!(no_steps_hint),
-            theme,
-        );
-        return event;
-    }
-    section_header(
-        ui,
-        IconKind::Workflow,
-        tr!(steps),
-        Some(workflow.steps.len()),
-        theme,
-    );
-    let mut steps: Vec<_> = workflow.steps.iter().collect();
-    steps.sort_by_key(|step| step.order);
-    for (index, step) in steps.iter().enumerate() {
-        let following = steps.get(index + 1).map(|step| step.symbol.as_str());
-        let color = if step.manual_gate {
-            theme.warn
-        } else {
-            theme.accent
-        };
-        let mut chosen = None;
-        let response = rail_row(ui, step.order, color, following.is_none(), theme, |ui| {
-            chosen = step_body(ui, snapshot, step, following, theme);
-        });
-        if response.clicked() {
-            event = Some(UiEvent::Reveal(step.span.clone()));
-        }
-        event = chosen.or(event);
-    }
-    event
-}
-
-fn step_body(
-    ui: &mut Ui,
-    snapshot: &WorkspaceSnapshot,
-    step: &WorkflowStep,
-    following: Option<&str>,
-    theme: &Theme,
-) -> Option<UiEvent> {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new(&step.title)
-                .size(13.0)
-                .strong()
-                .color(theme.text),
-        );
-        if step.manual_gate {
-            badge(ui, tr!(manual_gate), theme.warn, theme);
-        }
-    });
-    let branches = !step.next.is_empty()
-        && (step.next.len() > 1 || step.next.first().map(String::as_str) != following);
-    if branches {
-        ui.label(meta(
-            format!(tr!(next_steps_fmt), steps = step.next.join(", ")),
-            theme,
-        ));
-    }
-    let target = step.skill.as_ref()?;
-    let label = snapshot
-        .skill(target)
-        .map_or(target.as_str(), |skill| &skill.symbol);
-    ui.spacing_mut().interact_size.y = 26.0;
-    ui.horizontal(|ui| {
-        badge(
-            ui,
-            labels::route_action(RouteAction::Invoke),
-            theme.accent,
-            theme,
-        );
-        pill_button(ui, Some(IconKind::Skill), label, false, theme).clicked()
-    })
-    .inner
-    .then(|| UiEvent::Select(target.clone().into()))
-}
-
-fn tenet_chips(
-    ui: &mut Ui,
-    snapshot: &WorkspaceSnapshot,
-    workflow: &Workflow,
-    theme: &Theme,
-) -> Option<UiEvent> {
-    let premises = workflow.premises.iter().map(|id| {
-        let label = snapshot.premise(id).map(|item| item.symbol.as_str());
-        (AnyEntityId::from(id.clone()), label)
-    });
-    let principles = workflow.principles.iter().map(|id| {
-        let label = snapshot.principle(id).map(|item| item.symbol.as_str());
-        (AnyEntityId::from(id.clone()), label)
-    });
-    let tenets: Vec<_> = premises.chain(principles).collect();
-    if tenets.is_empty() {
-        return None;
-    }
-    let mut event = None;
-    section_header(
-        ui,
-        IconKind::Lineage,
-        tr!(tenets),
-        Some(tenets.len()),
-        theme,
-    );
-    ui.horizontal_wrapped(|ui| {
-        for (id, label) in tenets {
-            let icon = IconKind::for_symbol(id.kind());
-            let label = label.unwrap_or(id.as_str());
-            if pill_button(ui, Some(icon), label, false, theme).clicked() {
-                event = Some(UiEvent::Select(id.clone()));
-            }
-        }
-    });
-    ui.add_space(6.0);
-    event
-}
-
-fn rail_row(
+pub(crate) fn rail_row(
     ui: &mut Ui,
     order: usize,
     color: Color32,

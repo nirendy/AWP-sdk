@@ -168,8 +168,26 @@ pub(crate) fn validate(snapshot: &mut WorkspaceSnapshot) {
         }
     }
     let known: BTreeSet<_> = snapshot.premises.iter().map(|p| &p.id).collect();
+    let mut grounded = BTreeSet::new();
+    loop {
+        let before = grounded.len();
+        for p in &snapshot.principles {
+            if p.standalone
+                || p.from.iter().any(|id| known.contains(id))
+                || p.from_visions
+                    .iter()
+                    .any(|id| snapshot.visions.iter().any(|v| &v.id == id))
+                || p.from_principles.iter().any(|id| grounded.contains(id))
+            {
+                grounded.insert(&p.id);
+            }
+        }
+        if grounded.len() == before {
+            break;
+        }
+    }
     for principle in &snapshot.principles {
-        if !principle.from.iter().any(|id| known.contains(id)) {
+        if !grounded.contains(&principle.id) {
             diagnostics.push(error(
                 &principle.span,
                 DiagnosticCode::UngroundedPrinciple {

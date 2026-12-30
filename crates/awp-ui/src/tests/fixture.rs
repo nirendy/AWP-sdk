@@ -18,6 +18,8 @@ pub fn module() -> ModuleId {
 
 pub fn premise(symbol: &str) -> Premise {
     Premise {
+        priority: Default::default(),
+        confidence: Default::default(),
         id: PremiseId::canonical(&module(), symbol),
         symbol: symbol.into(),
         module: module(),
@@ -31,6 +33,12 @@ pub fn premise(symbol: &str) -> Premise {
 
 pub fn principle(symbol: &str, grounding: GroundingMode, from: &[&str]) -> Principle {
     Principle {
+        from_visions: Default::default(),
+        from_principles: Default::default(),
+        status: Default::default(),
+        priority: Default::default(),
+        confidence: Default::default(),
+        standalone: false,
         id: PrincipleId::canonical(&module(), symbol),
         symbol: symbol.into(),
         module: module(),

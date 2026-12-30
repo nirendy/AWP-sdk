@@ -45,12 +45,18 @@ pub enum IconKind {
     WhatIf,
     Globe,
     Lock,
+    Vision,
+    Decision,
+    Filter,
+    Import,
 }
 
 impl IconKind {
     pub fn for_symbol(kind: SymbolKind) -> Self {
         match kind {
             SymbolKind::Module => Self::Module,
+            SymbolKind::Vision => Self::Vision,
+            SymbolKind::Decision => Self::Decision,
             SymbolKind::Premise => Self::Premise,
             SymbolKind::Principle => Self::Principle,
             SymbolKind::Outcome => Self::Outcome,
@@ -353,6 +359,32 @@ pub fn paint_icon(
             pen.line(&[(0.42, -0.1), (0.42, -0.5)]);
             pen.arc((0.0, -0.5), 0.42, PI, TAU);
             pen.dot((0.0, 0.4), 0.14);
+        }
+        IconKind::Vision => {
+            pen.arc((0.0, 0.62), 1.12, PI * 1.19, PI * 1.81);
+            pen.arc((0.0, -0.62), 1.12, PI * 0.19, PI * 0.81);
+            pen.circle((0.0, 0.0), 0.3);
+        }
+        IconKind::Decision => {
+            pen.line(&[(0.0, -0.9), (0.0, 0.85)]);
+            pen.line(&[(-0.5, 0.85), (0.5, 0.85)]);
+            pen.line(&[(-0.75, -0.6), (0.75, -0.6)]);
+            for x in [-0.6, 0.6] {
+                pen.outline(&[(x, -0.6), (x + 0.38, 0.2), (x - 0.38, 0.2)]);
+            }
+        }
+        IconKind::Filter => pen.outline(&[
+            (-0.9, -0.8),
+            (0.9, -0.8),
+            (0.2, 0.05),
+            (0.2, 0.85),
+            (-0.2, 0.55),
+            (-0.2, 0.05),
+        ]),
+        IconKind::Import => {
+            pen.line(&[(0.0, -0.95), (0.0, 0.3)]);
+            pen.line(&[(-0.42, -0.12), (0.0, 0.32), (0.42, -0.12)]);
+            pen.line(&[(-0.9, 0.25), (-0.9, 0.85), (0.9, 0.85), (0.9, 0.25)]);
         }
     }
 }

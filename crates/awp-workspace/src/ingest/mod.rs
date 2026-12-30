@@ -9,6 +9,7 @@ mod read;
 mod seats;
 mod shelf;
 mod workflows;
+mod yaml_workflows;
 
 use crate::{
     layout::{PROFILE, SEAT_WORKFLOWS},
@@ -40,6 +41,7 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Cit
 
     seed.documents.retain(|item| files.contains_key(&item.id));
     seed.documents.sort_by(|a, b| a.id.cmp(&b.id));
+    yaml_workflows::exclude(&mut seed.documents, &files, &seed.remote_sources);
     let mut skills: BTreeMap<&Scope, Vec<SkillId>> = BTreeMap::new();
     for document in &mut seed.documents {
         let source = files[&document.id];
@@ -72,7 +74,7 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Cit
         .iter()
         .filter(|(id, _)| kinds.get(**id) == Some(&DocumentKind::CatalogManifest))
         .map(|(_, file)| *file);
-    let module = |file: &SourceFile| source_module(&seed.remote_sources, file);
+    let module = |file: &SourceFile| source_module(&seed.remote_sources, &file.id);
     let catalog = Catalog::read(manifests, module, &mut diagnostics);
     let mut manifests = BTreeMap::new();
     for loadout in &mut seed.loadouts {
@@ -113,7 +115,7 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Cit
                 patches::runtime(&mut seed.patch_series, &doc.id)
             }
             DocumentKind::WorkflowDoc | DocumentKind::WorkflowGraphSource => {
-                let flow = workflows::workflow(doc, source, module(source), seed);
+                let flow = workflows::workflows(doc, source, module(source), seed, citations);
                 seed.workflows.extend(flow);
             }
             DocumentKind::Budget => seed.budgets.push(budgets::registry(source)),
@@ -130,8 +132,11 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Cit
                     DocumentKind::AddOnInteractions => seed
                         .add_on_interactions
                         .extend(patches::interactions(source, &root)),
-                    _ => match serde_yaml_ng::from_value(root) {
-                        Ok(coverage) => seed.skill_coverage.push(coverage),
+                    _ => match serde_yaml_ng::from_value::<SkillCoverageRecord>(root) {
+                        Ok(coverage) => seed.skill_coverage.push(SkillCoverageRecord {
+                            file: Some(doc.id.clone()),
+                            ..coverage
+                        }),
                         Err(error) => diagnostics.push(read::warning(
                             source,
                             0..0,
@@ -174,11 +179,11 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Cit
     seed.diagnostics.extend(diagnostics);
 }
 
-fn source_module(sources: &[RemoteSourceStatus], file: &SourceFile) -> ModuleId {
+fn source_module(sources: &[RemoteSourceStatus], file: &FileId) -> ModuleId {
     let owner = sources
         .iter()
         .find(|source| {
-            let rest = file.id.as_str().strip_prefix(source.id.as_str());
+            let rest = file.as_str().strip_prefix(source.id.as_str());
             rest.is_some_and(|rest| rest.starts_with('/'))
         })
         .or(sources.first());

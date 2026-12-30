@@ -14,7 +14,7 @@ struct Mirror {
     revision: String,
 }
 
-fn git(dir: &Path) -> Command {
+pub(crate) fn git(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
         .env_remove("GIT_DIR")

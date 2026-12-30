@@ -249,6 +249,8 @@ impl Parser {
         };
         let end = self.bump();
         let step = WorkflowStep {
+            note: None,
+            tenets: vec![],
             entry: Default::default(),
             loadout: Default::default(),
             triggers: Default::default(),

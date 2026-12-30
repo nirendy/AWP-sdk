@@ -2,9 +2,9 @@ use crate::scope::Filter;
 use crate::state::Section;
 use awp_core::{
     AnyEntityId, DocumentKind, FileId, RuleDocument, Scope, SkillKind, SymbolInfo, SymbolKind,
-    WorkspaceSnapshot,
+    WorkspaceSnapshot, upstream_repo_key, upstream_repo_titles,
 };
-use awp_ui::{AdviserGroup, IconKind, labels, tr, tr_remote, tr_views};
+use awp_ui::{AdviserGroup, IconKind, labels, patch_series_title, tr, tr_remote, tr_views};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const SMALL_OWNER: usize = 12;
@@ -264,6 +264,9 @@ pub fn groups<'a>(
     if SHELVED.contains(&section) {
         shelve(snapshot, &mut groups, expansion);
     }
+    if matches!(section, Section::Overlays | Section::Global) {
+        externals(snapshot, &mut groups, expansion);
+    }
     groups
 }
 
@@ -281,36 +284,143 @@ fn shelve(snapshot: &WorkspaceSnapshot, groups: &mut [Group<'_>], expansion: Exp
     if scopes.len() < 2 {
         return;
     }
-    for (title, items) in groups {
-        let total = items.len();
-        let mut owned: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for item in items.drain(..) {
-            owned.entry(scope_of(&item)).or_default().push(item);
-        }
-        for (scope, held) in owned {
-            let Some(scope) = scope else { continue };
-            let name = labels::scope(scope, Some(snapshot));
-            let key = [title.as_str(), &name].join("/");
-            let mut names = held.iter().map(name_of);
-            let is_active = names.any(|name| expansion.active == Some(name));
-            let is_open = expansion.folders.get(&key).copied();
-            let is_open = is_active || is_open.unwrap_or(total <= SMALL_OWNER);
-            items.push(Item::Folder(Folder {
-                key,
-                title: name,
-                count: held.len(),
-                depth: 0,
-                is_open,
+    for group in groups {
+        fold(group, expansion, |item| {
+            Some(named(labels::scope(scope_of(item)?, Some(snapshot))))
+        });
+    }
+}
+
+fn named(title: String) -> (String, String) {
+    (title.clone(), title)
+}
+
+fn fold(
+    (title, items): &mut Group<'_>,
+    expansion: Expansion<'_>,
+    name: impl Fn(&Item<'_>) -> Option<(String, String)>,
+) {
+    let total = items.len();
+    let mut owned: BTreeMap<_, (String, Vec<_>)> = BTreeMap::new();
+    for item in items.drain(..) {
+        let Some((key, name)) = name(&item) else {
+            continue;
+        };
+        let folder = owned.entry((name.to_lowercase(), key)).or_default();
+        folder.0 = name;
+        folder.1.push(item);
+    }
+    for ((_, key), (name, held)) in owned {
+        let key = [title.as_str(), &key].join("/");
+        let mut names = held.iter().map(name_of);
+        let is_active = names.any(|name| expansion.active == Some(name));
+        let is_open = expansion.folders.get(&key).copied();
+        let is_open = is_active || is_open.unwrap_or(total <= SMALL_OWNER);
+        items.push(Item::Folder(Folder {
+            key,
+            title: name,
+            count: held.len(),
+            depth: 0,
+            is_open,
+        }));
+        if is_open {
+            items.extend(held.into_iter().map(|item| match item {
+                Item::Symbol(symbol) => Item::Member(symbol, 1),
+                Item::Document(document) => Item::Page(document, 1),
+                other => other,
             }));
-            if is_open {
-                items.extend(held.into_iter().map(|item| match item {
-                    Item::Symbol(symbol) => Item::Member(symbol, 1),
-                    Item::Document(document) => Item::Page(document, 1),
-                    other => other,
-                }));
-            }
         }
     }
+}
+
+fn is_patch(kind: DocumentKind) -> bool {
+    matches!(
+        kind,
+        DocumentKind::PatchSeries
+            | DocumentKind::PatchReadme
+            | DocumentKind::PatchDiff
+            | DocumentKind::Verification
+    )
+}
+
+fn externals<'a>(
+    snapshot: &'a WorkspaceSnapshot,
+    groups: &mut Vec<Group<'a>>,
+    expansion: Expansion<'_>,
+) {
+    let overlays = snapshot.overlays.iter();
+    let titles = upstream_repo_titles(overlays.clone().map(|item| item.upstream.as_str()));
+    let upstreams: HashMap<_, _> = overlays
+        .filter_map(|item| {
+            let key = upstream_repo_key(&item.upstream);
+            let title = titles.get(&key)?.clone();
+            Some((item.id.as_str(), (key, title)))
+        })
+        .collect();
+    let mut series: HashMap<&str, String> = HashMap::new();
+    for item in &snapshot.patch_series {
+        let entries = item.patches.iter();
+        let files = entries.flat_map(|entry| entry.readme_file.iter().chain(&entry.patch_files));
+        let files = files.chain(&item.checks_file).chain([&item.index_file]);
+        let title = patch_series_title(snapshot, item);
+        for file in files {
+            series.entry(file.as_str()).or_insert_with(|| title.clone());
+        }
+    }
+    let mut patches = Vec::new();
+    groups.retain_mut(|(_, items)| {
+        let is_patches = |item: &Item<'_>| match item {
+            Item::Document(document) => is_patch(document.kind),
+            _ => false,
+        };
+        let is_moved = items.first().is_some_and(is_patches);
+        if is_moved {
+            patches.append(items);
+        }
+        !is_moved
+    });
+    if !patches.is_empty() {
+        let place = groups
+            .iter()
+            .position(|(_, items)| matches!(items.first(), Some(Item::Document(_))));
+        let group = (tr_views!(patch_series).to_owned(), patches);
+        groups.insert(place.unwrap_or(groups.len()), group);
+    }
+    for group in groups {
+        match group.1.first() {
+            Some(Item::Symbol(symbol)) if symbol.kind == SymbolKind::Overlay => {
+                fold(group, expansion, |item| {
+                    let upstream = upstreams.get(name_of(item)).cloned();
+                    Some(upstream.unwrap_or_else(|| named(tr_views!(other_files).to_owned())))
+                })
+            }
+            Some(Item::Document(document)) if is_patch(document.kind) => {
+                fold(group, expansion, |item| {
+                    let title = series.get(name_of(item)).cloned();
+                    let title = title.unwrap_or_else(|| tr_views!(other_files).to_owned());
+                    Some(named(title))
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn page_label(document: &RuleDocument) -> String {
+    let is_part = matches!(
+        document.kind,
+        DocumentKind::PatchDiff | DocumentKind::PatchReadme
+    );
+    let mut parts = document.relative_path.rsplit('/');
+    let file = parts.next().unwrap_or_default();
+    let folder = parts.next().unwrap_or_default();
+    if !is_part {
+        return document.title.clone();
+    }
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let is_common = matches!(stem.to_lowercase().as_str(), "change" | "readme" | "patch");
+    let name = if is_common { folder } else { stem };
+    [name, labels::document_kind(document.kind)].join(" · ")
 }
 
 fn owns(id: &AnyEntityId, scope: &Scope) -> bool {

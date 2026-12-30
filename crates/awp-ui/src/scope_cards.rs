@@ -2,20 +2,18 @@ use crate::budget_view::budget_rows;
 use crate::decision_map::status_color;
 use crate::decision_view::area_counts;
 use crate::facts::{Link, explore, fact, links, names, row};
-use crate::highlight::{HighlightKind, highlight_kind_for_path, highlighted};
 use crate::icons::IconKind;
-use crate::markdown::markdown_preview;
 use crate::overlay_records::Records;
 use crate::remote::scope_badge;
 use crate::theme::Theme;
-use crate::view_filter::{Index, ViewFilter};
-use crate::widgets::{badge, card, meta, pill_button, section_header};
+use crate::view_filter::{Index, ViewFilter, slug};
+use crate::widgets::{badge, card, pill_button, section_header};
 use crate::{UiEvent, labels, tr, tr_remote, tr_views};
 use awp_core::{
-    Adviser, AnyEntityId, Decision, DecisionStatus, DocumentKind, FileId, Loadout, LoadoutId,
-    Project, RuleDocument, Scope, Span, SymbolKind, WorkspaceSnapshot,
+    Adviser, AnyEntityId, Decision, DecisionStatus, DocumentKind, Loadout, LoadoutId, Project,
+    Scope, Span, SymbolKind, WorkspaceSnapshot, kebab_slug,
 };
-use egui::{Label, RichText, ScrollArea, Ui};
+use egui::{RichText, Ui};
 
 fn loadouts(
     ui: &mut Ui,
@@ -61,7 +59,7 @@ fn title(
     ui.horizontal(|ui| {
         let icon = IconKind::for_symbol(id.kind());
         let opened = pill_button(ui, Some(icon), name, true, theme).clicked();
-        scope_badge(ui, scope, snapshot, theme);
+        let badge = scope_badge(ui, scope, snapshot, theme);
         let revealed = snapshot.file(&span.file).is_some()
             && pill_button(
                 ui,
@@ -74,7 +72,7 @@ fn title(
         if revealed {
             Some(UiEvent::Reveal(span.clone()))
         } else {
-            opened.then_some(UiEvent::Select(id))
+            opened.then_some(UiEvent::Select(id)).or(badge)
         }
     })
     .inner
@@ -371,15 +369,18 @@ pub fn adviser_card(
         let skills = adviser.skills.iter().cloned().map(AnyEntityId::from);
         let skills = skills.map(|id| Link::symbol(index, &id)).collect();
         event = links(ui, tr_remote!(seat_skills), skills, theme).or(event);
-        let (known, unknown): (Vec<_>, Vec<_>) = adviser
-            .workflows
-            .iter()
-            .map(|name| (name, workflow(snapshot, name)))
-            .partition(|(_, id)| id.is_some());
-        let known = known.into_iter().filter_map(|(_, id)| id);
-        let known = known.map(|id| Link::document(snapshot, id)).collect();
+        let flows = adviser.workflows.iter().map(|name| {
+            workflow(snapshot, index, adviser, name).unwrap_or_else(|| Link {
+                label: name.clone(),
+                icon: IconKind::Workflow,
+                color: None,
+                hint: String::new(),
+                event: None,
+            })
+        });
+        let (known, unknown): (Vec<_>, Vec<_>) = flows.partition(|link| link.event.is_some());
         event = links(ui, tr_remote!(seat_workflows), known, theme).or(event);
-        let unknown: Vec<_> = unknown.into_iter().map(|(name, _)| name.clone()).collect();
+        let unknown: Vec<_> = unknown.into_iter().map(|link| link.label).collect();
         names(ui, tr_remote!(seat_workflows), &unknown, theme);
         names(ui, tr_remote!(adapters), &adviser.adapters, theme);
         names(ui, tr_remote!(watches), &adviser.watches, theme);
@@ -387,53 +388,35 @@ pub fn adviser_card(
     })
 }
 
-fn workflow<'a>(snapshot: &'a WorkspaceSnapshot, name: &str) -> Option<&'a FileId> {
+fn workflow(
+    snapshot: &WorkspaceSnapshot,
+    index: &Index<'_>,
+    adviser: &Adviser,
+    name: &str,
+) -> Option<Link> {
+    let wanted = kebab_slug(name);
+    let rank = |scope: &Scope| match scope {
+        scope if *scope == adviser.scope => 0,
+        Scope::Global => 1,
+        _ => 2,
+    };
+    let flow = snapshot
+        .workflows
+        .iter()
+        .filter(|item| item.symbol == name || slug(item.id.as_str()) == wanted)
+        .min_by_key(|item| rank(&index.scope(&item.id.clone().into(), &item.span.file)));
+    if let Some(flow) = flow {
+        return Some(Link::symbol(index, &flow.id.clone().into()));
+    }
     snapshot
         .documents
         .iter()
-        .filter(|item| item.kind == DocumentKind::WorkflowDoc && item.scope == Scope::Global)
-        .find(|item| {
+        .filter(|item| item.kind == DocumentKind::WorkflowDoc)
+        .filter(|item| {
             let file = item.relative_path.rsplit('/').next().unwrap_or_default();
-            file.rsplit_once('.').is_some_and(|(stem, _)| stem == name)
+            let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+            stem == name || kebab_slug(stem) == wanted
         })
-        .map(|item| &item.id)
-}
-
-pub fn document_preview(
-    ui: &mut Ui,
-    document: &RuleDocument,
-    content: &str,
-    snapshot: &WorkspaceSnapshot,
-    theme: &Theme,
-) {
-    card(ui, theme, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            section_header(ui, IconKind::Document, &document.title, None, theme);
-            badge(
-                ui,
-                labels::document_kind(document.kind),
-                theme.accent,
-                theme,
-            );
-            scope_badge(ui, &document.scope, snapshot, theme);
-            let tokens = format!(tr!(tokens_fmt), count = document.token_count);
-            badge(ui, &tokens, theme.neutral, theme);
-        });
-        let path = meta(&document.relative_path, theme).monospace();
-        ui.add(Label::new(path).truncate());
-    });
-    card(ui, theme, |ui| {
-        ui.set_width(ui.available_width());
-        let kind = highlight_kind_for_path(&document.relative_path);
-        if kind == HighlightKind::Markdown || content.is_empty() {
-            markdown_preview(ui, content, theme);
-        } else {
-            ScrollArea::horizontal()
-                .id_salt(document.id.as_str())
-                .show(ui, |ui| {
-                    ui.add(Label::new(highlighted(content, kind, theme)).extend());
-                });
-        }
-    });
+        .min_by_key(|item| rank(&item.scope))
+        .map(|item| Link::document(snapshot, &item.id))
 }

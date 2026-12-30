@@ -1,16 +1,22 @@
+use crate::base_view::{BaseState, UpstreamBases, upstream_page};
 use crate::catalog_view::{add_ons, contracts, coverage, state_badges};
 use crate::facts::{Link, fact, lazily, links, masonry};
+use crate::grouping::{Fold, Folds, MANY_ITEMS, fold_all};
 use crate::icons::IconKind;
 use crate::overlay_records::{External, Records};
-use crate::patch_view::series_view;
+use crate::page_views::source_button;
+use crate::patch_view::{series_view, unified_diff};
 use crate::remote::short_revision;
 use crate::theme::Theme;
 use crate::view_filter::ViewFilter;
 use crate::widgets::{badge, card, empty_state, meta, pill_button, search_field, section_header};
 use crate::{UiEvent, labels, tr, tr_remote, tr_views};
-use awp_core::{FileId, OverlayId, PatchSeriesRecord, WorkspaceSnapshot};
+use awp_core::{
+    FileId, LoadoutId, OverlayId, PatchEntry, PatchSeriesRecord, WorkspaceSnapshot,
+    upstream_repo_key, upstream_repo_titles,
+};
 use egui::{RichText, Ui};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const CARD_WIDTH: f32 = 360.0;
 
@@ -24,12 +30,31 @@ pub enum OverlayTab {
     Coverage,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GroupBy {
+    #[default]
+    Upstream,
+    Loadout,
+    Mode,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OverlayState {
     pub tab: OverlayTab,
     pub search: String,
     pub series: Option<String>,
     pub patch: Option<String>,
+    pub group_by: GroupBy,
+    pub collapsed_groups: Folds,
+    pub base: BaseState,
+    pub opened: Option<FileId>,
+}
+
+impl OverlayState {
+    pub(crate) fn choose(&mut self, patch: &str) {
+        self.patch = Some(patch.to_owned());
+        self.base.rewind();
+    }
 }
 
 fn external_card(
@@ -108,36 +133,131 @@ fn external_card(
     })
 }
 
+#[derive(Default)]
+struct Cluster<'a> {
+    key: String,
+    title: String,
+    hint: &'a str,
+    items: Vec<&'a External<'a>>,
+}
+
+fn clusters<'a>(
+    records: &Records<'_>,
+    items: &'a [External<'a>],
+    group_by: GroupBy,
+) -> Vec<Cluster<'a>> {
+    let mut clusters: BTreeMap<(bool, String, String), Cluster<'a>> = BTreeMap::new();
+    let mut add = |key: &str, title: String, hint: &'a str, item: &'a External<'a>| {
+        let place = (key.is_empty(), title.to_lowercase(), key.to_owned());
+        let cluster = clusters.entry(place).or_default();
+        cluster.key = key.to_owned();
+        cluster.title = title;
+        cluster.hint = hint;
+        cluster.items.push(item);
+    };
+    let overlays = records.snapshot.overlays.iter();
+    let titles = upstream_repo_titles(overlays.map(|item| item.upstream.as_str()));
+    for item in items {
+        let overlay = item.overlay;
+        match group_by {
+            GroupBy::Upstream => {
+                let key = upstream_repo_key(&overlay.upstream);
+                let title = titles.get(&key).unwrap_or(&key).clone();
+                add(&key, title, &overlay.upstream, item);
+            }
+            GroupBy::Mode => {
+                let title = labels::overlay_mode(overlay.mode);
+                add(title, title.to_owned(), "", item);
+            }
+            GroupBy::Loadout => {
+                let is_kept = |id: &&LoadoutId| records.keeps_loadout(id);
+                let kept: Vec<_> = item.loadouts.iter().filter(is_kept).collect();
+                let shown = match kept.is_empty() {
+                    true => item.loadouts.iter().collect(),
+                    false => kept,
+                };
+                for id in shown {
+                    let title = records.index.label(&id.clone().into());
+                    add(id.as_str(), title, id.as_str(), item);
+                }
+                if item.loadouts.is_empty() {
+                    let title = tr_views!(no_loadout);
+                    add("", title.to_owned(), "", item);
+                }
+            }
+        }
+    }
+    clusters.into_values().collect()
+}
+
+fn pins(ui: &mut Ui, items: &[&External<'_>], theme: &Theme) {
+    let patched = items.iter().filter(|item| item.is_patched()).count();
+    if patched > 0 {
+        let text = format!(tr_views!(patched_fmt), count = patched);
+        badge(ui, &text, theme.accent2, theme);
+    }
+    let pins: BTreeSet<_> = items.iter().map(|item| &item.overlay.pin).collect();
+    for pin in pins.into_iter().filter(|pin| !pin.is_empty()).take(3) {
+        ui.scope(|ui| badge(ui, &short_revision(pin), theme.accent, theme))
+            .response
+            .on_hover_text(pin);
+    }
+}
+
 fn external(
     ui: &mut Ui,
     records: &Records<'_>,
-    items: Vec<External<'_>>,
+    items: &[External<'_>],
     state: &mut OverlayState,
     theme: &Theme,
 ) -> Option<UiEvent> {
-    let mut groups: BTreeMap<&str, Vec<External<'_>>> = BTreeMap::new();
-    for item in items {
-        groups.entry(&item.overlay.upstream).or_default().push(item);
-    }
-    if groups.is_empty() {
+    if items.is_empty() {
         let (title, hint) = (tr_views!(no_external), tr_views!(no_external_hint));
         empty_state(ui, IconKind::Overlay, title, hint, theme);
+        return None;
     }
-    let mut event = None;
-    for (upstream, items) in groups {
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            section_header(ui, IconKind::Globe, upstream, Some(items.len()), theme);
-            let mut pins: Vec<_> = items.iter().map(|item| &item.overlay.pin).collect();
-            pins.sort_unstable();
-            pins.dedup();
-            for pin in pins.into_iter().filter(|pin| !pin.is_empty()).take(3) {
-                badge(ui, &short_revision(pin), theme.accent, theme);
+    let mut group_by = state.group_by;
+    let is_searching = !state.search.trim().is_empty();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(meta(tr_views!(group_by), theme));
+        for (kind, label) in [
+            (GroupBy::Upstream, tr!(field_upstream)),
+            (GroupBy::Loadout, tr!(kind_loadout)),
+            (GroupBy::Mode, tr_views!(import_mode)),
+        ] {
+            if pill_button(ui, None, label, group_by == kind, theme).clicked() {
+                group_by = kind;
             }
+        }
+        ui.separator();
+        let clusters = clusters(records, items, group_by);
+        let keys = clusters.iter().map(|cluster| cluster.key.as_str());
+        let folds = (&mut state.collapsed_groups, is_searching);
+        fold_all(ui, keys, folds, theme);
+    });
+    state.group_by = group_by;
+    let mut event = None;
+    for cluster in clusters(records, items, group_by) {
+        let fold = Fold {
+            key: &cluster.key,
+            title: &cluster.title,
+            hint: cluster.hint,
+            count: cluster.items.len(),
+            is_open: items.len() <= MANY_ITEMS,
+            is_searching,
+        };
+        let folds = &mut state.collapsed_groups;
+        let (is_open, _) = fold.show(ui, folds, theme, |ui| {
+            pins(ui, &cluster.items, theme);
+            None
         });
-        let chosen = masonry(ui, (items.len(), CARD_WIDTH), |ui, place| {
-            let item = &items[place];
-            lazily(ui, item.overlay.id.as_str(), |ui| {
+        if !is_open {
+            continue;
+        }
+        let chosen = masonry(ui, (cluster.items.len(), CARD_WIDTH), |ui, place| {
+            let item = cluster.items[place];
+            let salt = [cluster.key.as_str(), item.overlay.id.as_str()].join("/");
+            lazily(ui, &salt, |ui| {
                 external_card(ui, records, (item, false), state, theme)
             })
         });
@@ -150,7 +270,7 @@ fn patches(
     ui: &mut Ui,
     records: &Records<'_>,
     all: &[&PatchSeriesRecord],
-    state: &mut OverlayState,
+    (state, bases): (&mut OverlayState, &mut UpstreamBases),
     theme: &Theme,
 ) -> Option<UiEvent> {
     let Some(first) = all.first() else {
@@ -185,14 +305,15 @@ fn patches(
         }
     });
     let entries: Vec<_> = current.patches.iter().collect();
-    series_view(ui, records, (current, &entries), &mut state.patch, theme).or(event)
+    let listed = (current, &entries[..], None);
+    series_view(ui, records, listed, (state, bases), theme).or(event)
 }
 
 pub fn overlay_overview(
     ui: &mut Ui,
     snapshot: &WorkspaceSnapshot,
     filter: ViewFilter<'_>,
-    state: &mut OverlayState,
+    (state, bases): (&mut OverlayState, &mut UpstreamBases),
     theme: &Theme,
 ) -> Option<UiEvent> {
     let records = Records::new(snapshot, filter);
@@ -234,8 +355,11 @@ pub fn overlay_overview(
         }
     });
     let chosen = match state.tab {
-        OverlayTab::External => external(ui, &records, selected.externals, state, theme),
-        OverlayTab::Patches => patches(ui, &records, &selected.series, state, theme),
+        OverlayTab::External => external(ui, &records, &selected.externals, state, theme),
+        OverlayTab::Patches => {
+            let state = (state, bases);
+            patches(ui, &records, &selected.series, state, theme)
+        }
         OverlayTab::AddOns => add_ons(ui, &records, &selected, theme),
         OverlayTab::Contracts => contracts(ui, &records, &selected, theme),
         OverlayTab::Coverage => coverage(ui, &selected, theme),
@@ -247,31 +371,59 @@ pub fn overlay_view(
     ui: &mut Ui,
     snapshot: &WorkspaceSnapshot,
     id: &OverlayId,
-    state: &mut OverlayState,
+    (state, bases): (&mut OverlayState, &mut UpstreamBases),
     theme: &Theme,
 ) -> Option<UiEvent> {
     let records = Records::new(snapshot, ViewFilter::everything());
     let item = records.external(snapshot.overlay(id)?);
     let event = external_card(ui, &records, (&item, true), state, theme);
-    let Some(series) = item.series else {
+    let entries = item.patches();
+    let Some(series) = item.series.filter(|_| !entries.is_empty()) else {
+        upstream_page(ui, item.overlay, (&mut state.base, bases), theme);
         return event;
     };
-    let entries = item.patches();
-    let chosen = series_view(ui, &records, (series, &entries), &mut state.patch, theme);
+    let listed = (series, &entries[..], Some(item.overlay));
+    let chosen = series_view(ui, &records, listed, (state, bases), theme);
     chosen.or(event)
+}
+
+fn holds(series: &PatchSeriesRecord, file: &FileId) -> bool {
+    series.index_file == *file || series.patches.iter().any(|entry| owns(entry, file))
+}
+
+fn owns(entry: &PatchEntry, file: &FileId) -> bool {
+    entry.patch_files.contains(file) || entry.readme_file.as_ref() == Some(file)
 }
 
 pub fn patch_series_view(
     ui: &mut Ui,
     snapshot: &WorkspaceSnapshot,
     file: &FileId,
-    state: &mut OverlayState,
+    (state, bases): (&mut OverlayState, &mut UpstreamBases),
     theme: &Theme,
 ) -> Option<UiEvent> {
     let records = Records::new(snapshot, ViewFilter::everything());
-    let series = snapshot.patch_series_for_file(file)?;
+    let series = snapshot.patch_series_for_file(file);
+    let series = series.or_else(|| snapshot.patch_series.iter().find(|item| holds(item, file)));
+    let Some(series) = series else {
+        let source = snapshot.file(file)?;
+        badge(ui, tr_views!(no_upstream), theme.neutral, theme);
+        return unified_diff(ui, (file, &source.content), theme);
+    };
+    if state.opened.as_ref() != Some(file) {
+        state.opened = Some(file.clone());
+        if let Some(entry) = series.patches.iter().find(|entry| owns(entry, file)) {
+            state.choose(&entry.id);
+        }
+    }
     let entries: Vec<_> = series.patches.iter().collect();
     let title = records.series_title(series);
-    section_header(ui, IconKind::Split, &title, Some(entries.len()), theme);
-    series_view(ui, &records, (series, &entries), &mut state.patch, theme)
+    let count = Some(entries.len());
+    let event = ui.horizontal_wrapped(|ui| {
+        section_header(ui, IconKind::Split, &title, count, theme);
+        source_button(ui, file, theme)
+    });
+    let listed = (series, &entries[..], None);
+    let chosen = series_view(ui, &records, listed, (state, bases), theme);
+    chosen.or(event.inner)
 }

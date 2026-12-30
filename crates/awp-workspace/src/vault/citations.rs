@@ -125,7 +125,55 @@ impl Citations {
     }
 
     pub(crate) fn decision_tenet(&self, file: &FileId, citation: &str) -> Option<AnyEntityId> {
-        let (root, _) = file.as_str().rsplit_once("/decisions/")?;
+        let (root, tail) = file.as_str().rsplit_once("/decisions/")?;
+        let loadout = tail
+            .strip_prefix("loadouts/")
+            .and_then(|s| s.split_once('/'))
+            .map(|(name, _)| format!("{root}/specs/loadouts/{name}"));
+        loadout
+            .as_deref()
+            .and_then(|dir| self.in_directory(dir, citation))
+            .or_else(|| self.in_directory(root, citation))
+            .or_else(|| self.resolve(file, citation))
+            .map(|c| c.id.clone())
+    }
+
+    pub(crate) fn workflow_tenet(
+        &self,
+        file: &FileId,
+        root: &Value,
+        citation: &str,
+    ) -> Option<AnyEntityId> {
+        if let Some((alias, key)) = citation.split_once('#')
+            && let Some(path) = root
+                .get("imports")
+                .and_then(|v| v.get(alias))
+                .and_then(Value::as_str)
+        {
+            return self
+                .resolve(&relative(file, path)?, key)
+                .map(|c| c.id.clone());
+        }
+        if let Some(cited) = self.resolve(file, citation) {
+            return Some(cited.id.clone());
+        }
+        let mut dir = file.as_str();
+        while let Some((parent, _)) = dir.rsplit_once('/') {
+            if let Some(cited) = self.in_directory(parent, citation) {
+                return Some(cited.id.clone());
+            }
+            dir = parent;
+        }
+        let mut matches = self
+            .scopes
+            .values()
+            .flat_map(|scope| &scope.tenets)
+            .filter(|t| t.key == citation || slug(&t.key) == citation);
+        let first = matches.next()?;
+        matches.next().is_none().then(|| first.id.clone())
+    }
+
+    fn in_directory(&self, root: &str, citation: &str) -> Option<&Cited> {
         let named = ["tenets", "base-tenets", "proposed-tenets"]
             .into_iter()
             .flat_map(|stem| {
@@ -145,8 +193,6 @@ impl Citations {
             .filter(|id| self.scopes.contains_key(id))
             .find_map(|id| self.resolve(&id, citation))
             .or_else(|| parts.find_map(|id| self.resolve(id, citation)))
-            .or_else(|| self.resolve(file, citation))
-            .map(|c| c.id.clone())
     }
 
     pub fn premises(&self, file: &FileId, key: &str) -> Vec<PremiseId> {

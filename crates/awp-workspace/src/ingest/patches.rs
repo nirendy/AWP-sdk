@@ -47,7 +47,21 @@ pub(super) fn series(
     let product_id = read::text(&index, &["productId"])
         .unwrap_or_default()
         .to_owned();
+    let upstream = assets.iter().find_map(|asset| match &asset.source {
+        AddOnSource::Repository { url, revision, .. }
+            if asset.patch_series.as_ref() == Some(&source.id) =>
+        {
+            Some((url.as_str(), revision.as_deref()))
+        }
+        _ => None,
+    });
     Some(PatchSeriesRecord {
+        upstream_url: read::text(&index, &["repo", "url"])
+            .or_else(|| upstream.map(|u| u.0))
+            .map(Into::into),
+        upstream_pin: read::text(&index, &["pin", "revision"])
+            .or_else(|| upstream.and_then(|u| u.1))
+            .map(Into::into),
         id: read::text(&index, &["id"])
             .unwrap_or(&product_id)
             .to_owned(),
@@ -85,6 +99,8 @@ pub(super) fn runtime(series: &mut Vec<PatchSeriesRecord>, file: &FileId) {
         group.patches.push(entry);
     } else {
         series.push(PatchSeriesRecord {
+            upstream_url: None,
+            upstream_pin: None,
             id: dir,
             product_id: product.into(),
             artifact: "runtime".into(),

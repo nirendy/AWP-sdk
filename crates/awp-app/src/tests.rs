@@ -126,7 +126,7 @@ fn the_starter_opens_clean_and_the_explorer_reaches_every_symbol() {
         .flat_map(|section| views::groups(snapshot, (section, &filter), closed(&folders)))
         .flat_map(|(_, members)| members)
         .filter_map(|item| match item {
-            views::Item::Symbol(symbol) => Some(symbol.id.clone()),
+            views::Item::Symbol(symbol) | views::Item::Member(symbol, _) => Some(symbol.id.clone()),
             _ => None,
         })
         .collect();

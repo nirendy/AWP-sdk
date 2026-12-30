@@ -126,6 +126,9 @@ impl Prose {
             }
         }
         for flow in &snapshot.workflows {
+            if !flow.span.file.as_str().ends_with(".awp") {
+                continue;
+            }
             include(&flow.span, &flow.title);
             if let Some(goal) = &flow.goal {
                 include(&flow.span, goal);
@@ -141,11 +144,32 @@ impl Prose {
         let files: BTreeMap<_, _> = snapshot.files.iter().map(|file| (&file.id, file)).collect();
         let mut shared = BTreeSet::new();
         let mut scoped = BTreeMap::new();
+        let mut shared_labels = BTreeSet::new();
+        let mut scoped_labels = BTreeMap::<_, BTreeSet<String>>::new();
         for term in &snapshot.terms {
+            if term.status.as_deref().is_some_and(|s| {
+                matches!(
+                    s.trim().to_ascii_lowercase().as_str(),
+                    "proposed"
+                        | "draft"
+                        | "candidate"
+                        | "deprecated"
+                        | "retired"
+                        | "superseded"
+                        | "withdrawn"
+                )
+            }) {
+                continue;
+            }
             let scope = files
                 .get(&term.span.file)
                 .map(|file| &file.scope)
                 .unwrap_or(&Scope::Workspace);
+            let labels = match scope {
+                Scope::Global | Scope::Workspace => &mut shared_labels,
+                _ => scoped_labels.entry(scope).or_default(),
+            };
+            labels.insert(term.label.to_lowercase());
             let terms = match scope {
                 Scope::Global | Scope::Workspace => &mut shared,
                 _ => scoped.entry(scope).or_default(),
@@ -177,6 +201,13 @@ impl Prose {
                 Folded::new(raw.char_indices(), raw.len())
             };
             for (pattern, avoided, preferred, term_id) in shared.union(local) {
+                if shared_labels.contains(pattern)
+                    || scoped_labels
+                        .get(&file.scope)
+                        .is_some_and(|labels| labels.contains(pattern))
+                {
+                    continue;
+                }
                 for (start, _) in folded.text.match_indices(pattern) {
                     let end = start + pattern.len();
                     if !folded.is_whole(start, end) {

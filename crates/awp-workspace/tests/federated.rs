@@ -420,3 +420,5 @@ mod hierarchy;
 mod loadouts;
 #[path = "federated/regressions.rs"]
 mod regressions;
+#[path = "federated/workflows.rs"]
+mod workflows;

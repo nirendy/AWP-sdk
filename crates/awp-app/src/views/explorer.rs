@@ -1,4 +1,4 @@
-use super::tree::{Expansion, Item, folder_icon, groups};
+use super::tree::{Expansion, Item, folder_icon, groups, page_label};
 use crate::scope::Filter;
 use crate::session::Session;
 use crate::state::{Action, CenterTab, Section, Studio};
@@ -153,7 +153,8 @@ fn row(
                 Item::Page(_, depth) => *depth,
                 _ => 0,
             };
-            let entry = (document.id.as_str(), IconKind::Document, &*document.title);
+            let label = page_label(document);
+            let entry = (document.id.as_str(), IconKind::Document, &*label);
             let row = member(ui, entry, (active, depth, None), theme)
                 .on_hover_text(&document.relative_path);
             (row, UiEvent::OpenDocument(document.id.clone()))

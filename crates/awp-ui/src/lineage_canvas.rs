@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) const HEADER_HEIGHT: f32 = 30.0;
 const FOOTER_HEIGHT: f32 = 40.0;
 const MARGIN: f32 = 16.0;
+pub(crate) const OVERSCROLL_MARGIN: f32 = 48.0;
 const FIT_RANGE: (f32, f32) = (0.78, 1.1);
 const ZOOM_RANGE: (f32, f32) = (0.35, 3.0);
 
@@ -71,19 +72,24 @@ impl LineageState {
         self.pan += pointer - self.transform(view, graph) * anchor;
     }
 
-    fn settle(&mut self, view: Rect, graph: Rect) {
+    pub(crate) fn settle(&mut self, view: Rect, graph: Rect) {
         let shown = self.transform(view, graph) * graph;
-        let slack = |low: f32, high: f32, from: f32, to: f32| {
-            let (first, last) = ((to - high).min(0.0), (from - low).max(0.0));
-            0.0_f32.clamp(first.min(last), last.max(first))
-        };
-        let spare = (view.height() - shown.height()).max(0.0);
-        self.pan.x += slack(shown.left(), shown.right(), view.left(), view.right());
-        if spare > 0.0 {
-            self.pan.y += view.top() - shown.top();
+        let spare = view.size() - shown.size();
+        let left = if spare.x < 0.0 {
+            let last = view.right() - OVERSCROLL_MARGIN - shown.width();
+            shown.left().clamp(last, view.left() + OVERSCROLL_MARGIN)
         } else {
-            self.pan.y += slack(shown.top(), shown.bottom(), view.top(), view.bottom());
-        }
+            let center = view.left() + spare.x * 0.5;
+            let (first, last) = (center - OVERSCROLL_MARGIN, center + OVERSCROLL_MARGIN);
+            shown.left().clamp(first, last)
+        };
+        let highest = if spare.y < 0.0 {
+            view.bottom() - OVERSCROLL_MARGIN - shown.height()
+        } else {
+            view.top()
+        };
+        let top = shown.top().clamp(highest, view.top() + OVERSCROLL_MARGIN);
+        self.pan += Vec2::new(left - shown.left(), top - shown.top());
     }
 
     fn reveal(&mut self, place: Rect, view: Rect, graph: Rect) {

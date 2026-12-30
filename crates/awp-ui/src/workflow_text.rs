@@ -8,6 +8,7 @@ pub(crate) enum Format {
     Awp,
     Markdown,
     Stages,
+    Yaml,
 }
 
 pub(crate) fn format_of(workflow: &Workflow) -> Format {
@@ -15,6 +16,7 @@ pub(crate) fn format_of(workflow: &Workflow) -> Format {
     match path.rsplit_once('.').map(|(_, extension)| extension) {
         Some("md") => Format::Markdown,
         Some("ts") => Format::Stages,
+        Some("yaml" | "yml") => Format::Yaml,
         _ => Format::Awp,
     }
 }
@@ -142,8 +144,10 @@ pub(crate) fn body(markdown: &str) -> &str {
     let Some(rest) = markdown.strip_prefix("---") else {
         return markdown;
     };
-    rest.split_once("\n---")
-        .and_then(|(_, rest)| rest.split_once('\n'))
+    let Some((_, rest)) = rest.split_once("\n---") else {
+        return markdown;
+    };
+    rest.split_once('\n')
         .map_or("", |(_, body)| body)
         .trim_start()
 }

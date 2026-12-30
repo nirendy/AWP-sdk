@@ -60,6 +60,10 @@ pub struct PatchEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PatchSeriesRecord {
+    #[serde(default)]
+    pub upstream_url: Option<String>,
+    #[serde(default)]
+    pub upstream_pin: Option<String>,
     pub id: String,
     pub product_id: String,
     pub artifact: String,
@@ -106,6 +110,8 @@ pub struct IgnoredUpstream {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillCoverageRecord {
+    #[serde(default)]
+    pub file: Option<FileId>,
     pub tracked: Vec<TrackedUpstream>,
     pub ignored: Vec<IgnoredUpstream>,
 }

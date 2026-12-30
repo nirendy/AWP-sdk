@@ -1,5 +1,8 @@
+mod bases;
 mod canvas;
+mod externals;
 mod fixture;
+mod pages;
 mod remote;
 mod views;
 

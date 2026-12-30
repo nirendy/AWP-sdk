@@ -1,10 +1,10 @@
 use crate::facts::Link;
 use crate::icons::IconKind;
-use crate::view_filter::{Index, ViewFilter};
+use crate::view_filter::{Index, ViewFilter, slug};
 use awp_core::{
     AddOnContract, AddOnInteraction, AddOnKind, AddOnSource, CatalogAddOn, IgnoredUpstream,
-    Loadout, LoadoutId, Overlay, PatchEntry, PatchSeriesRecord, Scope, TrackedUpstream,
-    WorkspaceSnapshot,
+    Loadout, LoadoutId, Overlay, OverlayMode, PatchEntry, PatchSeriesRecord, Scope, SymbolInfo,
+    TrackedUpstream, WorkspaceSnapshot,
 };
 use std::collections::HashSet;
 
@@ -83,11 +83,15 @@ impl External<'_> {
             .iter()
             .filter(|patch| reached.contains(patch.id.as_str()))
             .collect();
-        if own.is_empty() {
+        if own.is_empty() && self.overlay.mode == OverlayMode::Patched {
             series.patches.iter().collect()
         } else {
             own
         }
+    }
+
+    pub fn is_patched(&self) -> bool {
+        self.overlay.mode == OverlayMode::Patched || !self.patches().is_empty()
     }
 
     pub fn holds(&self, search: &str) -> bool {
@@ -135,7 +139,7 @@ impl<'a> Records<'a> {
         }
     }
 
-    fn keeps_loadout(&self, id: &LoadoutId) -> bool {
+    pub fn keeps_loadout(&self, id: &LoadoutId) -> bool {
         let keep = self.filter.keep;
         keep(&Scope::Loadout(id.clone()))
             || self
@@ -291,12 +295,18 @@ impl<'a> Records<'a> {
     }
 
     pub fn series_title(&self, series: &PatchSeriesRecord) -> String {
-        let owner = match &series.loadout {
-            Some(id) => self.index.label(&id.clone().into()),
-            None => series.artifact.clone(),
-        };
-        let parts = [owner, series.product_id.clone()];
-        let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-        parts.join(" · ")
+        patch_series_title(self.snapshot, series)
     }
+}
+
+pub fn patch_series_title(snapshot: &WorkspaceSnapshot, series: &PatchSeriesRecord) -> String {
+    let owner = match &series.loadout {
+        Some(id) => snapshot
+            .symbol(&id.clone().into())
+            .map_or(slug(id.as_str()), SymbolInfo::label),
+        None => &series.artifact,
+    };
+    let parts = [owner, series.product_id.as_str()];
+    let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    parts.join(" · ")
 }

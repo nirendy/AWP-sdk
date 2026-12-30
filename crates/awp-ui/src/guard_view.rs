@@ -47,7 +47,8 @@ fn guard_card(
             }
             let color = mode_color(guard.mode, theme);
             badge(ui, labels::guard_mode(guard.mode), color, theme);
-            scope_badge(ui, &index.scope(&id, &guard.span.file), snapshot, theme);
+            let scope = index.scope(&id, &guard.span.file);
+            event = scope_badge(ui, &scope, snapshot, theme).or(event.take());
             let label = tr_remote!(open_source);
             if is_open && pill_button(ui, Some(IconKind::Code), label, false, theme).clicked() {
                 event = Some(UiEvent::Reveal(guard.span.clone()));
@@ -85,8 +86,11 @@ pub fn guard_overview(
         .filter(|item| (filter.keep)(&index.scope(&item.id.clone().into(), &item.span.file)))
         .collect();
     if held.is_empty() {
-        let (title, hint) = (tr!(no_items), tr!(no_items_hint));
-        empty_state(ui, IconKind::Guard, title, hint, theme);
+        let mut budgets = snapshot.budgets.iter();
+        if !budgets.any(|item| (filter.keep)(&item.scope)) {
+            let (title, hint) = (tr!(no_items), tr!(no_items_hint));
+            empty_state(ui, IconKind::Guard, title, hint, theme);
+        }
         return None;
     }
     let mut event = None;

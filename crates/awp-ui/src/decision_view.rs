@@ -81,7 +81,8 @@ fn decision_card(
             );
             let color = if is_long { theme.warn } else { theme.neutral };
             badge(ui, &text, color, theme);
-            scope_badge(ui, &index.scope(&id, &decision.span.file), snapshot, theme);
+            let scope = index.scope(&id, &decision.span.file);
+            event = scope_badge(ui, &scope, snapshot, theme).or(event.take());
         });
         ui.label(
             RichText::new(&decision.summary)
@@ -206,8 +207,8 @@ pub fn decision_overview(
         })
         .collect();
     let mut event = None;
-    if !state.is_map_hidden {
-        let map = DecisionMap::overview(&shown, &index, theme);
+    let map = DecisionMap::overview(&shown, &index, theme);
+    if !state.is_map_hidden && !map.chart.dots.is_empty() {
         ui.label(meta([&map.title(), tr_views!(map_hint)].join(" · "), theme));
         let center = state.focus.as_ref().and_then(|id| map.place(id));
         let salt = ("decisions", tr_views!(decision_map));

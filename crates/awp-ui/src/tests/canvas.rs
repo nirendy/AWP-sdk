@@ -1,5 +1,6 @@
 use super::fixture::{premise, principle};
 use super::*;
+use crate::lineage_canvas::OVERSCROLL_MARGIN;
 use crate::lineage_layout::header_rects;
 use std::collections::BTreeSet;
 
@@ -204,4 +205,79 @@ fn a_false_premise_reaches_the_decisions_that_rest_on_it() {
     let filter = ViewFilter::everything();
     let graph = Graph::new(&snapshot, &LineageScope::Workspace, filter, layers);
     assert!(graph.items.iter().all(|item| item.id != id));
+}
+
+#[test]
+fn a_huge_pan_never_moves_the_graph_beyond_its_margin() {
+    let view = Rect::from_min_size(Pos2::new(30.0, 60.0), Vec2::new(600.0, 400.0));
+    let margin = OVERSCROLL_MARGIN + 0.01;
+    for size in [Vec2::new(200.0, 90.0), Vec2::new(2600.0, 1900.0)] {
+        let graph = Rect::from_min_size(Pos2::new(-40.0, -700.0), size);
+        for factor in [0.2, 1.0, 6.0] {
+            for (x, y) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                let mut state = LineageState::default();
+                state.zoom_at(view.center(), factor, view, graph);
+                state.pan += Vec2::new(x, y) * 10_000.0;
+                state.settle(view, graph);
+                let shown = state.transform(view, graph) * graph;
+                if shown.width() > view.width() {
+                    assert!(shown.left() <= view.left() + margin, "{shown:?}");
+                    assert!(shown.right() >= view.right() - margin, "{shown:?}");
+                } else {
+                    let drift = (shown.center().x - view.center().x).abs();
+                    assert!(drift <= margin, "{shown:?}");
+                }
+                assert!(shown.top() <= view.top() + margin, "{shown:?}");
+                let lowest = view.bottom().min(view.top() + shown.height());
+                assert!(shown.bottom() >= lowest - margin, "{shown:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_huge_wheel_scroll_keeps_the_lineage_on_the_canvas() {
+    for snapshot in [snapshot(), crowd()] {
+        for delta in [-10_000.0, 10_000.0] {
+            let mut state = LineageState::default();
+            let mut stage = Stage::new();
+            let mut show = |ui: &mut Ui, theme: &Theme| {
+                canvas(ui, &snapshot, None, &mut state, theme);
+            };
+            stage.frame(Vec::new(), &mut show);
+            let wheel = Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::splat(delta),
+                modifiers: Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            };
+            let pointer = Event::PointerMoved(Pos2::new(500.0, 400.0));
+            stage.frame(vec![pointer, wheel], &mut show);
+            for _ in 0..30 {
+                stage.frame(Vec::new(), &mut show);
+            }
+            let (_, texts) = stage.painted(Vec::new(), &mut show);
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+            let is_node = |text: &str| {
+                ["Low", "First", "root", "rule"]
+                    .iter()
+                    .any(|name| text.starts_with(name))
+            };
+            let mut nodes = texts.iter().filter(|(text, _)| is_node(text));
+            assert!(
+                nodes.any(|(_, place)| screen.contains(*place)),
+                "{delta}{texts:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_chart_without_dots_draws_nothing() {
+    let empty = crate::chart::Chart::default();
+    let press = |ui: &mut Ui, theme: &Theme| {
+        crate::chart::chart(ui, ("a", "b"), &empty, (None, 200.0), theme)
+    };
+    assert_eq!(Stage::new().texts(press), Vec::<String>::new());
 }

@@ -361,6 +361,11 @@ export const flow = {
         .patch_series_for_file(asset.patch_series.as_ref().unwrap())
         .unwrap();
     assert!(series.checks_file.is_some());
+    assert_eq!(
+        series.upstream_url.as_deref(),
+        Some("https://example.org/tasks")
+    );
+    assert_eq!(series.upstream_pin.as_deref(), Some("v2"));
     let patch = &series.patches[0];
     assert_eq!(patch.requires, ["patch:base"]);
     assert!(patch.readme_file.is_some());
@@ -375,6 +380,9 @@ export const flow = {
         ["ordered"]
     );
     assert_eq!(snapshot.skill_coverage[0].ignored[0].path, "old");
+    let covering = snapshot.skill_coverage[0].file.as_ref().unwrap();
+    let covering = snapshot.document(covering).unwrap();
+    assert_eq!(covering.kind, DocumentKind::SkillCoverage);
     assert_eq!(snapshot.skill_coverage[0].tracked[0].loadout, "tools");
     assert_eq!(snapshot.workflows.len(), 1);
     let flow = &snapshot.workflows[0];

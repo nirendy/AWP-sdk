@@ -3,6 +3,8 @@ use crate::publish::visible_lines;
 
 fn change(name: &str) -> FileDiff {
     let line = |kind, text: &str| DiffLine {
+        old_line: None,
+        new_line: None,
         kind,
         text: text.into(),
     };
@@ -425,10 +427,10 @@ fn press_all(
 
 #[test]
 fn document_headers_show_the_project_title_instead_of_the_slug() {
-    let snapshot = federated();
-    let mut document = snapshot.documents[0].clone();
-    document.scope = snapshot.projects[0].scope.clone();
-    let texts =
-        Stage::new().texts(|ui, theme| document_preview(ui, &document, "", &snapshot, theme));
-    assert!(texts.contains(&labels::scope(&document.scope, Some(&snapshot))));
+    let mut snapshot = federated();
+    let scope = snapshot.projects[0].scope.clone();
+    snapshot.documents[0].scope = scope.clone();
+    let id = snapshot.documents[0].id.clone();
+    let texts = Stage::new().texts(|ui, theme| document_page(ui, &snapshot, &id, theme));
+    assert!(texts.contains(&labels::scope(&scope, Some(&snapshot))));
 }

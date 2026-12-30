@@ -1,9 +1,13 @@
 mod hierarchy;
 mod lifecycle;
+mod pages;
 
 use super::*;
 use awp_ui::{PublishAction, tr_remote};
-use std::{os::unix::fs::PermissionsExt, process::Command};
+use std::{
+    process::Command,
+    time::{Duration, Instant},
+};
 
 const TENETS: &str = "library/projects/alpha/tenets.yaml";
 const ROUTE: &str = "library/projects/alpha/workflows/main.md";
@@ -78,8 +82,13 @@ fn write(path: &Path, content: &str) {
 }
 
 fn program(path: &Path, lines: &[&str]) {
-    write(path, &spaced(&lines.join("\n")));
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    let draft = path.with_extension("draft");
+    write(&draft, &spaced(&lines.join("\n")));
+    let copy = Command::new("install")
+        .args(["-m", "700"])
+        .args([&draft, path])
+        .status();
+    assert!(copy.unwrap().success());
 }
 
 fn git(directory: &Path, args: &[&str]) {
@@ -184,14 +193,16 @@ impl Stage {
 
     fn prepare(&mut self, action: Action) {
         self.act(action);
-        for _ in 0..500 {
-            if !self.app.studio.publish.preparing {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        self.wait("preview", |studio| !studio.publish.preparing);
+    }
+
+    fn wait(&mut self, name: &str, is_done: impl Fn(&Studio) -> bool) {
+        let start = Instant::now();
+        while !is_done(&self.app.studio) {
+            assert!(start.elapsed() < Duration::from_secs(60), "{name}");
+            std::thread::sleep(Duration::from_millis(5));
             self.frame(Vec::new());
         }
-        panic!("unprepared");
     }
 
     fn previews(&self) -> &[PublishPreview] {
@@ -248,14 +259,7 @@ impl Stage {
     }
 
     fn settle_publish(&mut self) {
-        for _ in 0..1000 {
-            self.frame(Vec::new());
-            if !self.app.studio.publish.publishing {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        panic!("unpublished");
+        self.wait("publish", |studio| !studio.publish.publishing);
     }
 
     fn dirty(&self) -> Vec<FileId> {
@@ -516,10 +520,10 @@ fn a_change_at_the_source_during_a_review_blocks_the_publish() {
     assert!(stage.app.studio.publish.open);
     fs::write(scratch.remote(TONE), "Other").unwrap();
     stage.act(Action::Refresh);
-    for _ in 0..40 {
-        stage.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    stage.wait("sync", Studio::holds_finished_sync);
+    stage.frame(Vec::new());
+    assert!(stage.app.studio.holds_finished_sync());
+    assert_eq!(stage.content(TONE), edited);
     stage.confirm_publish();
     stage.settle_publish();
     assert!(matches!(stage.app.studio.publish.result, Some(Err(_))));

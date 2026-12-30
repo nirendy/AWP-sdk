@@ -1,7 +1,6 @@
 use super::{Notice, Section, Studio, Tone};
 use crate::{
     loading::{DetachedDraft, Loaded, Preparation, Problem, Publication, sync},
-    scope::ScopeFilter,
     session::Refreshed,
     task::{Stopped, Task},
 };
@@ -25,6 +24,11 @@ pub(super) struct Syncing {
 impl Studio {
     pub fn is_syncing(&self) -> bool {
         self.syncing.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn holds_finished_sync(&self) -> bool {
+        self.syncing.as_ref().is_some_and(|job| job.task.is_ready())
     }
 
     pub fn refresh(&mut self, ctx: &egui::Context) {
@@ -94,15 +98,6 @@ impl Studio {
             session.discard(file);
         }
         self.refresh(ctx);
-    }
-
-    pub fn show_scope(&mut self, filter: ScopeFilter) {
-        self.filter = filter.into();
-        if let Some(section) = filter.section()
-            && self.section.is_scope()
-        {
-            self.section = section;
-        }
     }
 
     pub(super) fn preview(&mut self, files: &[FileId], ctx: &egui::Context) {

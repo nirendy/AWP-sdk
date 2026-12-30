@@ -4,7 +4,10 @@ use awp_core::{
     RuleDocument, Scope, SourceFile, Span, SymbolInfo, SyncState, WorkspaceSnapshot,
 };
 use awp_remote::WorkspaceManifest;
-use awp_ui::{DecisionState, GlossaryState, LineageState, OverlayState, WorkflowState, tr_remote};
+use awp_ui::{
+    DecisionState, GlossaryState, LineageState, OverlayState, OverviewState, UpstreamBases,
+    WorkflowState, tr_remote,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -47,6 +50,12 @@ pub struct Panes {
     pub decisions: DecisionState,
     pub overlays: OverlayState,
     pub workflow: WorkflowState,
+    pub global: OverviewState,
+    pub loadouts: OverviewState,
+    pub skills: OverviewState,
+    pub advisers: OverviewState,
+    pub projects: OverviewState,
+    pub upstream: UpstreamBases,
 }
 
 pub struct Session {
@@ -212,6 +221,7 @@ impl Session {
             self.scroll_to_line = None;
             self.document = Some(id);
             self.follow_selection = true;
+            self.panes.overlays.opened = None;
         }
     }
 

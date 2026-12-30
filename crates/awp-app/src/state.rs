@@ -13,8 +13,11 @@ use std::path::{Path, PathBuf};
 
 mod import;
 mod remote;
+mod scopes;
+mod upstream;
 
 use remote::{Preparing, Publishing, Syncing};
+use upstream::Fetching;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Leave {
@@ -323,6 +326,7 @@ pub struct Studio {
     syncing: Option<Syncing>,
     preparing: Option<Preparing>,
     publishing: Option<Publishing>,
+    fetching: Vec<Fetching>,
 }
 
 impl Studio {
@@ -357,6 +361,7 @@ impl Studio {
         if let Some(session) = &mut self.session {
             session.poll_analysis(ctx);
         }
+        self.poll_upstream();
         self.poll_preview();
         self.poll_publish(ctx);
         self.poll_sync(ctx);
@@ -550,6 +555,7 @@ impl Studio {
                 self.tab = CenterTab::Visual;
                 session.clear_selection();
             }
+            UiEvent::OpenScope(scope) => self.open_scope(scope),
             UiEvent::BeginImport => self.import.open = true,
         }
     }

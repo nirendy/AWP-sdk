@@ -357,6 +357,10 @@ skill Bad : rule { trigger "Pick" route "Choose" -> invoke Absent }
 fn imported_links_can_target_local_declarations_but_dangling_imports_are_reported() {
     let imported = source("checks.yaml", "guard: Check");
     let guard = Guard {
+        status: PremiseStatus::Unspecified,
+        confidence: None,
+        review_when: None,
+        baseline: None,
         serves_tenets: Default::default(),
         tensions_tenets: Default::default(),
         id: GuardId::new("base#guard:check"),

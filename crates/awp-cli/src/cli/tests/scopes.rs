@@ -168,3 +168,151 @@ fn an_import_into_a_plain_workspace_adds_an_overlay_that_still_checks() {
     result.unwrap();
     assert!(text.contains("external skills: 1"), "{text}");
 }
+
+#[test]
+fn delivery_counts_a_shared_skill_once_and_keeps_receipts_on_their_harness() {
+    let root = tempfile::tempdir().unwrap();
+    let put = |path, text| write(root.path(), path, text);
+    put(
+        "sources.yaml",
+        r#"version: 1
+name: Writing
+cache_dir: cache
+sources:
+  - {kind: local, id: shop, label: Shop, path: shop, layout: {marketplace_root: ".", global_tenets_dirs: [rules]}}
+harnesses:
+  - {id: a, name: Harness A, instruction_files: [AGENTS.md, local.md], file_char_limit: 8, owned_token_budget: 75}
+  - {id: b, name: Harness B, instruction_files: [local.md, AGENTS.md], file_char_limit: 7}
+delivery_receipts: [receipt.yaml]
+delivery_observations:
+  - harness: b
+    items:
+      local.md: {missing: true}
+"#,
+    );
+    put(
+        "receipt.yaml",
+        r#"receiver: everyday
+harness: a
+runtime_tokens: 35
+items:
+  AGENTS.md: {source_rev: 9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab, installed_rev: 9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab, loaded_state: loaded}
+  instruction:summary: {source_rev: v2, installed_rev: v1, owned_tokens: 15}
+  skill:write-note: {loaded_state: not_loaded}
+"#,
+    );
+    put("shop/AGENTS.md", "abcdefgh");
+    put("shop/local.md", "abcd");
+    put(
+        "shop/catalog/policy.json",
+        r#"{"profiles":[{"id":"everyday","members":[
+        {"kind":"addOn","ref":"instruction:summary"},
+        {"kind":"loadout","ref":"review"},
+        {"kind":"loadout","ref":"notes"}]}]}"#,
+    );
+    for name in ["review", "notes"] {
+        write(
+            root.path(),
+            &format!("shop/catalog/loadouts/{name}/.awp/loadout.json"),
+            r#"{"members":[{"kind":"loadout","ref":"shared"}]}"#,
+        );
+    }
+    put(
+        "shop/catalog/loadouts/shared/.awp/loadout.json",
+        r#"{"members":[{"kind":"loadout","ref":"review"}]}"#,
+    );
+    put(
+        "shop/catalog/loadouts/shared/skills/write-note/SKILL.md",
+        "---\nname: write-note\ndescription: Note\n---\nWrite it.\n",
+    );
+    put(
+        "shop/rules/guards.yaml",
+        r#"guards:
+  - {id: length, prevents: Long notes, status: proposed, mode: ratchet, baseline: limits.yaml}
+  - {id: check, prevents: Broken links, status: accepted, mode: audit}
+  - {id: pending, prevents: Missing titles, status: pending, enforcement: report}
+  - {id: draft, prevents: Blank pages, mode: block}
+"#,
+    );
+    let manifest = root.path().join("sources.yaml");
+    let path = manifest.to_str().unwrap();
+    let report = |harness| {
+        parsed(&[
+            "delivery",
+            path,
+            "--receiver",
+            "everyday",
+            "--harness",
+            harness,
+            "--json",
+        ])
+    };
+    let a = report("a");
+    let items = a["items"].as_array().unwrap();
+    assert_eq!(items[0]["id"], "AGENTS.md");
+    assert_eq!(items[0]["exceeds_limit"], false);
+    assert_eq!(items[0]["status"], "current");
+    assert_eq!(items[0]["loaded_state"], "loaded");
+    assert_eq!(items[2]["status"], "drifted");
+    assert_eq!(items[2]["loaded_state"], "unknown");
+    let skill = &items[3];
+    assert_eq!(skill["loaded_state"], "not_loaded");
+    assert_eq!(
+        skill["paths"],
+        json!([
+            [
+                "shop#profile:everyday",
+                "shop#loadout:review",
+                "shop#loadout:shared",
+                skill["id"]
+            ],
+            [
+                "shop#profile:everyday",
+                "shop#loadout:notes",
+                "shop#loadout:shared",
+                skill["id"]
+            ]
+        ])
+    );
+    assert_eq!(
+        a["owned_tokens"],
+        18 + skill["owned_tokens"].as_u64().unwrap()
+    );
+    assert_eq!(a["on_demand_tokens"], skill["on_demand_tokens"]);
+    assert_eq!(a["owned_budget"], 75);
+    assert_eq!(a["runtime_tokens"], 35);
+    let b = report("b");
+    assert_eq!(b["items"][0]["id"], "local.md");
+    assert_eq!(b["items"][0]["status"], "missing");
+    assert_eq!(b["items"][1]["exceeds_limit"], true);
+    assert_eq!(b["items"][1]["loaded_state"], "unknown");
+    assert_eq!(b["items"][2]["status"], "unknown");
+    assert!(b["runtime_tokens"].is_null());
+    assert_eq!(b["has_unknown_sizes"], true);
+    let check = parsed(&["check", path, "--json"]);
+    assert_eq!(check["counts"]["approved_guards"], 1);
+    let guards = items
+        .iter()
+        .filter(|i| i["kind"] == "guard")
+        .collect::<Vec<_>>();
+    assert_eq!(guards.len(), 1);
+    assert_eq!(guards[0]["id"], "rules#guard:check");
+    let omitted = a["left_out_not_approved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| &o["id"])
+        .collect::<Vec<_>>();
+    assert_eq!(omitted.len(), 3);
+    for id in [
+        "rules#guard:length",
+        "rules#guard:pending",
+        "rules#guard:draft",
+    ] {
+        assert!(omitted.iter().any(|x| *x == id));
+    }
+    assert_eq!(
+        check["omitted_not_approved"]["rules/guards.yaml"],
+        json!(omitted)
+    );
+}

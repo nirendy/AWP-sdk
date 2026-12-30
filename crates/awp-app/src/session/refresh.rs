@@ -103,6 +103,9 @@ impl Session {
         self.diverged = merge.diverged;
         self.detached = merge.detached;
         self.replace(snapshot);
+        if !merge.kept {
+            self.keep_findings(loaded.findings);
+        }
         self.falsified = self
             .falsified
             .take()

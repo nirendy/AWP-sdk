@@ -1,4 +1,5 @@
 use super::*;
+use crate::scope::Relation;
 
 #[test]
 fn a_partial_save_survives_an_older_refresh() {
@@ -89,15 +90,25 @@ fn every_federated_item_renders_in_every_tab_and_scope() {
     let documents = snapshot.documents.iter();
     let documents = documents.map(|document| UiEvent::OpenDocument(document.id.clone()));
     let mut actions: Vec<_> = symbols.chain(documents).map(Action::Ui).collect();
-    for filter in ScopeFilter::ALL {
-        for section in Section::ALL {
-            stage.app.studio.section = section;
-            stage.act(Action::Scope(filter));
-            stage.act(Action::ClearSelection);
+    let owners = [
+        Scope::Global,
+        Scope::Project(snapshot.projects[0].id.clone()),
+        Scope::Adviser(snapshot.advisers[0].id.clone()),
+        Scope::Loadout(snapshot.loadouts[0].id.clone()),
+    ];
+    let views = owners.map(|scope| Filter::owned_by(scope, snapshot));
+    let received = views.iter();
+    let received = received.map(|view| view.related(Relation::Receives, snapshot));
+    let received: Vec<_> = received.collect();
+    let views = views.into_iter().chain(received).chain([Filter::default()]);
+    for filter in views {
+        stage.act(Action::Filter(filter));
+        for section in Section::all() {
+            stage.act(Action::Section(section));
             stage.frame(Vec::new());
         }
     }
-    actions.push(Action::ClearSelection);
+    actions.push(Action::Section(Section::Tenets));
     for action in actions {
         stage.act(action);
         for tab in CenterTab::ALL {

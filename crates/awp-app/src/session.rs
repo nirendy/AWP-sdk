@@ -1,12 +1,13 @@
 use crate::loading::Loaded;
 use awp_core::{
-    AnyEntityId, FileId, LoadoutId, PremiseId, QuickFix, RemoteKind, RemoteSourceStatus,
-    RuleDocument, Scope, SourceFile, Span, SymbolInfo, SyncState, WorkspaceSnapshot,
+    AnyEntityId, CompiledSkill, FileId, LoadoutId, PremiseId, QuickFix, RemoteKind,
+    RemoteSourceStatus, RuleDocument, Scope, SourceFile, Span, SymbolInfo, SymbolKind, SyncState,
+    WorkspaceSnapshot,
 };
 use awp_remote::WorkspaceManifest;
 use awp_ui::{
-    DecisionState, GlossaryState, LineageState, OverlayState, OverviewState, UpstreamBases,
-    WorkflowState, tr_remote,
+    DecisionState, DeliveryState, GlossaryState, LineageState, OverlayState, OverviewState,
+    UpstreamBases, WorkflowState, tr_remote,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,10 +15,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod delivery;
 mod live;
 mod proposal;
 mod refresh;
 
+use delivery::Deliveries;
+pub use delivery::{Finding, FindingKind, delivery_findings, harness_choices};
 use live::Live;
 pub use proposal::PendingProposal;
 pub use refresh::Refreshed;
@@ -63,6 +67,7 @@ pub struct Session {
     pub falsified: Option<PremiseId>,
     pub lineage: LineageState,
     pub panes: Panes,
+    pub delivery: DeliveryState,
     pub folders: BTreeMap<String, bool>,
     pub scroll_to_line: Option<usize>,
     pub follow_selection: bool,
@@ -81,6 +86,8 @@ pub struct Session {
     proposals: Vec<PendingProposal>,
     live: Live,
     replaced: BTreeMap<FileId, usize>,
+    deliveries: Deliveries,
+    revision: u64,
 }
 
 impl Session {
@@ -89,13 +96,15 @@ impl Session {
             location,
             manifest,
             snapshot,
+            findings,
         } = loaded;
-        Self {
+        let mut session = Self {
             location,
             manifest,
             falsified: None,
             lineage: LineageState::default(),
             panes: Panes::default(),
+            delivery: DeliveryState::default(),
             folders: BTreeMap::new(),
             scroll_to_line: None,
             follow_selection: false,
@@ -116,8 +125,12 @@ impl Session {
             proposals: Vec::new(),
             live: Live::default(),
             replaced: BTreeMap::new(),
+            deliveries: Deliveries::default(),
+            revision: 0,
             snapshot,
-        }
+        };
+        session.keep_findings(findings);
+        session
     }
 
     pub fn resuming(loaded: Loaded, previous: Option<Self>) -> Self {
@@ -145,6 +158,11 @@ impl Session {
         session.panes = previous.panes;
         session.folders = previous.folders;
         session.proposals = previous.proposals;
+        session.delivery = previous.delivery;
+        let findings = session.findings().to_vec();
+        session.deliveries = previous.deliveries;
+        session.revision = previous.revision + 1;
+        session.keep_findings(findings);
         session
     }
 
@@ -232,6 +250,10 @@ impl Session {
         let traced = matches!(id, AnyEntityId::Premise(_) | AnyEntityId::Outcome(_));
         self.lineage.focus(traced.then(|| id.clone()));
         self.panes.workflow.stage = None;
+        self.close_harness();
+        if self.selected.as_ref() != Some(&id) {
+            self.delivery.restart();
+        }
         self.selected = Some(id);
         self.document = None;
         self.follow_selection = true;
@@ -240,7 +262,16 @@ impl Session {
     pub fn clear_selection(&mut self) {
         self.selected = None;
         self.document = None;
+        self.close_harness();
         self.lineage.focus(None);
+    }
+
+    pub fn is_empty_handed(&self) -> bool {
+        self.selected.is_none() && self.document.is_none() && self.opened_harness().is_none()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn reveal(&mut self, span: &Span) {
@@ -279,6 +310,7 @@ impl Session {
             self.selected = Some(renamed);
         }
         self.snapshot = next;
+        self.revision += 1;
         self.live.is_current();
         self.track_changes();
     }
@@ -313,6 +345,34 @@ impl Session {
         self.selected.as_ref().map_or_else(Vec::new, |id| {
             awp_workspace::find_references(&self.snapshot, id, false)
         })
+    }
+
+    pub fn enclosing(&self, span: &Span) -> Option<&SymbolInfo> {
+        let symbols = self.snapshot.symbols.iter();
+        let before = symbols.filter(|symbol| {
+            symbol.kind != SymbolKind::Module
+                && symbol.span.file == span.file
+                && symbol.span.start_byte <= span.start_byte
+        });
+        before.max_by_key(|symbol| symbol.span.start_byte)
+    }
+
+    pub fn show_file(&mut self, file: Option<FileId>) {
+        if let Some(file) = file.filter(|id| self.snapshot.file(id).is_some()) {
+            self.active_file = Some(file);
+            self.scroll_to_line = None;
+        }
+    }
+
+    pub fn variants(&self) -> Vec<&CompiledSkill> {
+        let Some(AnyEntityId::Skill(id)) = self.selected() else {
+            return Vec::new();
+        };
+        let compiled = self.snapshot.compiled_skills.iter();
+        let compiled = compiled.filter(|variant| {
+            variant.skill_id == *id && awp_workspace::is_compiled(&self.snapshot, variant)
+        });
+        compiled.collect()
     }
 
     pub fn save(&mut self, files: &[FileId], overwrite: bool) -> SaveReport {

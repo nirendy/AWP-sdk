@@ -275,6 +275,7 @@ fn a_locked_editor_shows_its_state_and_ignores_typing() {
     let options = EditorOptions {
         kind: HighlightKind::Yaml,
         read_only: true,
+        focus: true,
     };
     let mut show = |stage: &mut Stage, events, line| {
         stage.painted(events, |ui, theme| {

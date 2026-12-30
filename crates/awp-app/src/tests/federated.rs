@@ -1,9 +1,12 @@
+mod evidence;
 mod hierarchy;
+mod journey;
 mod lifecycle;
 mod pages;
 
 use super::*;
-use awp_ui::{PublishAction, tr_remote};
+use crate::state::Place;
+use awp_ui::{PublishAction, tr_delivery, tr_remote};
 use std::{
     process::Command,
     time::{Duration, Instant},
@@ -186,11 +189,6 @@ impl Stage {
         panic!("unsettled");
     }
 
-    fn act(&mut self, action: Action) {
-        let ctx = self.ctx.clone();
-        self.app.run(action, &ctx);
-    }
-
     fn prepare(&mut self, action: Action) {
         self.act(action);
         self.wait("preview", |studio| !studio.publish.preparing);
@@ -207,20 +205,6 @@ impl Stage {
 
     fn previews(&self) -> &[PublishPreview] {
         &self.app.studio.publish.previews
-    }
-
-    fn press_text(&mut self, text: &str) {
-        self.frame(Vec::new());
-        let texts = self.painted(Vec::new());
-        let (_, place) = texts.iter().rfind(|(shown, _)| shown == text).unwrap();
-        self.click(place.center());
-    }
-
-    fn shows(&mut self, text: &str) -> bool {
-        self.frame(Vec::new());
-        self.painted(Vec::new())
-            .iter()
-            .any(|(shown, _)| shown.contains(text))
     }
 
     fn show(&mut self, id: &str) {
@@ -366,11 +350,11 @@ fn a_sync_keeps_unsaved_text_and_reports_each_change_under_it_once() {
 fn each_scope_lists_only_its_own_items_and_an_open_owner_shows_its_files() {
     let (_scratch, mut stage) = opened();
     let snapshot = &session(&mut stage.app.studio).snapshot;
-    let listed = |section, filter, open: Option<&Scope>| -> Vec<String> {
+    let listed = |section, filter: &Filter, open: Option<&Scope>| -> Vec<String> {
         let folders = BTreeMap::new();
         let mut expansion = closed(&folders);
         expansion.open = open;
-        views::groups(snapshot, (section, &Filter::from(filter)), expansion)
+        views::groups(snapshot, (section, filter), expansion)
             .into_iter()
             .flat_map(|(_, items)| items)
             .filter_map(|item| match item {
@@ -385,29 +369,35 @@ fn each_scope_lists_only_its_own_items_and_an_open_owner_shows_its_files() {
     };
     let project = snapshot.projects[0].id.clone();
     let adviser = snapshot.advisers[0].id.clone();
+    let all = Filter::default();
+    let owned = |scope| Filter::owned_by(scope, snapshot);
+    let skill = snapshot.skills.iter().map(|item| item.id.clone().into());
+    let skill = skill.filter_map(|id| snapshot.symbol(&id));
+    let imports = skill.filter(|item| matches!(item.scope, Scope::Loadout(_)));
+    let loadout = imports.map(|item| item.scope.clone()).next().unwrap();
     for (filter, count) in [
-        (ScopeFilter::All, 2),
-        (ScopeFilter::Loadouts, 2),
-        (ScopeFilter::Projects, 0),
-        (ScopeFilter::Global, 0),
+        (all.clone(), 2),
+        (owned(loadout), 1),
+        (owned(Scope::Project(project.clone())), 0),
+        (owned(Scope::Global), 0),
     ] {
-        let skills = listed(Section::Skills, filter, None);
+        let skills = listed(Section::Skills, &filter, None);
         let imported = skills.iter().filter(|scope| scope.starts_with("Loadout"));
         assert_eq!(imported.count(), count, "{filter:?}");
     }
-    let tenets = |filter| listed(Section::Tenets, filter, None);
+    let tenets = |filter| listed(Section::Tenets, &filter, None);
     assert_eq!(
-        tenets(ScopeFilter::Projects),
+        tenets(owned(Scope::Project(project.clone()))),
         [format!("{:?}", Scope::Project(project.clone()))]
     );
-    assert_eq!(tenets(ScopeFilter::Global), ["Global"]);
-    assert!(tenets(ScopeFilter::Advisers).is_empty());
-    assert!(tenets(ScopeFilter::All).len() > 2);
-    let global = listed(Section::Global, ScopeFilter::All, None);
+    assert_eq!(tenets(owned(Scope::Global)), ["Global"]);
+    assert!(tenets(owned(Scope::Adviser(adviser.clone()))).is_empty());
+    assert!(tenets(all.clone()).len() > 2);
+    let global = listed(Section::Global, &all, None);
     assert_eq!(global, ["Global", TONE]);
 
     let open = Scope::Project(project);
-    let project = listed(Section::Projects, ScopeFilter::All, Some(&open));
+    let project = listed(Section::Projects, &all, Some(&open));
     assert_eq!(
         project.len(),
         3 + usize::from(project.contains(&TENETS.to_owned()))
@@ -418,30 +408,33 @@ fn each_scope_lists_only_its_own_items_and_an_open_owner_shows_its_files() {
             .any(|item| item.ends_with("workflows/main.md"))
     );
     let open = Scope::Adviser(adviser);
-    let adviser = listed(Section::Advisers, ScopeFilter::All, Some(&open));
+    let adviser = listed(Section::Advisers, &all, Some(&open));
     assert!(adviser.contains(&SOUL.to_owned()));
     assert!(!adviser.iter().any(|item| item.contains("alpha")));
 }
 
 #[test]
-fn the_scope_switcher_and_the_palette_reach_a_document() {
+fn a_place_and_the_palette_reach_a_document_without_changing_the_view() {
     let (_scratch, mut stage) = opened();
-    stage.press_text(tr_remote!(scope_advisers));
-    assert_eq!(stage.app.studio.filter, ScopeFilter::Advisers.into());
+    stage.press_text(Place::Delivery.title());
+    stage.press_text(Section::Advisers.title());
     assert_eq!(stage.app.studio.section, Section::Advisers);
     assert!(stage.shows("Planner"));
+    let snapshot = &session(&mut stage.app.studio).snapshot;
+    let planner = Scope::Adviser(snapshot.advisers[0].id.clone());
+    let view = Filter::owned_by(planner, snapshot);
+    stage.act(Action::Filter(view.clone()));
     stage.press(Key::K, Modifiers::COMMAND);
     stage.frame(Vec::new());
     stage.frame(vec![Event::Text("Route".into())]);
     stage.press(Key::Enter, Modifiers::NONE);
     stage.frame(Vec::new());
     let studio = &mut stage.app.studio;
-    assert_eq!(studio.filter.category, ScopeFilter::Advisers);
-    let scope = session(studio).document().unwrap().scope.clone();
-    assert_eq!(studio.filter.picked, [scope].into());
+    assert_eq!(studio.filter, view);
+    assert!(studio.is_outside_view());
     assert_eq!(studio.section, Section::Projects);
     assert_eq!(session(studio).document().unwrap().id.as_str(), ROUTE);
-    assert!(stage.shows("workflows/main.md"));
+    assert!(stage.shows(tr_delivery!(outside_view)));
 }
 
 #[test]

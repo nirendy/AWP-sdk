@@ -1,16 +1,30 @@
-mod center;
-mod dock;
-mod explorer;
+mod changes;
 mod facts;
-mod proposals;
-mod scope_picker;
-mod top_bar;
+mod findings;
+mod inspector;
+mod menu;
+mod peek;
+mod rows;
+mod sidebar;
+mod status_bar;
+mod title_bar;
 mod tree;
+mod view_as;
 mod visual;
+mod workbench;
 
-pub use center::center;
-pub use dock::dock;
-pub use explorer::{explorer, section_rail};
-pub use top_bar::{notice_bar, top_bar};
+pub use findings::finding_count;
+pub use inspector::inspector;
+pub use peek::peek;
+#[cfg(test)]
+pub use peek::{Peeked, Subject as PeekSubject};
+#[cfg(test)]
+pub use rows::place_key;
+pub use rows::section_key;
+pub use sidebar::sidebar;
+pub use status_bar::status_bar;
+pub use title_bar::{notice_bar, title_bar};
 #[cfg(test)]
 pub use tree::{Expansion, Folder, Item, groups};
+pub use view_as::view_popup;
+pub use workbench::workbench;

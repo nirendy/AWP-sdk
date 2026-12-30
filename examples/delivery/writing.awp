@@ -1,0 +1,24 @@
+module writing
+
+skill ReviewDraft : prompt {
+  trigger "Check a draft before publication."
+  body "List the claims that need sources."
+}
+
+skill WriteNote : prompt {
+  trigger "Write a short note."
+  body "Start with the decision. Give the reason."
+}
+
+loadout Review {
+  include ReviewDraft
+}
+
+loadout Notes {
+  include WriteNote, ReviewDraft
+}
+
+profile Everyday {
+  harness "a", "b"
+  include Review, Notes
+}

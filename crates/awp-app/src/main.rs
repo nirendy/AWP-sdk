@@ -1,7 +1,11 @@
 use std::path::PathBuf;
 
 mod app;
+mod history;
+mod keyboard;
+mod layout;
 mod loading;
+mod place;
 mod scope;
 mod session;
 mod settings;
@@ -29,8 +33,8 @@ fn main() -> anyhow::Result<()> {
         multisampling: 4,
         viewport: egui::ViewportBuilder::default()
             .with_title(awp_ui::tr!(app_title))
-            .with_inner_size([1360.0, 860.0])
-            .with_min_inner_size([920.0, 620.0]),
+            .with_inner_size([1440.0, 900.0])
+            .with_min_inner_size([480.0, 420.0]),
         ..Default::default()
     };
     eframe::run_native(

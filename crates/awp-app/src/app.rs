@@ -1,14 +1,22 @@
+use crate::keyboard::{Keyboard, shortcuts};
+use crate::layout::Showing;
 use crate::settings::Settings;
-use crate::state::{Action, Leave, Notice, Studio};
+use crate::state::{Action, Leave, Notice, Pane, Place, Studio};
 use crate::views;
 use awp_ui::{
-    IconKind, PaletteEntry, PaletteState, Theme, ThemeKind, UiEvent, apply_theme,
+    IconKind, NavKey, PaletteEntry, PaletteState, Theme, ThemeKind, UiEvent, apply_theme,
     command_palette_modal, configure_fonts, document_entries, empty_state, import_modal,
-    import_targets, paint_backdrop, publish_modal, symbol_entries, tr, tr_remote, tr_views,
+    import_targets, paint_backdrop, publish_modal, symbol_entries, tr, tr_delivery, tr_views,
     with_alpha,
 };
-use egui::{Frame, Key, Margin, Modifiers, Panel, Stroke, Ui, ViewportCommand};
+use egui::{
+    Area, Color32, Frame, Id, Margin, Order, Panel, Popup, Pos2, Rect, Sense, Stroke, Ui, Vec2,
+    ViewportCommand,
+};
 use std::path::PathBuf;
+
+const SIDEBAR: f32 = 264.0;
+const INSPECTOR: f32 = 320.0;
 
 pub struct StudioApp {
     pub studio: Studio,
@@ -16,6 +24,7 @@ pub struct StudioApp {
     settings_path: Option<PathBuf>,
     theme: Theme,
     palette: PaletteState,
+    keyboard: Keyboard,
 }
 
 impl StudioApp {
@@ -35,6 +44,7 @@ impl StudioApp {
             settings_path,
             theme,
             palette: PaletteState::default(),
+            keyboard: Keyboard::default(),
         }
     }
 
@@ -47,24 +57,33 @@ impl StudioApp {
         if ctx.input(|input| input.viewport().close_requested()) && !self.studio.request_close() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
-        let mut actions = Vec::new();
-        if !self.studio.publish.open && !self.studio.import.open {
-            actions.extend(shortcuts(&ctx));
+        self.studio.sync_view();
+        self.studio.layout.width = ctx.content_rect().width();
+        if self.studio.layout.showing(self.studio.pane) == Showing::Hidden {
+            self.studio.pane = Pane::Workbench;
         }
+        if self.studio.pane == Pane::Workbench {
+            self.studio.layout.close_drawer();
+        }
+        let mut actions = Vec::new();
+        let has_form = self.studio.publish.open || self.studio.import.open;
+        if !has_form {
+            actions.extend(shortcuts(&ctx, &self.studio));
+        }
+        let is_blocked = has_form || self.palette.open || self.studio.session.is_none();
+        let keys = self.keyboard.read(&ctx, self.studio.pane, is_blocked);
         paint_backdrop(
             &ctx.layer_painter(egui::LayerId::background()),
             ctx.viewport_rect(),
             &self.theme,
         );
-        self.panels(root, &mut actions);
+        self.panels(root, &keys, &mut actions);
         if self.palette.open {
             let entries = palette_entries(&self.studio);
-            actions.extend(command_palette_modal(
-                &ctx,
-                &mut self.palette,
-                &entries,
-                &self.theme,
-            ));
+            let chosen = command_palette_modal(&ctx, &mut self.palette, &entries, &self.theme);
+            let opens_item = matches!(chosen, Some(Action::Ui(_)));
+            actions.extend(chosen);
+            actions.extend(opens_item.then_some(Action::Focus(Pane::Workbench)));
         }
         let publish = publish_modal(&ctx, &mut self.studio.publish, &self.theme);
         actions.extend(publish.map(Action::Publish));
@@ -84,7 +103,7 @@ impl StudioApp {
         self.studio.fetch_upstream(&ctx);
     }
 
-    fn panels(&mut self, root: &mut Ui, actions: &mut Vec<Action>) {
+    fn panels(&mut self, root: &mut Ui, keys: &[NavKey], actions: &mut Vec<Action>) {
         let theme = self.theme;
         let studio = &mut self.studio;
         let bar = |margin| {
@@ -93,9 +112,10 @@ impl StudioApp {
                 .stroke(Stroke::new(1.0_f32, with_alpha(theme.stroke, 0.7)))
                 .inner_margin(margin)
         };
-        Panel::top("awp_top")
-            .frame(bar(Margin::symmetric(10, 8)))
-            .show(root, |ui| views::top_bar(ui, studio, &theme, actions));
+        Panel::top("awp_title")
+            .exact_size(38.0)
+            .frame(bar(Margin::symmetric(8, 5)))
+            .show(root, |ui| views::title_bar(ui, studio, &theme, actions));
         if let Some(notice) = &studio.notice {
             Panel::top("awp_notice")
                 .frame(bar(Margin::symmetric(12, 5)))
@@ -108,38 +128,81 @@ impl StudioApp {
                 .show(root, |ui| start_page(ui, studio, &theme));
             return;
         }
-        Panel::left("awp_rail")
-            .resizable(false)
-            .exact_size(50.0)
-            .frame(bar(Margin::same(7)))
-            .show(root, |ui| views::section_rail(ui, studio, &theme));
-        if let Some(session) = &mut studio.session {
-            Panel::left("awp_explorer")
+        Panel::bottom("awp_status")
+            .exact_size(26.0)
+            .frame(bar(Margin::symmetric(6, 3)))
+            .show(root, |ui| views::status_bar(ui, studio, &theme, actions));
+        let keys_for = |pane: Pane| match studio.pane == pane {
+            true => keys,
+            false => &[],
+        };
+        let [side_keys, work_keys, detail_keys] = Pane::ALL.map(keys_for);
+        let mut peeked = None;
+        if studio.layout.showing(Pane::Sidebar) == Showing::Docked {
+            let shown = Panel::left("awp_sidebar")
                 .resizable(true)
-                .default_size(236.0)
-                .size_range(180.0..=320.0)
-                .frame(bar(Margin::same(9)))
+                .default_size(SIDEBAR)
+                .size_range(220.0..=360.0)
+                .frame(bar(Margin::same(8)))
                 .show(root, |ui| {
-                    let scope = (studio.section, &studio.filter);
-                    views::explorer(ui, session, scope, &theme, actions);
+                    views::sidebar(ui, studio, side_keys, &theme, actions)
+                });
+            peeked = shown.inner.or(peeked);
+        }
+        if studio.layout.showing(Pane::Inspector) == Showing::Docked {
+            Panel::right("awp_inspector")
+                .resizable(true)
+                .default_size(INSPECTOR)
+                .size_range(280.0..=420.0)
+                .frame(bar(Margin::same(10)))
+                .show(root, |ui| {
+                    views::inspector(ui, studio, detail_keys, &theme, actions);
                 });
         }
-        let dock = if studio.dock_open {
-            Panel::bottom("awp_dock")
-                .resizable(true)
-                .default_size(230.0)
-                .size_range(130.0..=380.0)
-        } else {
-            Panel::bottom("awp_dock_closed").resizable(false)
-        };
-        dock.frame(bar(Margin::symmetric(10, 7)))
-            .show(root, |ui| views::dock(ui, studio, &theme, actions));
-        egui::CentralPanel::default()
-            .frame(page)
-            .show(root, |ui| views::center(ui, studio, &theme, actions));
+        let shown = egui::CentralPanel::default().frame(page).show(root, |ui| {
+            views::workbench(ui, studio, work_keys, &theme, actions)
+        });
+        peeked = shown.inner.or(peeked);
+        let space = shown.response.rect;
+        for (pane, width, keys) in [
+            (Pane::Sidebar, SIDEBAR, side_keys),
+            (Pane::Inspector, INSPECTOR, detail_keys),
+        ] {
+            if studio.layout.showing(pane) != Showing::Drawer {
+                continue;
+            }
+            let shown = drawer(root, (pane, width), space, &theme, |ui| match pane {
+                Pane::Sidebar => views::sidebar(ui, studio, keys, &theme, actions),
+                _ => {
+                    views::inspector(ui, studio, keys, &theme, actions);
+                    None
+                }
+            });
+            match shown {
+                Some(found) => peeked = found.or(peeked),
+                None => {
+                    studio.layout.close_drawer();
+                }
+            }
+        }
+        if let Some(peeked) = peeked.filter(|_| studio.peek) {
+            let mut around = root.ctx().content_rect();
+            around.set_top(space.top());
+            around.set_bottom(space.bottom());
+            views::peek(root.ctx(), studio, &peeked, around, &theme);
+        }
     }
 
     pub fn run(&mut self, action: Action, ctx: &egui::Context) {
+        let is_travel = matches!(action, Action::Back | Action::Forward);
+        let before = self.studio.here().filter(|_| !is_travel);
+        self.perform(action, ctx);
+        if let (Some(before), Some(after)) = (before, self.studio.here()) {
+            self.studio.history.left(before, &after);
+        }
+    }
+
+    fn perform(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::Open(path) => self.studio.request_open(path, ctx),
             Action::Save => self.studio.save_active(ctx),
@@ -151,14 +214,33 @@ impl StudioApp {
                 self.save_settings();
             }
             Action::Palette => self.palette.toggle(),
-            Action::ShowDock(tab) => {
-                self.studio.dock = tab;
-                self.studio.dock_open = true;
+            Action::Place(place) => {
+                self.studio.open_place(place);
+                self.studio.layout.show(self.studio.pane);
             }
-            Action::ClearSelection => {
-                if let Some(session) = &mut self.studio.session {
-                    session.clear_selection();
-                }
+            Action::Section(section) => self.studio.open_section(section),
+            Action::Tab(tab) => {
+                self.studio.tab = tab;
+                self.studio.peek = false;
+            }
+            Action::Back => self.studio.travel(false),
+            Action::Forward => self.studio.travel(true),
+            Action::Jump(is_forward) => self.jump(is_forward),
+            Action::Cycle(is_forward) => {
+                let studio = &mut self.studio;
+                studio.pane = studio.layout.next(studio.pane, is_forward);
+            }
+            Action::Toggle(pane) => self.toggle(pane),
+            Action::Focus(pane) => {
+                self.studio.layout.close_drawer();
+                self.studio.pane = pane;
+            }
+            Action::CloseDrawer => {
+                self.studio.layout.close_drawer();
+            }
+            Action::ChooseView => {
+                self.studio.picker = Default::default();
+                Popup::open_id(ctx, views::view_popup());
             }
             Action::Confirm => {
                 self.studio.confirm(ctx);
@@ -168,7 +250,6 @@ impl StudioApp {
             }
             Action::Dismiss => self.studio.notice = None,
             Action::Refresh => self.studio.refresh(ctx),
-            Action::Scope(filter) => self.studio.show_scope(filter),
             Action::Filter(filter) => self.studio.filter = filter,
             Action::Import(action) => self.studio.act_on_import(action, ctx),
             Action::DropProposal(proposal) => {
@@ -182,6 +263,29 @@ impl StudioApp {
             }
             Action::Publish(action) => self.studio.act_on_publish(action, ctx),
             Action::Ui(event) => self.studio.apply(event),
+        }
+    }
+
+    fn jump(&mut self, is_forward: bool) {
+        let studio = &mut self.studio;
+        if !studio.shows_delivery() {
+            return;
+        }
+        if let Some(session) = &mut studio.session
+            && session.jump_to_difference(is_forward)
+        {
+            studio.pane = Pane::Workbench;
+        }
+    }
+
+    fn toggle(&mut self, pane: Pane) {
+        let studio = &mut self.studio;
+        if studio.layout.showing(pane) == Showing::Hidden {
+            studio.layout.show(pane);
+            studio.pane = pane;
+        } else {
+            studio.layout.hide(pane);
+            studio.pane = Pane::Workbench;
         }
     }
 
@@ -215,21 +319,50 @@ fn start_page(ui: &mut Ui, studio: &Studio, theme: &Theme) {
     }
 }
 
-fn shortcuts(ctx: &egui::Context) -> Vec<Action> {
-    ctx.input_mut(|input| {
-        [
-            (Modifiers::COMMAND, Key::K, Action::Palette),
-            (
-                Modifiers::COMMAND | Modifiers::SHIFT,
-                Key::S,
-                Action::SaveAll,
-            ),
-            (Modifiers::COMMAND, Key::S, Action::Save),
-        ]
-        .into_iter()
-        .filter_map(|(modifiers, key, action)| input.consume_key(modifiers, key).then_some(action))
-        .collect()
-    })
+fn drawer<R>(
+    root: &Ui,
+    (pane, width): (Pane, f32),
+    space: Rect,
+    theme: &Theme,
+    show: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    let ctx = root.ctx();
+    let id = Id::unique(("awp-drawer", pane as u8));
+    let shade = Area::new(id.with("shade"))
+        .order(Order::Middle)
+        .fixed_pos(space.min)
+        .show(ctx, |ui| {
+            let (rect, response) = ui.allocate_exact_size(space.size(), Sense::CLICK);
+            ui.painter()
+                .rect_filled(rect, 0.0, Color32::from_black_alpha(110));
+            response.clicked()
+        });
+    if shade.inner {
+        return None;
+    }
+    let width = width.min(space.width() - 40.0);
+    let left = match pane {
+        Pane::Sidebar => space.left(),
+        _ => space.right() - width,
+    };
+    let shown = Area::new(id)
+        .order(Order::Foreground)
+        .fixed_pos(Pos2::new(left, space.top()))
+        .show(ctx, |ui| {
+            let frame = Frame::new()
+                .fill(theme.surface)
+                .stroke(Stroke::new(1.0_f32, theme.stroke))
+                .inner_margin(Margin::same(9));
+            frame
+                .show(ui, |ui| {
+                    let size = Vec2::new(width, space.height()) - Vec2::splat(20.0);
+                    ui.set_min_size(size);
+                    ui.set_max_size(size);
+                    show(ui)
+                })
+                .inner
+        });
+    Some(shown.inner)
 }
 
 fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
@@ -253,7 +386,7 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
             icon: entry.icon,
         });
     let is_remote = session.manifest().is_some();
-    let refresh = (Action::Refresh, tr_remote!(refresh), IconKind::Refresh);
+    let refresh = (Action::Refresh, tr_delivery!(sync), IconKind::Refresh);
     let import = Action::Ui(UiEvent::BeginImport);
     let commands = [
         (import, tr_views!(import_skill), IconKind::Import),
@@ -268,8 +401,22 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
         detail: String::new(),
         icon,
     });
+    let places = Place::ALL.map(|place| PaletteEntry {
+        value: Action::Place(place),
+        title: place.title().to_owned(),
+        detail: place.question().to_owned(),
+        icon: place.icon(),
+    });
+    let harnesses = session.snapshot.harnesses.iter().map(|item| PaletteEntry {
+        value: Action::Ui(UiEvent::OpenHarness(item.id.clone())),
+        title: item.name.clone(),
+        detail: tr_delivery!(harness).to_owned(),
+        icon: IconKind::Bolt,
+    });
     symbols
         .chain(documents)
+        .chain(harnesses)
+        .chain(places)
         .chain(commands)
         .chain(ThemeKind::ALL.map(theme_entry))
         .collect()

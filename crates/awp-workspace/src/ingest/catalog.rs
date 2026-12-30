@@ -220,6 +220,7 @@ impl Manifest<'_> {
             from = profile.span.end_byte;
             profile.loadouts = self.bind(from, &members(entry), shelf);
             profile.add_ons = add_ons(entry);
+            profile.harnesses = read::strings(entry, "harnesses");
             profile.loadouts.retain(|id| shelf.holds(id));
             profiles.push(profile);
         }

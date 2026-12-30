@@ -3,8 +3,8 @@ use awp_core::{RemoteKind, SyncState, SyncedSource, WorkspaceSnapshot};
 #[cfg(not(test))]
 pub(crate) use awp_remote::sync_manifest;
 use awp_remote::{is_manifest_path, load_cached_sources, load_manifest};
-use awp_workspace::{LoadOptions, load_federated, load_workspace};
-use std::path::{Path, PathBuf};
+use awp_workspace::{LoadOptions, load_federated_with_delivery, load_workspace};
+use std::path::PathBuf;
 
 #[cfg(test)]
 pub(crate) fn sync_manifest(manifest: &awp_remote::WorkspaceManifest) -> Result<Vec<SyncedSource>> {
@@ -29,7 +29,12 @@ impl Input {
                 "Add the vault as a source of {}",
                 self.root.display()
             );
-            return load_federated(&sources(&self.root, self.sync)?);
+            let manifest = load_manifest(&self.root)?;
+            return load_federated_with_delivery(
+                &sources(&manifest, self.sync)?,
+                &manifest.harnesses,
+                &manifest.delivery_observations,
+            );
         }
         ensure!(!self.sync, "--sync needs a .yaml manifest");
         load_workspace(&LoadOptions {
@@ -39,15 +44,14 @@ impl Input {
     }
 }
 
-fn sources(path: &Path, sync: bool) -> Result<Vec<SyncedSource>> {
-    let manifest = load_manifest(path)?;
+fn sources(manifest: &awp_remote::WorkspaceManifest, sync: bool) -> Result<Vec<SyncedSource>> {
     if !sync {
-        let cached = load_cached_sources(&manifest)?;
+        let cached = load_cached_sources(manifest)?;
         if !cached.iter().any(is_empty_cache) {
             return Ok(cached);
         }
     }
-    let synced = sync_manifest(&manifest)?;
+    let synced = sync_manifest(manifest)?;
     let mut unusable = Vec::new();
     for source in &synced {
         let SyncState::Offline { detail } = &source.status.state else {

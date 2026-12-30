@@ -1,3 +1,4 @@
+use crate::session::{Finding, delivery_findings};
 use awp_core::{
     FileDiff, FileId, PublishBlockReason, PublishMode, PublishPreview, PublishResult,
     PublishWarning, SourceId, SourceOrigin, SyncedSource, WorkspaceSnapshot,
@@ -56,6 +57,7 @@ pub struct Loaded {
     pub location: PathBuf,
     pub manifest: Option<WorkspaceManifest>,
     pub snapshot: WorkspaceSnapshot,
+    pub findings: Vec<Finding>,
 }
 
 fn names_manifest(path: &Path) -> bool {
@@ -86,6 +88,7 @@ pub fn load(path: &Path) -> Result<Loaded, Problem> {
     Ok(Loaded {
         location: snapshot.root_path.clone().unwrap_or_default().into(),
         manifest: None,
+        findings: delivery_findings(&snapshot),
         snapshot,
     })
 }
@@ -120,11 +123,16 @@ fn federated(
     manifest: WorkspaceManifest,
     read: fn(&WorkspaceManifest) -> anyhow::Result<Vec<SyncedSource>>,
 ) -> Result<Loaded, Problem> {
-    let snapshot = awp_workspace::load_federated(&read(&manifest)?)?;
+    let snapshot = awp_workspace::load_federated_with_delivery(
+        &read(&manifest)?,
+        &manifest.harnesses,
+        &manifest.delivery_observations,
+    )?;
     let location = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     Ok(Loaded {
         location,
         manifest: Some(manifest),
+        findings: delivery_findings(&snapshot),
         snapshot,
     })
 }

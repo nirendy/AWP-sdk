@@ -1,0 +1,40 @@
+version: 1
+name: Delivery example
+cache_dir: ~/.cache/awp-studio/delivery-example
+sources:
+  - kind: local
+    id: writing
+    label: Writing
+    path: delivery
+    layout:
+      awp_roots: ["."]
+      global_tenets_dirs: [rules]
+harnesses:
+  - id: a
+    name: Harness A
+    instruction_files: [global.md, project.md]
+    file_char_limit: 800
+    owned_token_budget: 200
+    trust_rule: Workspace approval
+    hook_events: [before_save]
+    supported_kinds: [instruction, skill, hook]
+  - id: b
+    name: Harness B
+    instruction_files: [project.md, global.md]
+    file_char_limit: 48
+    owned_token_budget: 100
+    independent_roles: [editor]
+delivery_observations:
+  - receiver: writing#profile:everyday
+    harness: a
+    items:
+      global.md:
+        source_rev: 078bb5c00191ba97af69f774e3082bed7b1775da669bd99c1933af8be4f48dde
+        installed_rev: 078bb5c00191ba97af69f774e3082bed7b1775da669bd99c1933af8be4f48dde
+        loaded_state: loaded
+      writing#skill:review-draft:
+        source_rev: 2da6c02384b1a5dac23bbc6e20f37ec084433f4493a3b217e238a521281fbe9a
+        installed_rev: 30e336b22a689d739b133475c0ed5fae5f97033944395ef8c6597498a35151a6
+      writing#skill:write-note:
+        source_rev: 06fc5b19a5b268155b69576ffc29b96e7c58c6fe73fc940f9c9f78f278fa53d8
+        installed_rev: 06fc5b19a5b268155b69576ffc29b96e7c58c6fe73fc940f9c9f78f278fa53d8

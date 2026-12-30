@@ -34,7 +34,15 @@ fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]
         Term => (&["definition"], &["label", "avoid"]),
         Guard => (
             &["prevents", "mode", "runs_at"],
-            &["check", "serves", "tensions"],
+            &[
+                "check",
+                "serves",
+                "tensions",
+                "status",
+                "confidence",
+                "review_when",
+                "baseline",
+            ],
         ),
         Skill => (
             &[],
@@ -161,7 +169,7 @@ impl Parser {
                 }
                 "evidence" => fields.evidence = Some(self.enumeration("an evidence kind")?),
                 "mode" if kind == SymbolKind::Guard => {
-                    fields.guard_mode = Some(self.enumeration("block, warn or audit")?);
+                    fields.guard_mode = Some(self.enumeration("a guard mode")?);
                 }
                 "mode" => {
                     fields.overlay_mode = Some(self.enumeration("as_is, patched or tenet_overlay")?)

@@ -271,11 +271,14 @@ pub fn evidence(kind: EvidenceKind) -> &'static str {
     }
 }
 
-pub fn guard_mode(mode: GuardMode) -> &'static str {
+pub fn guard_mode(mode: &GuardMode) -> &str {
     match mode {
         GuardMode::Block => tr!(guard_block),
         GuardMode::Warn => tr!(guard_warn),
         GuardMode::Audit => tr!(guard_audit),
+        GuardMode::Ratchet => "Ratchet",
+        GuardMode::Unspecified => tenet_status(PremiseStatus::Unspecified),
+        GuardMode::Custom(mode) => mode,
     }
 }
 

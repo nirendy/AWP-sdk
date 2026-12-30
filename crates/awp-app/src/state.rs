@@ -1,20 +1,24 @@
 use crate::{
+    history::History,
+    layout::Layout,
     loading::{Loaded, Problem, load},
-    scope::{Filter, ScopeFilter},
+    scope::Filter,
     session::{CompileProblem, Compiled, PendingProposal, SaveReport, Session},
     task::{Stopped, Task},
 };
-use awp_core::{DocumentKind, FileId, RuleDocument, Scope, SymbolKind};
+use awp_core::FileId;
 use awp_ui::{
-    IconKind, ImportAction, ImportState, PublishAction, PublishModalState, ThemeKind, UiEvent, tr,
+    Cursor, ImportAction, ImportState, PublishAction, PublishModalState, ThemeKind, UiEvent, tr,
     tr_remote, tr_views,
 };
 use std::path::{Path, PathBuf};
 
 mod import;
+mod navigate;
 mod remote;
-mod scopes;
 mod upstream;
+
+pub use crate::place::{CenterTab, Pane, Place, Section};
 
 use remote::{Preparing, Publishing, Syncing};
 use upstream::Fetching;
@@ -119,166 +123,6 @@ impl Notice {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Section {
-    Global,
-    Projects,
-    Advisers,
-    #[default]
-    Skills,
-    Workflows,
-    Tenets,
-    Decisions,
-    Glossary,
-    Guards,
-    Loadouts,
-    Overlays,
-}
-
-impl Section {
-    pub const ALL: [Self; 11] = [
-        Self::Global,
-        Self::Projects,
-        Self::Advisers,
-        Self::Loadouts,
-        Self::Skills,
-        Self::Workflows,
-        Self::Tenets,
-        Self::Decisions,
-        Self::Glossary,
-        Self::Guards,
-        Self::Overlays,
-    ];
-
-    pub fn kinds(self) -> &'static [(SymbolKind, &'static str)] {
-        match self {
-            Self::Global => &[],
-            Self::Projects => &[(SymbolKind::Project, tr_remote!(scope_projects))],
-            Self::Advisers => &[(SymbolKind::Adviser, tr_remote!(scope_advisers))],
-            Self::Skills => &[(SymbolKind::Skill, tr!(skills))],
-            Self::Workflows => &[(SymbolKind::Workflow, tr!(workflows))],
-            Self::Tenets => &[
-                (SymbolKind::Vision, tr_views!(visions)),
-                (SymbolKind::Premise, tr!(premises)),
-                (SymbolKind::Principle, tr!(principles)),
-                (SymbolKind::Outcome, tr!(outcomes)),
-                (SymbolKind::Bundle, tr!(bundles)),
-            ],
-            Self::Decisions => &[(SymbolKind::Decision, tr_views!(decisions))],
-            Self::Glossary => &[(SymbolKind::Term, tr!(glossary))],
-            Self::Guards => &[(SymbolKind::Guard, tr!(guards))],
-            Self::Loadouts => &[
-                (SymbolKind::Loadout, tr!(loadouts)),
-                (SymbolKind::Profile, tr!(profiles)),
-            ],
-            Self::Overlays => &[(SymbolKind::Overlay, tr!(overlays))],
-        }
-    }
-
-    pub fn holding(kind: SymbolKind) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|section| section.kinds().iter().any(|(owned, _)| *owned == kind))
-    }
-
-    pub fn owning(scope: &Scope) -> Option<Self> {
-        match scope {
-            Scope::Workspace => None,
-            Scope::Global => Some(Self::Global),
-            Scope::Project(_) => Some(Self::Projects),
-            Scope::Adviser(_) => Some(Self::Advisers),
-            Scope::Loadout(_) => Some(Self::Loadouts),
-        }
-    }
-
-    pub fn is_scope(self) -> bool {
-        matches!(self, Self::Global | Self::Projects | Self::Advisers)
-    }
-
-    pub fn lists(self, document: &RuleDocument) -> bool {
-        match self {
-            Self::Global => document.scope == Scope::Global,
-            Self::Workflows => matches!(
-                document.kind,
-                DocumentKind::WorkflowDoc | DocumentKind::WorkflowGraphSource
-            ),
-            Self::Guards => document.kind == DocumentKind::Budget,
-            Self::Overlays => matches!(
-                document.kind,
-                DocumentKind::PatchSeries
-                    | DocumentKind::PatchDiff
-                    | DocumentKind::PatchReadme
-                    | DocumentKind::Verification
-                    | DocumentKind::AddOnContract
-                    | DocumentKind::AddOnInteractions
-                    | DocumentKind::SkillCoverage
-                    | DocumentKind::RetiredSkills
-            ),
-            _ => false,
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Global => tr_remote!(global_items),
-            Self::Tenets => tr!(tenets),
-            Self::Loadouts => tr!(loadouts_profiles),
-            _ => self.kinds()[0].1,
-        }
-    }
-
-    pub fn icon(self) -> IconKind {
-        match self {
-            Self::Global => IconKind::Globe,
-            Self::Tenets => IconKind::Lineage,
-            _ => IconKind::for_symbol(self.kinds()[0].0),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum CenterTab {
-    #[default]
-    Visual,
-    Split,
-    Source,
-    Compiled,
-}
-
-impl CenterTab {
-    pub const ALL: [Self; 4] = [Self::Visual, Self::Split, Self::Source, Self::Compiled];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Visual => tr!(mode_visual),
-            Self::Split => tr!(mode_split),
-            Self::Source => tr!(mode_source),
-            Self::Compiled => tr!(mode_compiled),
-        }
-    }
-
-    pub fn icon(self) -> IconKind {
-        match self {
-            Self::Visual => IconKind::Lineage,
-            Self::Split => IconKind::Split,
-            Self::Source => IconKind::Code,
-            Self::Compiled => IconKind::Document,
-        }
-    }
-
-    fn shows_source(self) -> bool {
-        matches!(self, Self::Split | Self::Source)
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum DockTab {
-    #[default]
-    Problems,
-    References,
-    WhatIf,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Open(PathBuf),
@@ -287,12 +131,20 @@ pub enum Action {
     Compile,
     Theme(ThemeKind),
     Palette,
-    ShowDock(DockTab),
-    ClearSelection,
+    Place(Place),
+    Section(Section),
+    Tab(CenterTab),
+    Back,
+    Forward,
+    Jump(bool),
+    Cycle(bool),
+    Toggle(Pane),
+    Focus(Pane),
+    CloseDrawer,
+    ChooseView,
     Confirm,
     Dismiss,
     Refresh,
-    Scope(ScopeFilter),
     Filter(Filter),
     Import(ImportAction),
     Publish(PublishAction),
@@ -306,6 +158,12 @@ struct Opening {
     task: Task<Result<Loaded, Problem>>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct Picker {
+    pub search: String,
+    pub cursor: Cursor,
+}
+
 #[derive(Default)]
 pub struct Studio {
     pub session: Option<Session>,
@@ -314,14 +172,20 @@ pub struct Studio {
     pub notice: Option<Notice>,
     pub section: Section,
     pub filter: Filter,
-    pub picker: String,
+    pub picker: Picker,
     pub import: ImportState,
     pub publish: PublishModalState,
     pub tab: CenterTab,
     pub split_compiled: bool,
-    pub dock: DockTab,
-    pub dock_open: bool,
+    pub pane: Pane,
+    pub peek: bool,
+    pub layout: Layout,
+    pub history: History,
+    pub sidebar: Cursor,
+    pub list: Cursor,
+    pub uses: Cursor,
     pub closing: bool,
+    viewed: Option<u64>,
     opening: Option<Opening>,
     syncing: Option<Syncing>,
     preparing: Option<Preparing>,
@@ -396,6 +260,7 @@ impl Studio {
                 self.path_input = location.display().to_string();
                 if is_new {
                     self.filter = Filter::default();
+                    self.history = History::default();
                     self.land();
                 }
                 Some(location)
@@ -413,10 +278,24 @@ impl Studio {
 
     fn land(&mut self) {
         let snapshot = self.session.as_ref().map(|session| &session.snapshot);
-        if snapshot.is_some_and(|all| !all.projects.is_empty()) {
+        if snapshot.is_some_and(|all| !all.harnesses.is_empty()) {
+            self.section = Section::Profiles;
+        } else if snapshot.is_some_and(|all| !all.projects.is_empty()) {
             self.section = Section::Projects;
-        } else if self.section.is_scope() {
+        } else {
             self.section = Section::default();
+        }
+        self.sidebar.put(crate::views::section_key(self.section));
+    }
+
+    pub fn sync_view(&mut self) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        session.resolve_deliveries();
+        if self.viewed != Some(session.revision()) {
+            self.viewed = Some(session.revision());
+            self.filter.resolve(&session.snapshot);
         }
     }
 
@@ -502,61 +381,9 @@ impl Studio {
             Ok(compiled) => Notice::Compiled(compiled),
             Err(CompileProblem::Failed(detail)) => Notice::CompileFailed(detail),
             Err(CompileProblem::Blocked(errors)) => {
-                self.dock = DockTab::Problems;
-                self.dock_open = true;
+                self.section = Section::Findings;
                 Notice::CompileBlocked(errors)
             }
         });
-    }
-
-    pub fn apply(&mut self, event: UiEvent) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        match event {
-            UiEvent::Select(id) => {
-                let symbol = session.snapshot.symbol(&id);
-                let is_listed = symbol
-                    .is_some_and(|symbol| Section::owning(&symbol.scope) == Some(self.section));
-                if !is_listed {
-                    self.section = Section::holding(id.kind()).unwrap_or(self.section);
-                }
-                if let Some(symbol) = symbol.filter(|item| !self.filter.holds_symbol(item)) {
-                    self.filter.include(&symbol.scope);
-                }
-                session.select(id);
-            }
-            UiEvent::OpenDocument(id) => {
-                let Some(document) = session.snapshot.document(&id) else {
-                    return;
-                };
-                if !self.section.lists(document) {
-                    self.section = Section::owning(&document.scope).unwrap_or(self.section);
-                }
-                self.filter.include(&document.scope);
-                if self.tab == CenterTab::Compiled {
-                    self.tab = CenterTab::Visual;
-                }
-                session.open_document(id);
-            }
-            UiEvent::Reveal(span) => {
-                session.reveal(&span);
-                if !self.tab.shows_source() {
-                    self.tab = CenterTab::Split;
-                }
-            }
-            UiEvent::Falsify(premise) => session.falsified = premise,
-            UiEvent::ApplyQuickFix(fix) => {
-                session.apply_fix(&fix);
-            }
-            UiEvent::Explore { scope, kind } => {
-                self.filter = Filter::only(scope);
-                self.section = Section::holding(kind).unwrap_or(self.section);
-                self.tab = CenterTab::Visual;
-                session.clear_selection();
-            }
-            UiEvent::OpenScope(scope) => self.open_scope(scope),
-            UiEvent::BeginImport => self.import.open = true,
-        }
     }
 }

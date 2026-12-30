@@ -118,6 +118,34 @@ struct Import {
     diagnostics: Vec<Diagnostic>,
 }
 
+impl Record<'_> {
+    fn number(&self, key: &str) -> Option<u8> {
+        self.value.get(key)?.as_u64()?.try_into().ok()
+    }
+
+    fn enforcement(&self, key: &str) -> Option<String> {
+        let value = self
+            .value
+            .get(key)
+            .or_else(|| self.value.get("enforcement")?.get(key))?;
+        match value {
+            Value::Number(n) => Some(n.to_string()),
+            Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+            _ => None,
+        }
+    }
+
+    fn status(&self) -> PremiseStatus {
+        match self.text(&["status"]).as_deref() {
+            Some("accepted") => PremiseStatus::Accepted,
+            Some("experimental") => PremiseStatus::Experimental,
+            Some("proposed") => PremiseStatus::Proposed,
+            Some(status) if citations::is_withdrawn(status) => PremiseStatus::Deprecated,
+            _ => PremiseStatus::Unspecified,
+        }
+    }
+}
+
 impl Import {
     fn tenets(&mut self, document: &Document<'_>, citations: &Citations) {
         for record in document.records("tenets", GUARD_KEY) {
@@ -131,16 +159,9 @@ impl Import {
             let symbol = citations::slug(record.key).to_owned();
             let span = span(document.source, record.range.clone());
             let module = document.module.clone();
-            let number = |key: &str| record.value.get(key)?.as_u64()?.try_into().ok();
-            let priority = number("priority");
-            let confidence = number("confidence");
-            let status = match record.text(&["status"]).as_deref() {
-                Some("accepted") => PremiseStatus::Accepted,
-                Some("experimental") => PremiseStatus::Experimental,
-                Some("proposed") => PremiseStatus::Proposed,
-                Some(status) if citations::is_withdrawn(status) => PremiseStatus::Deprecated,
-                _ => PremiseStatus::Unspecified,
-            };
+            let priority = record.number("priority");
+            let confidence = record.number("confidence");
+            let status = record.status();
             let mut parents = || {
                 record
                     .list(citations::PARENTS)
@@ -324,11 +345,15 @@ impl Import {
                 symbol: record.key.to_owned(),
                 module: document.module.clone(),
                 prevents,
-                mode: match record.text(&["mode"]).as_deref() {
-                    Some("block" | "enforce" | "ratchet") => GuardMode::Block,
-                    Some("audit") => GuardMode::Audit,
-                    _ => GuardMode::Warn,
-                },
+                mode: record
+                    .enforcement("mode")
+                    .or_else(|| record.text(&["enforcement"]))
+                    .unwrap_or_default()
+                    .into(),
+                status: record.status(),
+                baseline: record.enforcement("baseline"),
+                review_when: record.text(&["review_when"]),
+                confidence: record.number("confidence"),
                 runs_at: record.list(&["runs_at"]).join(", "),
                 check: record.text(&["check"]),
                 serves: principles(&serves_tenets),

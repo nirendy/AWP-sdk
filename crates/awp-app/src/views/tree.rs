@@ -4,7 +4,7 @@ use awp_core::{
     AnyEntityId, DocumentKind, FileId, RuleDocument, Scope, SkillKind, SymbolInfo, SymbolKind,
     WorkspaceSnapshot, upstream_repo_key, upstream_repo_titles,
 };
-use awp_ui::{AdviserGroup, IconKind, labels, patch_series_title, tr, tr_remote, tr_views};
+use awp_ui::{AdviserGroup, labels, patch_series_title, tr, tr_remote, tr_views};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const SMALL_OWNER: usize = 12;
@@ -87,6 +87,19 @@ pub struct Expansion<'a> {
     pub open: Option<&'a Scope>,
     pub folders: &'a BTreeMap<String, bool>,
     pub active: Option<&'a str>,
+}
+
+impl Expansion<'_> {
+    pub fn is_open(&self, owner: &Scope) -> bool {
+        let id = match owner {
+            Scope::Project(id) => id.as_str(),
+            Scope::Adviser(id) => id.as_str(),
+            Scope::Loadout(id) => id.as_str(),
+            Scope::Global | Scope::Workspace => return false,
+        };
+        let folded = self.folders.get(id).copied();
+        folded.unwrap_or(self.open == Some(owner))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -244,7 +257,7 @@ pub fn groups<'a>(
         let documents = snapshot.documents.iter().filter(|item| {
             item.kind == kind
                 && section.lists(item)
-                && filter.holds(&item.scope)
+                && filter.holds(item.id.as_str(), &item.scope)
                 && !covered.contains(&item.id)
         });
         let title = match kind {
@@ -253,12 +266,9 @@ pub fn groups<'a>(
         };
         groups.push((title.to_owned(), documents.map(Item::Document).collect()));
     }
-    if let Some(open) = expansion
-        .open
-        .filter(|open| Section::owning(open) == Some(section))
-    {
-        for (_, items) in &mut groups {
-            expand(snapshot, items, (open, expansion), &covered);
+    for (_, items) in &mut groups {
+        for owner in open_owners(items, section, expansion) {
+            expand(snapshot, items, (&owner, expansion), &covered);
         }
     }
     groups.retain(|(_, members)| !members.is_empty());
@@ -425,13 +435,17 @@ pub fn page_label(document: &RuleDocument) -> String {
     [name, labels::document_kind(document.kind)].join(" · ")
 }
 
-fn owns(id: &AnyEntityId, scope: &Scope) -> bool {
-    match (id, scope) {
-        (AnyEntityId::Project(id), Scope::Project(open)) => id == open,
-        (AnyEntityId::Adviser(id), Scope::Adviser(open)) => id == open,
-        (AnyEntityId::Loadout(id), Scope::Loadout(open)) => id == open,
-        _ => false,
+pub fn owned_scope(id: &AnyEntityId) -> Option<Scope> {
+    match id {
+        AnyEntityId::Project(id) => Some(Scope::Project(id.clone())),
+        AnyEntityId::Adviser(id) => Some(Scope::Adviser(id.clone())),
+        AnyEntityId::Loadout(id) => Some(Scope::Loadout(id.clone())),
+        _ => None,
     }
+}
+
+fn owns(id: &AnyEntityId, scope: &Scope) -> bool {
+    owned_scope(id).as_ref() == Some(scope)
 }
 
 #[derive(Default)]
@@ -558,10 +572,39 @@ fn expand<'a>(
     items.splice(index + 1..index + 1, members);
 }
 
-pub fn folder_icon(folder: &Folder) -> IconKind {
-    if folder.is_open {
-        IconKind::ChevronDown
-    } else {
-        IconKind::ChevronRight
+fn open_owners(items: &[Item<'_>], section: Section, expansion: Expansion<'_>) -> Vec<Scope> {
+    let owners = items.iter().filter_map(|item| match item {
+        Item::Symbol(symbol) => owned_scope(&symbol.id),
+        _ => None,
+    });
+    let owners = owners.filter(|scope| Section::owning(scope) == Some(section));
+    let is_open = |scope: &Scope| expansion.is_open(scope);
+    owners.filter(is_open).collect()
+}
+
+pub fn listed_count(
+    snapshot: &WorkspaceSnapshot,
+    section: Section,
+    filter: &Filter,
+) -> (usize, usize) {
+    if section == Section::Harnesses {
+        let harnesses = snapshot.harnesses.iter();
+        let kept = harnesses.filter(|item| filter.holds(&item.id, &Scope::Workspace));
+        return (kept.count(), snapshot.harnesses.len());
     }
+    let covered = shown_by_symbols(snapshot);
+    let kinds = section.kinds();
+    let symbols = snapshot.symbols.iter().filter(|symbol| match section {
+        Section::Global => symbol.scope == Scope::Global && symbol.kind != SymbolKind::Module,
+        _ => kinds.iter().any(|(kind, _)| *kind == symbol.kind),
+    });
+    let symbols = symbols.map(|symbol| filter.holds_symbol(symbol));
+    let documents = snapshot.documents.iter();
+    let documents = documents.filter(|item| section.lists(item) && !covered.contains(&item.id));
+    let documents = documents.map(|item| filter.holds(item.id.as_str(), &item.scope));
+    symbols
+        .chain(documents)
+        .fold((0, 0), |(shown, total), is_shown| {
+            (shown + usize::from(is_shown), total + 1)
+        })
 }

@@ -208,7 +208,7 @@ pub fn glossary_view(
     let glossary = Glossary::new(snapshot, theme);
     let concepts = &glossary.concepts;
     let held: Vec<_> = (0..concepts.terms.len())
-        .filter(|&place| (filter.keep)(&concepts.scopes[place]))
+        .filter(|&place| filter.holds(concepts.terms[place].id.as_str(), &concepts.scopes[place]))
         .collect();
     if held.is_empty() {
         let (title, hint) = (tr!(no_items), tr!(no_items_hint));

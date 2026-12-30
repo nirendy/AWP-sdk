@@ -1,6 +1,8 @@
 use crate::validation;
 use anyhow::{Context, Result};
-use awp_core::{PublishMode, RemoteKind, SourceId, SourceLayout};
+use awp_core::{
+    DeliveryObservation, HarnessRecord, PublishMode, RemoteKind, SourceId, SourceLayout,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -14,6 +16,12 @@ pub struct WorkspaceManifest {
     pub name: String,
     pub cache_dir: PathBuf,
     pub sources: Vec<RemoteSourceSpec>,
+    #[serde(default)]
+    pub harnesses: Vec<HarnessRecord>,
+    #[serde(default)]
+    pub delivery_observations: Vec<DeliveryObservation>,
+    #[serde(default)]
+    pub delivery_receipts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -220,6 +228,12 @@ pub fn load_manifest(path: &Path) -> Result<WorkspaceManifest> {
         .canonicalize()?;
     let mut manifest: WorkspaceManifest = serde_yaml_ng::from_str(&fs::read_to_string(&path)?)
         .with_context(|| format!("Cannot parse {}", path.display()))?;
+    for receipt in &manifest.delivery_receipts {
+        let path = crate::disk::target(&base, receipt)?;
+        let observation = serde_yaml_ng::from_str(&fs::read_to_string(&path)?)
+            .with_context(|| format!("Cannot parse receipt {}", path.display()))?;
+        manifest.delivery_observations.push(observation);
+    }
     validation::manifest(&manifest)?;
     manifest.cache_dir = base.join(expand(&manifest.cache_dir)?);
     for source in &mut manifest.sources {

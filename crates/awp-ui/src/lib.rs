@@ -1,15 +1,22 @@
-use awp_core::{AnyEntityId, FileId, PremiseId, QuickFix, Scope, Span, SymbolKind};
+use awp_core::{
+    AnyEntityId, DeliveryReceiver, FileId, PremiseId, QuickFix, Scope, Span, SymbolKind,
+};
 
 mod base_view;
 mod budget_view;
 mod catalog_view;
 mod chart;
 mod command_palette;
+mod cursor;
 mod decision_map;
 mod decision_view;
+mod delivery_rows;
+mod delivery_view;
+mod delivery_why;
 mod diff_rows;
 mod editor;
 mod en;
+mod en_delivery;
 mod en_remote;
 mod en_views;
 mod facts;
@@ -40,6 +47,7 @@ mod remote;
 mod scope_cards;
 mod theme;
 mod tiles;
+mod tree_row;
 mod view_filter;
 mod widgets;
 mod workflow_choice;
@@ -53,7 +61,13 @@ pub use budget_view::{budget_card, budget_overview};
 pub use command_palette::{
     PaletteEntry, PaletteState, command_palette_modal, document_entries, symbol_entries,
 };
+pub use cursor::{Cursor, NavKey, Step, Stop, claim_pane};
 pub use decision_view::{DecisionFilter, DecisionState, decision_overview, decision_view};
+pub use delivery_rows::{DeliveryState, part_name, place_name, receiver_icon, receiver_name};
+pub use delivery_view::{DeliveryOutput, DeliveryPage, delivery_view};
+pub use delivery_why::{
+    entity_facts, harness_card, harness_overview, open_source_button, why_here,
+};
 pub use editor::{EditorOptions, EditorOutput, awp_editor, awp_editor_for, skill_preview};
 pub use facts::{lazily, masonry};
 pub use glossary_view::{GlossaryFilter, GlossaryState, avoid_hits, glossary_view, term_view};
@@ -81,6 +95,9 @@ pub use theme::{
     SyntaxPalette, Theme, ThemeKind, apply_theme, configure_fonts, cr, lerp_color, lighten,
     paint_backdrop, theme_for, vgradient, with_alpha,
 };
+pub use tree_row::{
+    TREE_ROW, TreeItem, TreeResponse, chrome_button, paint_focus, status_item, tree_row,
+};
 pub use view_filter::ViewFilter;
 pub use widgets::{
     NavItem, badge, card, diagnostic_row, empty_state, pill_button, rating_card, search_field,
@@ -99,8 +116,22 @@ pub enum UiEvent {
     OpenScope(Scope),
     Falsify(Option<PremiseId>),
     ApplyQuickFix(QuickFix),
-    Explore { scope: Scope, kind: SymbolKind },
+    Explore {
+        scope: Scope,
+        kind: SymbolKind,
+    },
     BeginImport,
+    OpenSource {
+        id: String,
+        span: Span,
+    },
+    OpenHarness(String),
+    UseHarness(Option<String>),
+    OpenDelivery {
+        receiver: DeliveryReceiver,
+        harness: Option<String>,
+        item: String,
+    },
 }
 
 #[cfg(test)]

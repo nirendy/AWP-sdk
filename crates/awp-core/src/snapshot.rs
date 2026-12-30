@@ -5,6 +5,10 @@ use std::collections::{HashSet, VecDeque};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSnapshot {
     #[serde(default)]
+    pub harnesses: Vec<HarnessRecord>,
+    #[serde(default)]
+    pub delivery_observations: Vec<DeliveryObservation>,
+    #[serde(default)]
     pub direct_premises: std::collections::BTreeMap<PrincipleId, Vec<PremiseId>>,
     #[serde(default)]
     pub vision_parents: std::collections::BTreeMap<VisionId, Vec<AnyEntityId>>,
@@ -62,6 +66,7 @@ macro_rules! lookup {
 }
 
 impl WorkspaceSnapshot {
+    lookup!(harness, harnesses, str, HarnessRecord);
     lookup!(vision, visions, VisionId, Vision);
     lookup!(decision, decisions, DecisionId, Decision);
     lookup!(catalog_add_on, catalog_add_ons, str, CatalogAddOn);

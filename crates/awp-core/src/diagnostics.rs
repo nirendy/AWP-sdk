@@ -40,6 +40,16 @@ pub enum DiagnosticCode {
     UngroundedPrinciple {
         symbol: String,
     },
+    UnspecifiedStatus {
+        symbol: String,
+    },
+    UnapprovedGrounding {
+        symbol: String,
+        parents: Vec<String>,
+    },
+    NoApprovedRules {
+        symbol: String,
+    },
     MissingFalsifier {
         symbol: String,
     },

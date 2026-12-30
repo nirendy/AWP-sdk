@@ -240,15 +240,15 @@ fn loadout_card(
         ui.set_width(ui.available_width());
         ui.spacing_mut().interact_size.y = 24.0;
         let mut event = None;
+        let costs = skill_costs(snapshot, &[loadout]);
         ui.horizontal_wrapped(|ui| {
             let label = records.index.label(&id);
             if pill_button(ui, Some(IconKind::Loadout), &label, false, theme).clicked() {
                 event = Some(UiEvent::Select(id.clone()));
             }
-            let text = format!(tr!(skills_count_fmt), count = loadout.skills.len());
+            let text = format!(tr!(skills_count_fmt), count = costs.len());
             badge(ui, &text, theme.neutral, theme);
         });
-        let costs = skill_costs(snapshot, &[loadout]);
         let measured = costs.iter().filter_map(|cost| cost.tokens);
         let trigger = measured.clone().map(|tokens| tokens.0).sum();
         let body = measured.map(|tokens| tokens.1).sum();

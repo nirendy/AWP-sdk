@@ -119,7 +119,7 @@ fn a_principle_reference_never_loses_its_bytes_to_a_same_named_attachment() {
     fs::create_dir(root.path().join("skills")).unwrap();
     fs::write(
         root.path().join("base/tenets.awp"),
-        "module base\npremise P \"Fact.\" { when_false \"False.\" }\nprinciple R from P { rule \"Check.\" ref \"notes.md\" }\n",
+        "module base\npremise P \"Fact.\" { status accepted when_false \"False.\" }\nprinciple R from P { status accepted rule \"Check.\" ref \"notes.md\" }\n",
     )
     .unwrap();
     fs::write(root.path().join("base/notes.md"), "principle copy").unwrap();

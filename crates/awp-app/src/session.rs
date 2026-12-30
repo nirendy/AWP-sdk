@@ -311,7 +311,7 @@ impl Session {
 
     pub fn references(&self) -> Vec<Span> {
         self.selected.as_ref().map_or_else(Vec::new, |id| {
-            awp_workspace::find_references(&self.snapshot, id, true)
+            awp_workspace::find_references(&self.snapshot, id, false)
         })
     }
 

@@ -16,6 +16,9 @@ pub struct Premise {
     pub module: ModuleId,
     pub statement: String,
     pub when_false: Option<String>,
+    #[serde(default)]
+    pub review_when: Option<String>,
+    #[serde(default)]
     pub status: PremiseStatus,
     pub owner: Option<String>,
     pub span: Span,
@@ -25,8 +28,10 @@ pub struct Premise {
 #[serde(rename_all = "snake_case")]
 pub enum PremiseStatus {
     #[default]
+    Unspecified,
     Accepted,
     Proposed,
+    Experimental,
     Deprecated,
 }
 
@@ -44,6 +49,8 @@ pub struct Principle {
     pub confidence: Option<u8>,
     #[serde(default)]
     pub standalone: bool,
+    #[serde(default)]
+    pub review_when: Option<String>,
     pub id: PrincipleId,
     pub symbol: String,
     pub module: ModuleId,
@@ -300,6 +307,8 @@ pub struct Profile {
     pub module: ModuleId,
     pub harnesses: Vec<String>,
     pub always_on_budget: Option<usize>,
+    #[serde(default)]
+    pub add_ons: Vec<String>,
     pub loadouts: Vec<LoadoutId>,
     pub span: Span,
 }
@@ -447,6 +456,9 @@ pub struct Vision {
     pub symbol: String,
     pub module: ModuleId,
     pub statement: String,
+    #[serde(default)]
+    pub review_when: Option<String>,
+    #[serde(default)]
     pub status: PremiseStatus,
     pub priority: Option<u8>,
     pub confidence: Option<u8>,

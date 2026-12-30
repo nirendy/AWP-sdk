@@ -427,6 +427,7 @@ impl Scene<'_> {
     }
 
     fn details(&self, node: &Node) -> Vec<String> {
+        let review = |when: &String| format!("{} · {when}", tr_views!(review_when));
         let mut lines = Vec::new();
         let (above, below) = (self.links(node, false), self.links(node, true));
         lines.push(format!(tr_views!(links_fmt), above = above, below = below));
@@ -439,7 +440,10 @@ impl Scene<'_> {
         match &node.id {
             AnyEntityId::Premise(id) => {
                 if let Some(premise) = self.snapshot.premise(id) {
-                    lines.extend(premise.when_false.clone());
+                    if premise.review_when != premise.when_false {
+                        lines.extend(premise.when_false.clone());
+                    }
+                    lines.extend(premise.review_when.iter().map(review));
                     let rank = (premise.priority, premise.confidence);
                     lines.extend(labels::tenet_rank(premise.status, rank));
                 }
@@ -447,6 +451,7 @@ impl Scene<'_> {
             }
             AnyEntityId::Vision(id) => {
                 if let Some(vision) = self.snapshot.vision(id) {
+                    lines.extend(vision.review_when.iter().map(review));
                     let rank = (vision.priority, vision.confidence);
                     lines.extend(labels::tenet_rank(vision.status, rank));
                 }
@@ -458,6 +463,7 @@ impl Scene<'_> {
                     None => {}
                 }
                 if let Some(principle) = self.snapshot.principle(id) {
+                    lines.extend(principle.review_when.iter().map(review));
                     let rank = (principle.priority, principle.confidence);
                     lines.extend(labels::tenet_rank(principle.status, rank));
                     let framing = match principle.frame {

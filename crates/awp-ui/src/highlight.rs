@@ -22,9 +22,13 @@ const DECLARATIONS: [&str; 12] = [
     "overlay",
 ];
 
-const FIELDS: [&str; 45] = [
+const FIELDS: [&str; 49] = [
     "statement",
     "when_false",
+    "priority",
+    "confidence",
+    "review_when",
+    "standalone",
     "status",
     "owner",
     "from",
@@ -70,11 +74,12 @@ const FIELDS: [&str; 45] = [
     "compiles_to",
 ];
 
-const VALUES: [&str; 26] = [
+const VALUES: [&str; 27] = [
     "all",
     "any",
     "accepted",
     "proposed",
+    "experimental",
     "deprecated",
     "positive",
     "balanced",

@@ -28,13 +28,13 @@ else:
 const SPACE: [(&str, &str); 9] = [
     (
         "shared/tenets.yaml",
-        "tenets:\n  premise:notes-fade:\n    text: Notes fade.\n    review_when: Notes last.\n",
+        "tenets:\n  premise:notes-fade:\n    status: accepted\n    text: Notes fade.\n    review_when: Notes last.\n",
     ),
     ("standing/tone.md", "# Tone\n\nBe plain.\n"),
     ("projects/alpha/workflows/main.md", "# Alpha route\n"),
     (
         "projects/alpha/tenets.yaml",
-        "tenets:\n  principle:sow:\n    text: Sow early.\n",
+        "tenets:\n  principle:sow:\n    status: proposed\n    text: Sow early.\n",
     ),
     ("projects/beta/marketplace.json", "{\"project\": "),
     ("advisers/planner/profile.yaml", "name: Planner\n"),

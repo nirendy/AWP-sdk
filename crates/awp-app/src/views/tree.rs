@@ -68,6 +68,7 @@ pub struct Folder {
     pub count: usize,
     pub depth: u8,
     pub is_open: bool,
+    pub has_active: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -315,12 +316,13 @@ fn fold(
         let mut names = held.iter().map(name_of);
         let is_active = names.any(|name| expansion.active == Some(name));
         let is_open = expansion.folders.get(&key).copied();
-        let is_open = is_active || is_open.unwrap_or(total <= SMALL_OWNER);
+        let is_open = is_open.unwrap_or(total <= SMALL_OWNER);
         items.push(Item::Folder(Folder {
             key,
             title: name,
             count: held.len(),
             depth: 0,
+            has_active: is_active,
             is_open,
         }));
         if is_open {
@@ -526,7 +528,8 @@ fn expand<'a>(
             title: names.last().copied().unwrap_or_default().to_owned(),
             count,
             depth: names.len() as u8,
-            is_open: is_active || is_open.unwrap_or(total <= SMALL_OWNER),
+            has_active: is_active,
+            is_open: is_open.unwrap_or(total <= SMALL_OWNER),
             key,
         }
     };

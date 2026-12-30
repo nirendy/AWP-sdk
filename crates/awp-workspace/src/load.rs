@@ -71,7 +71,7 @@ pub(crate) fn is_imported(file: &FileId) -> bool {
     !is_awp(Path::new(file.as_str()))
 }
 
-pub(crate) fn is_compiled(snapshot: &WorkspaceSnapshot, compiled: &CompiledSkill) -> bool {
+pub fn is_compiled(snapshot: &WorkspaceSnapshot, compiled: &CompiledSkill) -> bool {
     let is_declared = |span: &Span| !is_imported(&span.file);
     snapshot
         .skill(&compiled.skill_id)

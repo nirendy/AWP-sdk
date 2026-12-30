@@ -1,6 +1,6 @@
 use super::{
     read,
-    shelf::{Shelf, extend, members},
+    shelf::{Shelf, add_ons, extend, members},
 };
 use crate::{
     layout::{CATALOG_ADVISERS, CATALOG_HOSTS, CATALOG_INDEX, CATALOG_POLICY},
@@ -9,6 +9,12 @@ use crate::{
 use awp_core::*;
 use serde_yaml_ng::Value;
 use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct Selection {
+    loadouts: Vec<LoadoutId>,
+    add_ons: Vec<String>,
+}
 
 struct Manifest<'a> {
     source: &'a SourceFile,
@@ -66,7 +72,7 @@ impl<'a> Catalog<'a> {
         let mut profiles = Vec::new();
         for folder in self.folders.values() {
             let policy = folder.get(CATALOG_POLICY);
-            let mut always_on = Vec::new();
+            let mut always_on = Selection::default();
             if let Some(policy) = policy {
                 let named = policy.profiles(shelf);
                 always_on = policy.always_on(&named, shelf);
@@ -195,6 +201,7 @@ impl Manifest<'_> {
             module,
             harnesses: Vec::new(),
             always_on_budget: None,
+            add_ons: Vec::new(),
             loadouts: Vec::new(),
             span: span(self.source, range),
         })
@@ -212,6 +219,7 @@ impl Manifest<'_> {
             };
             from = profile.span.end_byte;
             profile.loadouts = self.bind(from, &members(entry), shelf);
+            profile.add_ons = add_ons(entry);
             profile.loadouts.retain(|id| shelf.holds(id));
             profiles.push(profile);
         }
@@ -233,26 +241,31 @@ impl Manifest<'_> {
             .unwrap_or_default()
     }
 
-    fn always_on(&self, profiles: &[Profile], shelf: &mut Shelf<'_>) -> Vec<LoadoutId> {
+    fn always_on(&self, profiles: &[Profile], shelf: &mut Shelf<'_>) -> Selection {
         let names = self.always_on_names();
-        let mut loadouts = Vec::new();
+        let mut selected = Selection::default();
         for profile in profiles
             .iter()
             .filter(|known| names.contains(&known.symbol))
         {
-            extend(&mut loadouts, profile.loadouts.iter().cloned());
+            extend(&mut selected.loadouts, profile.loadouts.iter().cloned());
+            extend(&mut selected.add_ons, profile.add_ons.iter().cloned());
         }
         if let Some(shared) = self.value.get("hostGlobalProject") {
             let from = self.position(0, "hostGlobalProject");
-            extend(&mut loadouts, self.bind(from, &members(shared), shelf));
+            extend(
+                &mut selected.loadouts,
+                self.bind(from, &members(shared), shelf),
+            );
+            extend(&mut selected.add_ons, add_ons(shared));
         }
-        loadouts
+        selected
     }
 
     fn hosts(
         &self,
         policy: Option<&Manifest<'_>>,
-        always_on: &[LoadoutId],
+        always_on: &Selection,
         shelf: &mut Shelf<'_>,
     ) -> Vec<Profile> {
         let hosts = self
@@ -273,9 +286,13 @@ impl Manifest<'_> {
             };
             from = profile.span.end_byte;
             profile.harnesses = read::strings(host, "harnesses");
-            profile.loadouts = always_on.to_vec();
+            profile.loadouts = always_on.loadouts.clone();
+            profile.add_ons = always_on.add_ons.clone();
+            extend(&mut profile.add_ons, add_ons(host));
             if let Some(policy) = policy {
-                extend(&mut profile.loadouts, policy.host(symbol, shelf));
+                let selected = policy.host(symbol, shelf);
+                extend(&mut profile.loadouts, selected.loadouts);
+                extend(&mut profile.add_ons, selected.add_ons);
             }
             profile.loadouts.retain(|id| shelf.holds(id));
             profiles.push(profile);
@@ -283,16 +300,19 @@ impl Manifest<'_> {
         profiles
     }
 
-    fn host(&self, symbol: &str, shelf: &mut Shelf<'_>) -> Vec<LoadoutId> {
+    fn host(&self, symbol: &str, shelf: &mut Shelf<'_>) -> Selection {
         let Some(host) = self
             .value
             .get("hostGlobalProject")
             .and_then(|shared| shared.get("hosts")?.get(symbol))
         else {
-            return Vec::new();
+            return Selection::default();
         };
         let shared = self.position(0, "hostGlobalProject");
-        self.bind(self.position(shared, symbol), &members(host), shelf)
+        Selection {
+            loadouts: self.bind(self.position(shared, symbol), &members(host), shelf),
+            add_ons: add_ons(host),
+        }
     }
 }
 

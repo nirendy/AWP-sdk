@@ -32,6 +32,52 @@ fn details(snapshot: &WorkspaceSnapshot) -> Vec<(&str, String)> {
 }
 
 #[test]
+fn a_profile_keeps_direct_add_ons_and_counts_shared_nested_skills_once() {
+    let (_root, market) = shop(
+        "market",
+        &[
+            (
+                "catalog/policy.json",
+                r#"{"profiles":[{"id":"editor","members":[
+            {"kind":"addOn","ref":"skill:solo"},
+            {"kind":"loadout","ref":"base"},
+            {"kind":"addOn","ref":"instruction:format"}]}],
+            "hostGlobalProject":{"profiles":["editor"]}}"#,
+            ),
+            ("catalog/fleet-hosts.json", r#"[{"id":"desk"}]"#),
+            (
+                "catalog/loadouts/base/.awp/loadout.json",
+                r#"{"members":[
+            {"kind":"loadout","ref":"reading"},
+            {"kind":"loadout","ref":"writing"}]}"#,
+            ),
+            (
+                "catalog/loadouts/writing/.awp/loadout.json",
+                r#"{"members":[
+            {"kind":"loadout","ref":"reading"}]}"#,
+            ),
+            (
+                "catalog/loadouts/reading/skills/skim/SKILL.md",
+                "---\nname: skim\ndescription: Skim.\n---\nRead.\n",
+            ),
+            (
+                "catalog/loadouts/writing/skills/trim/SKILL.md",
+                "---\nname: trim\ndescription: Trim.\n---\nCut.\n",
+            ),
+        ],
+    );
+    let snapshot = load_federated(&[market]).unwrap();
+    let report = measure(&snapshot);
+    assert_eq!(report.profiles.len(), 2);
+    let total: usize = report.skills.iter().map(|s| s.budget.trigger_tokens).sum();
+    assert!(total > 0);
+    for profile in report.profiles {
+        assert_eq!(profile.add_ons, ["skill:solo", "instruction:format"]);
+        assert_eq!(profile.always_on_tokens, total);
+    }
+}
+
+#[test]
 fn a_loadout_manifest_adds_nested_loadouts_and_mounted_skills() {
     let skim = "---\nname: skim\ndescription: Skim.\n---\nRead.\n";
     let trim = "---\nname: trim\ndescription: Trim.\n---\nCut.\n";

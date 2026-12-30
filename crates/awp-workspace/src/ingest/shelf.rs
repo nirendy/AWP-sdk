@@ -91,7 +91,17 @@ pub(super) fn members_of<'a>(value: &'a Value, kind: &str) -> Vec<&'a str> {
         .collect()
 }
 
-pub(super) fn extend(bound: &mut Vec<LoadoutId>, more: impl IntoIterator<Item = LoadoutId>) {
+pub(super) fn add_ons(value: &Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    let refs = read::items(value, "members")
+        .iter()
+        .filter(|member| read::text(member, &["kind"]).is_some_and(|kind| kind != "loadout"))
+        .filter_map(|member| read::text(member, &["ref"]));
+    extend(&mut ids, refs.map(str::to_owned));
+    ids
+}
+
+pub(super) fn extend<T: PartialEq>(bound: &mut Vec<T>, more: impl IntoIterator<Item = T>) {
     for id in more {
         if !bound.contains(&id) {
             bound.push(id);

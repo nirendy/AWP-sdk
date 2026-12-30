@@ -20,12 +20,79 @@ fn workspace(sources: &[&str], resolver: &dyn AttachmentResolver) -> WorkspaceSn
 }
 
 #[test]
+fn only_approved_rules_and_their_companions_reach_a_skill() {
+    for status in [
+        "status proposed",
+        "status experimental",
+        "",
+        "status deprecated",
+    ] {
+        let source = format!(
+            r#"module base
+premise Trial "Trial" {{ {status} priority 5 confidence 4 review_when "Next release" when_false "Never" }}
+premise Known "Fact" {{ status accepted when_false "False" }}
+principle Both from all Trial Known {{ status accepted rule "Blocked support" }}
+principle Choice from any Trial Known {{ status accepted rule "Allowed choice" }}
+principle Only from any Trial {{ status accepted rule "Blocked choice" }}
+principle Draft from Known {{ {status} priority 5 confidence 5 review_when "After launch" rule "Blocked draft" ref "draft.md" }}
+principle Free {{ standalone status accepted rule "Allowed standalone" }}
+skill Check : rule {{ trigger "Check" use Both Choice Only Draft Free }}
+"#
+        );
+        let snapshot = workspace(&[&source], &Files);
+        assert_eq!(snapshot.stats.error_count, 0, "{:?}", snapshot.diagnostics);
+        let skill = &snapshot.compiled_skills[0];
+        assert!(!skill.markdown.contains("Blocked"));
+        assert!(
+            skill.markdown.contains("Allowed choice")
+                && skill.markdown.contains("Allowed standalone")
+        );
+        assert!(skill.attachments.is_empty());
+        let omitted: Vec<_> = skill
+            .omitted_not_approved
+            .iter()
+            .map(|id| snapshot.principle(id).unwrap().symbol.as_str())
+            .collect();
+        assert_eq!(omitted, ["Both", "Draft", "Only"]);
+        assert_eq!(
+            compile_skill(&snapshot, &skill.skill_id, None).as_ref(),
+            Some(skill)
+        );
+        assert!(snapshot.diagnostics.iter().any(|d| matches!(&d.code, DiagnosticCode::UnapprovedGrounding {symbol, ..} if symbol == "Both")));
+        assert_eq!(
+            snapshot
+                .diagnostics
+                .iter()
+                .any(|d| matches!(d.code, DiagnosticCode::UnspecifiedStatus { .. })),
+            status.is_empty()
+        );
+        let draft = snapshot.principle(&skill.omitted_not_approved[1]).unwrap();
+        assert_eq!(
+            (
+                draft.priority,
+                draft.confidence,
+                draft.review_when.as_deref()
+            ),
+            (Some(5), Some(5), Some("After launch"))
+        );
+    }
+}
+
+struct Files;
+
+impl AttachmentResolver for Files {
+    fn resolve(&self, _: &SourceFile, path: &str) -> Option<String> {
+        (path == "draft.md").then(|| "a".repeat(64))
+    }
+}
+
+#[test]
 fn a_missing_reference_points_to_the_principle_and_never_becomes_a_link() {
     let snapshot = workspace(
         &[r#"
 module base
-premise Fact "Fact" { when_false "False" }
-principle Verify from Fact { rule "Verify." ref "absent.md" }
+premise Fact "Fact" { status accepted when_false "False" }
+principle Verify from Fact { status accepted rule "Verify." ref "absent.md" }
 skill Check : rule { trigger "Check" use Verify }
 "#],
         &NoAttachments,
@@ -68,8 +135,8 @@ fn both_companion_fields_reject_unsafe_destinations_before_reading() {
         let text = format!(
             r#"
 module base
-premise Fact "Fact" {{ when_false "False" }}
-principle Verify from Fact {{ rule "Verify." ref {path:?} }}
+premise Fact "Fact" {{ status accepted when_false "False" }}
+principle Verify from Fact {{ status accepted rule "Verify." ref {path:?} }}
 skill Check : rule {{ trigger "Check" use Verify attach {path:?} }}
 "#
         );
@@ -90,8 +157,8 @@ fn a_bundle_and_principle_cannot_share_a_use_name_even_when_qualified() {
         &[
             r#"
 module base
-premise Fact "Fact" { when_false "False" }
-principle ReviewDraft from Fact { rule "Review." }
+premise Fact "Fact" { status accepted when_false "False" }
+principle ReviewDraft from Fact { status accepted rule "Review." }
 bundle review-draft {}
 skill Local : rule { trigger "Check" use ReviewDraft }
 "#,
@@ -206,9 +273,9 @@ fn avoid_fixes_escape_quoted_prose_and_skip_the_unrendered_side_of_a_preference(
         &[r#"
 module demo
 term Better { label "new \"label\"\\name\nnext\tword" definition "New label." avoid "old" }
-premise Fact "Fact" { when_false "False" }
-principle Visible from Fact { rule "Prefer." prefers "old" over "old" }
-principle Hidden from Fact { rule "Prefer." prefers "old" over "old" frame positive }
+premise Fact "Fact" { status accepted when_false "False" }
+principle Visible from Fact { status accepted rule "Prefer." prefers "old" over "old" }
+principle Hidden from Fact { status accepted rule "Prefer." prefers "old" over "old" frame positive }
 skill Choose : router {
   title "old"
   trigger "Choose"

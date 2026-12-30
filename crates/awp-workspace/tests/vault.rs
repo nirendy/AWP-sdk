@@ -12,6 +12,8 @@ tenets:
   # Keep this note.
   vision:calm-work:
     role: vision
+    status: accepted
+    review_when: After the next survey.
     priority: 5
     derives_from: [facts#premise:people-tire]
     text: |
@@ -20,6 +22,9 @@ tenets:
     status: accepted
     derives_from:
       [vision:calm-work, facts#premise:steps-hide]
+    priority: 4
+    confidence: 2
+    review_when: After trial.
     text: Keep each step short.
     unknown_key: { nested: [1, 2] }
   principle:stands-alone:
@@ -35,7 +40,8 @@ tenets:
         r#"tenets:
   premise:people-tire:
     text: People tire during long work.
-    review_when: Nobody tires during long work.
+    when_false: Nobody tires during long work.
+    review_when: End of trial.
   premise:steps-hide:
     status: proposed
     text: Long steps hide mistakes.
@@ -98,11 +104,31 @@ fn text<'a>(snapshot: &'a WorkspaceSnapshot, span: &Span) -> &'a str {
 }
 
 #[test]
+fn an_imported_vision_keeps_its_review_trigger_and_warns_about_unapproved_support() {
+    let (_root, _vault, snapshot) = workspace();
+    let vision = snapshot
+        .vision(&VisionId::new("core#vision:calm-work"))
+        .unwrap();
+    assert_eq!(
+        vision.review_when.as_deref(),
+        Some("After the next survey.")
+    );
+    assert!(snapshot.diagnostics.iter().any(|d| {
+        d.span == vision.span
+            && d.severity == DiagnosticSeverity::Warning
+            && matches!(&d.code, DiagnosticCode::UnapprovedGrounding { parents, .. }
+            if parents == &["facts#premise:people-tire"])
+    }));
+}
+
+#[test]
 fn records_join_the_lineage_through_aliases_reexports_and_visions() {
     let (_root, _vault, snapshot) = workspace();
     let premise = snapshot
         .premise(&PremiseId::new("facts#premise:people-tire"))
         .unwrap();
+    assert_eq!(premise.status, PremiseStatus::Unspecified);
+    assert_eq!(premise.review_when.as_deref(), Some("End of trial."));
     assert_eq!(
         premise.when_false.as_deref(),
         Some("Nobody tires during long work.")
@@ -110,6 +136,13 @@ fn records_join_the_lineage_through_aliases_reexports_and_visions() {
     let rule = snapshot
         .principle(&PrincipleId::new("core#principle:short-steps"))
         .unwrap();
+    assert_eq!(
+        (rule.priority, rule.confidence, rule.review_when.as_deref()),
+        (Some(4), Some(2), Some("After trial."))
+    );
+    let skill = &snapshot.compiled_skills[0];
+    assert!(skill.omitted_not_approved.contains(&rule.id));
+    assert!(!skill.markdown.contains(&rule.rule));
     assert_eq!(
         rule.from,
         [

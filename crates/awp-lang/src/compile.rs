@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) fn all(
     snapshot: &mut WorkspaceSnapshot,
     references: &BTreeMap<PrincipleId, Attachment>,
+    approved: &BTreeSet<AnyEntityId>,
 ) {
     let mut paths = BTreeSet::new();
     let mut compiled = Vec::new();
@@ -15,8 +16,9 @@ pub(crate) fn all(
             .iter()
             .filter(|l| l.skills.contains(&skill.id));
         for loadout in std::iter::once(None).chain(selected.map(|l| Some(&l.id))) {
-            let Some(artifact) = variant(snapshot, skill, loadout, |p| references.get(&p.id))
-            else {
+            let Some(artifact) = variant(snapshot, skill, loadout, approved, |p| {
+                references.get(&p.id)
+            }) else {
                 continue;
             };
             if !paths.insert(artifact.relative_path.clone()) {
@@ -44,7 +46,8 @@ pub fn compile_skill(
         .compiled_skills
         .iter()
         .find(|artifact| artifact.skill_id == skill.id && artifact.loadout_id.as_ref() == loadout);
-    variant(snapshot, skill, loadout, |principle| {
+    let approved = crate::check::approved(snapshot);
+    variant(snapshot, skill, loadout, &approved, |principle| {
         let path = principle.reference.as_ref()?;
         let file = verified?
             .attachments
@@ -69,6 +72,7 @@ fn variant<'a>(
     snapshot: &WorkspaceSnapshot,
     skill: &Skill,
     loadout: Option<&LoadoutId>,
+    approved: &BTreeSet<AnyEntityId>,
     reference: impl Fn(&Principle) -> Option<&'a Attachment>,
 ) -> Option<CompiledSkill> {
     if snapshot.diagnostics.iter().any(|d| {
@@ -92,10 +96,8 @@ fn variant<'a>(
             &[][..],
         )
     };
-    let principles: Vec<_> = principles
-        .iter()
-        .filter_map(|id| snapshot.principle(id))
-        .collect();
+    let mut omitted_not_approved = Vec::new();
+    let mut included = Vec::new();
     let outcomes = outcomes(snapshot, skill, defaults);
     let name = kebab_slug(&skill.symbol);
     let description = match skill.description.as_deref() {
@@ -120,7 +122,13 @@ fn variant<'a>(
         skill.kind,
         SkillKind::Rule | SkillKind::Workflow | SkillKind::Router
     ) {
-        for principle in &principles {
+        for id in principles {
+            if !approved.contains(&id.clone().into()) {
+                omitted_not_approved.push(id);
+                continue;
+            }
+            let principle = snapshot.principle(&id)?;
+            included.push(principle);
             let file = reference(principle);
             if let Some(file) = file
                 && seen.insert((file.path.as_str(), file.sha256.as_deref()))
@@ -149,8 +157,9 @@ fn variant<'a>(
         loadout_id: loadout.cloned(),
         relative_path: format!("{prefix}{name}/SKILL.md"),
         markdown,
+        omitted_not_approved,
         budget,
-        rating: rating::assess(snapshot, skill, &principles, outcomes.len(), budget),
+        rating: rating::assess(snapshot, skill, &included, outcomes.len(), budget),
         attachments: attachments.into_iter().cloned().collect(),
     })
 }

@@ -1,13 +1,14 @@
 use crate::icons::{IconKind, paint_icon};
 use crate::lineage_scene::{impact_badges, impact_color};
-use crate::scope_cards::composition_card;
+use crate::overlay_records::Records;
+use crate::scope_cards::{add_ons, composition_card};
 use crate::theme::{Theme, cr, lerp_color, with_alpha};
 use crate::view_filter::{Index, ViewFilter};
 use crate::widgets::{
     NavItem, badge, card, elided, empty_state, meta, paint_left, pill_button, section_header,
     segment_rects, sidebar_nav_row, token_meter, token_stack,
 };
-use crate::{UiEvent, labels, tr};
+use crate::{UiEvent, labels, tr, tr_views};
 use awp_core::{
     AnyEntityId, FalsificationReport, ImpactSeverity, Loadout, LoadoutId, LoadoutMatrixRow,
     Premise, PremiseId, PrincipleCoverage, PrincipleId, ProfileId, SkillId, WorkspaceSnapshot,
@@ -43,6 +44,27 @@ pub fn loadout_panel(
     theme: &Theme,
 ) -> Option<UiEvent> {
     let (loadouts, budget) = scoped_loadouts(snapshot, scope);
+    let mut event = None;
+    if let LoadoutScope::Profile(id) = scope
+        && let Some(profile) = snapshot.profile(id)
+        && !profile.add_ons.is_empty()
+    {
+        let records = Records::new(snapshot, ViewFilter::everything());
+        event = card(ui, theme, |ui| {
+            section_header(
+                ui,
+                IconKind::Profile,
+                tr_views!(direct_add_ons),
+                Some(profile.add_ons.len()),
+                theme,
+            );
+            ui.label(meta(tr_views!(loadout_tokens_only), theme));
+            add_ons(ui, &records, &profile.add_ons, theme)
+        });
+        if loadouts.is_empty() {
+            return event;
+        }
+    }
     if loadouts.is_empty() {
         empty_state(
             ui,
@@ -54,7 +76,7 @@ pub fn loadout_panel(
         return None;
     }
     let costs = skill_costs(snapshot, &loadouts);
-    let mut event = cost_card(ui, &costs, budget, theme);
+    event = cost_card(ui, &costs, budget, theme).or(event);
     for loadout in &loadouts {
         event = composition_card(ui, loadout, snapshot, theme).or(event);
     }
@@ -130,11 +152,9 @@ fn scoped_loadouts<'a>(
 }
 
 pub(crate) fn skill_costs(snapshot: &WorkspaceSnapshot, loadouts: &[&Loadout]) -> Vec<SkillCost> {
-    let mut seen = HashSet::new();
-    loadouts
-        .iter()
-        .flat_map(|loadout| loadout.skills.iter().map(move |id| (loadout, id)))
-        .filter(|(_, id)| seen.insert(*id))
+    snapshot
+        .loadout_skills(loadouts.iter().copied())
+        .into_iter()
         .map(|(loadout, id)| SkillCost {
             id: id.clone(),
             label: skill_label(snapshot, id).to_owned(),

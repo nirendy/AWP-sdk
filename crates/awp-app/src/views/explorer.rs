@@ -5,7 +5,7 @@ use crate::state::{Action, CenterTab, Section, Studio};
 use awp_core::{AnyEntityId, TermId, WorkspaceSnapshot};
 use awp_ui::{
     IconKind, NavItem, Theme, UiEvent, avoid_hits, empty_state, icon_button, section_header,
-    sidebar_nav_row, symbol_hint, symbol_row, tr, tr_remote,
+    sidebar_nav_row, symbol_hint, symbol_row, tr, tr_remote, tr_views,
 };
 use egui::{RichText, ScrollArea, Ui, Vec2};
 use std::collections::HashMap;
@@ -19,7 +19,7 @@ fn trailing(snapshot: &WorkspaceSnapshot, hits: &Counts<'_>, id: &AnyEntityId) -
         AnyEntityId::Skill(id) => snapshot.compiled_skill(id)?.budget.total_tokens,
         AnyEntityId::Term(id) => hits.get(id).copied().unwrap_or_default(),
         AnyEntityId::Workflow(id) => snapshot.workflow(id)?.steps.len(),
-        AnyEntityId::Loadout(id) => snapshot.loadout(id)?.skills.len(),
+        AnyEntityId::Loadout(id) => snapshot.loadout_skills([snapshot.loadout(id)?]).len(),
         _ => return None,
     };
     Some(count.to_string())
@@ -64,8 +64,8 @@ pub fn explorer(
         folders: &session.folders,
         active,
     };
-    let groups = groups(&session.snapshot, (section, filter), expansion);
-    let items = groups.iter().flat_map(|(_, members)| members);
+    let visible = groups(&session.snapshot, (section, filter), expansion);
+    let items = visible.iter().flat_map(|(_, members)| members);
     let count = items.map(|item| match item {
         Item::Symbol(_) | Item::Document(_) => 1,
         Item::Folder(folder) if folder.depth == 0 => folder.count,
@@ -73,8 +73,25 @@ pub fn explorer(
     });
     let count = count.sum();
     section_header(ui, section.icon(), section.title(), Some(count), theme);
-    if groups.is_empty() {
-        empty_state(ui, section.icon(), tr!(no_items), tr!(no_items_hint), theme);
+    if visible.is_empty() {
+        if !filter.is_open()
+            && !groups(&session.snapshot, (section, &Filter::default()), expansion).is_empty()
+        {
+            empty_state(
+                ui,
+                section.icon(),
+                tr_views!(hidden_by_filter),
+                tr_views!(clear_filter_hint),
+                theme,
+            );
+            ui.vertical_centered(|ui| {
+                if ui.button(tr_views!(clear_filter)).clicked() {
+                    actions.push(Action::Filter(Filter::default()));
+                }
+            });
+        } else {
+            empty_state(ui, section.icon(), tr!(no_items), tr!(no_items_hint), theme);
+        }
         return;
     }
     let hits = avoid_hits(&session.snapshot).into_iter();
@@ -85,12 +102,12 @@ pub fn explorer(
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            let titled = groups.len() > 1
+            let titled = visible.len() > 1
                 || matches!(
                     section,
                     Section::Skills | Section::Decisions | Section::Advisers
                 );
-            for (title, members) in groups {
+            for (title, members) in visible {
                 if titled {
                     ui.add_space(6.0);
                     ui.label(RichText::new(title).size(11.0).color(theme.text_faint));
@@ -98,7 +115,11 @@ pub fn explorer(
                 for item in members {
                     if let Item::Folder(folder) = &item {
                         let entry = (folder.key.as_str(), folder_icon(folder), &*folder.title);
-                        let count = Some(folder.count.to_string());
+                        let count = Some(if folder.has_active && !folder.is_open {
+                            format!("● {}", folder.count)
+                        } else {
+                            folder.count.to_string()
+                        });
                         if member(ui, entry, (false, folder.depth, count), theme).clicked() {
                             toggled = Some((folder.key.clone(), !folder.is_open));
                         }

@@ -385,6 +385,20 @@ pub fn skill_preview(ui: &mut Ui, skill: &CompiledSkill, theme: &Theme) {
             theme,
         );
     });
+    if !skill.omitted_not_approved.is_empty() {
+        card(ui, theme, |ui| {
+            section_header(
+                ui,
+                IconKind::Warning,
+                crate::tr_views!(omitted_not_approved),
+                Some(skill.omitted_not_approved.len()),
+                theme,
+            );
+            for id in &skill.omitted_not_approved {
+                ui.label(id.as_str());
+            }
+        });
+    }
     rating_card(ui, &skill.rating, theme);
     if !skill.attachments.is_empty() {
         card(ui, theme, |ui| {

@@ -18,7 +18,7 @@ pub use complete::completions;
 pub use edit::{apply_edits, apply_in_memory_edit, apply_quick_fix, save_files};
 pub use emit::{CompileReport, DriftEntry, DriftReport, DriftState, check_drift, compile_to_dir};
 pub use federated::load_federated;
-pub use load::{LoadOptions, load_workspace, reanalyze};
+pub use load::{LoadOptions, is_compiled, load_workspace, reanalyze};
 pub use lock::is_editable;
 pub use measure::{MeasureReport, ProfileMeasure, SkillMeasure, measure};
 pub use navigate::{find_references, goto_definition, hover, resolve_symbol, symbol_at};

@@ -5,14 +5,14 @@ const FOUNDATION: &str = r#"
 module base
 premise Drift "Instructions can go stale." {
   when_false "All examples match the latest release."
-  status proposed owner "Editors"
+  status accepted owner "Editors"
 }
-premise Audience { statement "Readers need context." when_false "The task is self-contained." }
+premise Audience { status accepted statement "Readers need context." when_false "The task is self-contained." }
 principle Verify from all Drift, Audience {
-  rule "Check the example." prefers "a live run" over "an old transcript"
+  status accepted rule "Check the example." prefers "a live run" over "an old transcript"
   frame positive ref "review.md"
 }
-principle Clarify from any Drift Audience { rule "Define new terms." }
+principle Clarify from any Drift Audience { status accepted rule "Define new terms." }
 outcome Proof { check "Record the result." evidence command_output }
 bundle Checks { use Verify prove Proof }
 bundle Review { use Checks Clarify }
@@ -220,7 +220,7 @@ fn positive_rules_keep_the_tradeoff_and_falsifier_in_the_graph_only() {
             .unwrap()
     };
     assert_eq!(node("base#principle:verify")["over"], "an old transcript");
-    assert_eq!(node("base#premise:drift")["status"], "proposed");
+    assert_eq!(node("base#premise:drift")["status"], "accepted");
     assert_eq!(
         node("base#premise:drift")["when_false"],
         "All examples match the latest release."
@@ -279,7 +279,7 @@ loadout Team { use base.Verify, base.Repeat include Excluded, Ask, Form, Read, I
 "#;
     let rules = format!(
         r#"{FOUNDATION}
-principle Repeat from Drift {{ rule "Repeat." ref "review.md" }}"#
+principle Repeat from Drift {{ status accepted rule "Repeat." ref "review.md" }}"#
     );
     let snapshot = analyze(
         WorkspaceSnapshot {
@@ -324,8 +324,8 @@ fn a_verified_attachment_does_not_validate_a_missing_reference_from_another_file
                     "rules.awp",
                     r#"
 module base
-premise Fact "Fact" { when_false "False" }
-principle Check from Fact { rule "Check." ref "data.csv" }
+premise Fact "Fact" { status accepted when_false "False" }
+principle Check from Fact { status accepted rule "Check." ref "data.csv" }
 "#,
                 ),
                 source(

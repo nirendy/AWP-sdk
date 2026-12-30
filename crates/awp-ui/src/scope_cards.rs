@@ -78,7 +78,12 @@ fn title(
     .inner
 }
 
-fn add_ons(ui: &mut Ui, records: &Records<'_>, ids: &[String], theme: &Theme) -> Option<UiEvent> {
+pub(crate) fn add_ons(
+    ui: &mut Ui,
+    records: &Records<'_>,
+    ids: &[String],
+    theme: &Theme,
+) -> Option<UiEvent> {
     let items = ids.iter().map(|id| records.add_on_link(id));
     let (known, unknown): (Vec<_>, Vec<_>) = items.partition(|link| link.event.is_some());
     let event = links(ui, tr_remote!(add_ons), known, theme);

@@ -31,6 +31,8 @@ pub struct CompiledSkill {
     pub loadout_id: Option<LoadoutId>,
     pub relative_path: String,
     pub markdown: String,
+    #[serde(default)]
+    pub omitted_not_approved: Vec<PrincipleId>,
     pub budget: TokenBudget,
     pub rating: SkillRating,
     pub attachments: Vec<Attachment>,

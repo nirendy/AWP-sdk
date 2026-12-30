@@ -20,6 +20,7 @@ pub fn premise(symbol: &str) -> Premise {
     Premise {
         priority: Default::default(),
         confidence: Default::default(),
+        review_when: None,
         id: PremiseId::canonical(&module(), symbol),
         symbol: symbol.into(),
         module: module(),
@@ -38,6 +39,7 @@ pub fn principle(symbol: &str, grounding: GroundingMode, from: &[&str]) -> Princ
         status: Default::default(),
         priority: Default::default(),
         confidence: Default::default(),
+        review_when: None,
         standalone: false,
         id: PrincipleId::canonical(&module(), symbol),
         symbol: symbol.into(),

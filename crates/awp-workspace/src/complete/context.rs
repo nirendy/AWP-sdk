@@ -42,8 +42,27 @@ pub(super) fn fields(kind: SymbolKind) -> &'static [&'static str] {
     use SymbolKind::*;
     match kind {
         Module | Project | Adviser | Vision | Decision => &[],
-        Premise => &["statement", "when_false", "status", "owner"],
-        Principle => &["rule", "prefers", "over", "frame", "ref"],
+        Premise => &[
+            "statement",
+            "when_false",
+            "status",
+            "priority",
+            "confidence",
+            "review_when",
+            "owner",
+        ],
+        Principle => &[
+            "rule",
+            "prefers",
+            "over",
+            "frame",
+            "ref",
+            "standalone",
+            "status",
+            "priority",
+            "confidence",
+            "review_when",
+        ],
         Outcome => &["check", "evidence"],
         Bundle => &["use", "prove"],
         Term => &["definition", "label", "avoid"],
@@ -80,7 +99,7 @@ fn nested_fields(field: &str) -> &'static [&'static str] {
 
 fn choices(kind: SymbolKind, field: &str) -> &'static [&'static str] {
     match (kind, field) {
-        (_, "status") => &["accepted", "proposed", "deprecated"],
+        (_, "status") => &["accepted", "proposed", "experimental", "deprecated"],
         (_, "frame") => &["positive", "balanced"],
         (_, "evidence") => &[
             "command_output",
@@ -245,7 +264,7 @@ impl<'a> Context<'a> {
             }
         }
         let symbols = targets(owner, field);
-        if self.values == 0 {
+        if self.values == 0 && field != "standalone" {
             return (symbols, choices(owner, field).to_vec());
         }
         let symbols = if field == "compiles_to" { &[] } else { symbols };

@@ -147,6 +147,9 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
         AnyEntityId::Vision(id) => {
             let vision = snapshot.vision(id)?;
             out.tag("status", vision.status);
+            out.maybe("priority", vision.priority);
+            out.maybe("confidence", vision.confidence);
+            out.maybe("review_when", vision.review_when.as_ref());
             out.maybe("owner", vision.owner.as_ref());
         }
         AnyEntityId::Decision(id) => {
@@ -159,6 +162,9 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
         AnyEntityId::Premise(id) => {
             let premise = snapshot.premise(id)?;
             out.tag("status", premise.status);
+            out.maybe("priority", premise.priority);
+            out.maybe("confidence", premise.confidence);
+            out.maybe("review_when", premise.review_when.as_ref());
             out.maybe("when_false", premise.when_false.as_ref());
             out.maybe("owner", premise.owner.as_ref());
             let impact = snapshot.falsification_for(id)?;
@@ -167,6 +173,10 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
         }
         AnyEntityId::Principle(id) => {
             let principle = snapshot.principle(id)?;
+            out.tag("status", principle.status);
+            out.maybe("priority", principle.priority);
+            out.maybe("confidence", principle.confidence);
+            out.maybe("review_when", principle.review_when.as_ref());
             out.tag("grounding", principle.grounding);
             out.list("from", &principle.from);
             out.maybe("prefers", principle.prefers.as_ref());
@@ -214,6 +224,7 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
             out.list("harness", &profile.harnesses);
             out.maybe("always_on_budget", profile.always_on_budget);
             out.list("include", &profile.loadouts);
+            out.list("add_ons", &profile.add_ons);
         }
         AnyEntityId::Overlay(id) => {
             let overlay = snapshot.overlay(id)?;

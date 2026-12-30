@@ -5,6 +5,7 @@ use std::{fmt, str::FromStr};
 pub enum InvalidId {
     Module,
     File,
+    Source,
     Entity(SymbolKind),
 }
 
@@ -13,6 +14,7 @@ impl fmt::Display for InvalidId {
         match self {
             Self::Module => f.write_str("invalid module ID"),
             Self::File => f.write_str("invalid file ID"),
+            Self::Source => f.write_str("invalid source ID"),
             Self::Entity(kind) => write!(f, "invalid canonical {kind} ID"),
         }
     }
@@ -62,6 +64,28 @@ macro_rules! identity {
 }
 
 identity!(ModuleId, value, validate_module(&value));
+identity!(
+    SourceId,
+    value,
+    (!value.is_empty() && value == kebab_slug(&value))
+        .then_some(())
+        .ok_or(InvalidId::Source)
+);
+
+impl SourceId {
+    pub fn canonical(symbol: &str) -> Self {
+        Self::from_symbol(symbol).expect("SourceId")
+    }
+
+    pub fn from_symbol(symbol: &str) -> Result<Self, InvalidId> {
+        Self::try_from(kebab_slug(symbol))
+    }
+
+    pub fn from_canonical(value: impl Into<String>) -> Result<Self, InvalidId> {
+        Self::try_from(value.into())
+    }
+}
+
 identity!(
     FileId,
     value,
@@ -153,6 +177,8 @@ entities! {
     Loadout(LoadoutId) => "loadout",
     Profile(ProfileId) => "profile",
     Overlay(OverlayId) => "overlay",
+    Project(ProjectId) => "project",
+    Adviser(AdviserId) => "adviser",
 }
 
 impl From<ModuleId> for AnyEntityId {

@@ -180,10 +180,9 @@ fn relative(file: &FileId, target: &str) -> Option<FileId> {
     for part in target.split('/') {
         match part {
             "" | "." => {}
-            ".." if parts.len() > 1 => {
-                parts.pop();
+            ".." => {
+                parts.pop()?;
             }
-            ".." => return None,
             name => parts.push(name),
         }
     }

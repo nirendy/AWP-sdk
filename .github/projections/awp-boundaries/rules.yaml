@@ -9,9 +9,10 @@ tables:
       - {key: awp-core, imports: []}
       - {key: awp-lang, imports: [awp-core]}
       - {key: awp-workspace, imports: [awp-core, awp-lang]}
-      - {key: awp-cli, imports: [awp-core, awp-lang, awp-workspace]}
+      - {key: awp-remote, imports: [awp-core, awp-workspace]}
+      - {key: awp-cli, imports: [awp-core, awp-lang, awp-workspace, awp-remote]}
       - {key: awp-ui, imports: [awp-core]}
-      - {key: awp-app, imports: [awp-core, awp-lang, awp-workspace, awp-cli, awp-ui]}
+      - {key: awp-app, imports: [awp-core, awp-lang, awp-workspace, awp-remote, awp-cli, awp-ui]}
 rules:
   - id: respect-crate-boundaries
     description: Use the shared domain types and respect each crate's permitted imports.

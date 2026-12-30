@@ -1,4 +1,5 @@
 mod fixture;
+mod remote;
 
 use crate::lineage_layout::Lineage;
 use crate::*;
@@ -23,7 +24,15 @@ impl Stage {
         }
     }
 
-    fn frame<R>(&mut self, events: Vec<Event>, mut show: impl FnMut(&mut Ui, &Theme) -> R) -> R {
+    fn frame<R>(&mut self, events: Vec<Event>, show: impl FnMut(&mut Ui, &Theme) -> R) -> R {
+        self.painted(events, show).0
+    }
+
+    fn painted<R>(
+        &mut self,
+        events: Vec<Event>,
+        mut show: impl FnMut(&mut Ui, &Theme) -> R,
+    ) -> (R, Vec<(String, Pos2)>) {
         self.time += 0.05;
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0))),
@@ -33,10 +42,13 @@ impl Stage {
         };
         let theme = self.theme;
         let mut result = None;
-        self.ctx
-            .run_ui(input, |ui| result = Some(show(ui, &theme)))
-            .drop_without_applying_deltas();
-        result.expect("frame")
+        let output = self.ctx.run_ui(input, |ui| result = Some(show(ui, &theme)));
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut texts);
+        }
+        output.drop_without_applying_deltas();
+        (result.expect("frame"), texts)
     }
 
     fn click<R>(
@@ -59,6 +71,17 @@ impl Stage {
             }
         }
         last
+    }
+}
+
+fn collect(shape: &egui::Shape, texts: &mut Vec<(String, Pos2)>) {
+    match shape {
+        egui::Shape::Text(text) => {
+            let center = text.pos + text.galley.size() * 0.5;
+            texts.push((text.galley.text().to_owned(), center));
+        }
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, texts)),
+        _ => {}
     }
 }
 

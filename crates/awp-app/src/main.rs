@@ -1,9 +1,12 @@
 use std::path::PathBuf;
 
 mod app;
+mod loading;
+mod scope;
 mod session;
 mod settings;
 mod state;
+mod task;
 mod views;
 
 #[cfg(test)]
@@ -53,7 +56,7 @@ fn initial_root(argument: Option<&String>, recent: Option<PathBuf>) -> PathBuf {
             [Some(starter), recent]
                 .into_iter()
                 .flatten()
-                .find(|path| path.is_dir())
+                .find(|path| loading::is_workspace(path))
         })
         .unwrap_or_else(|| PathBuf::from("."))
 }

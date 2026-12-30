@@ -1,11 +1,24 @@
+use crate::{
+    input::{Input, sync_manifest},
+    scope::{ScopeFilter, Selection},
+};
 use anyhow::{Result, bail};
 use awp_core::*;
+use awp_remote::load_manifest;
 use awp_workspace::*;
 use serde_json::json;
 use std::{io::Write, path::Path};
 
-pub(crate) fn check(options: &LoadOptions, json: bool, out: &mut impl Write) -> Result<()> {
-    let snapshot = load_workspace(options)?;
+pub(crate) fn check(
+    input: Input,
+    scope: &ScopeFilter,
+    json: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let mut snapshot = input.load()?;
+    if let Some(selection) = scope.select(&snapshot)? {
+        narrow(&mut snapshot, &selection);
+    }
     if json {
         let diagnostics: Vec<_> = snapshot
             .diagnostics
@@ -39,16 +52,99 @@ pub(crate) fn check(options: &LoadOptions, json: bool, out: &mut impl Write) -> 
     }
 }
 
-pub(crate) fn compile(options: &LoadOptions, dir: &Path, out: &mut impl Write) -> Result<()> {
-    let snapshot = compilable(options, out)?;
+fn narrow(snapshot: &mut WorkspaceSnapshot, selection: &Selection) {
+    snapshot
+        .diagnostics
+        .retain(|item| selection.files.contains(&item.span.file));
+    let count = |severity| {
+        let diagnostics = snapshot.diagnostics.iter();
+        diagnostics.filter(|item| item.severity == severity).count()
+    };
+    let mut stats = WorkspaceStats {
+        file_count: selection.files.len(),
+        error_count: count(DiagnosticSeverity::Error),
+        warning_count: count(DiagnosticSeverity::Warning),
+        ..WorkspaceStats::default()
+    };
+    for skill in &snapshot.compiled_skills {
+        if skill.loadout_id.is_none() && selection.skills.contains(&skill.skill_id) {
+            stats.total_trigger_tokens += skill.budget.trigger_tokens;
+            stats.total_body_tokens += skill.budget.body_tokens;
+        }
+    }
+    snapshot.stats = stats;
+}
+
+pub(crate) fn sync(manifest: &Path, json: bool, out: &mut impl Write) -> Result<()> {
+    let snapshot = load_federated(&sync_manifest(&load_manifest(manifest)?)?)?;
+    let shared = |scope: &Scope| *scope == Scope::Global;
+    let symbols = snapshot
+        .symbols
+        .iter()
+        .filter(|item| item.kind != SymbolKind::Module && shared(&item.scope));
+    let documents = snapshot.documents.iter().filter(|item| shared(&item.scope));
+    let counts = [
+        ("global_items", symbols.count() + documents.count()),
+        ("projects", snapshot.projects.len()),
+        ("advisers", snapshot.advisers.len()),
+        ("loadouts", snapshot.loadouts.len()),
+        ("skills", snapshot.skills.len()),
+        ("documents", snapshot.documents.len()),
+        ("diagnostics", snapshot.diagnostics.len()),
+    ];
+    if json {
+        let counts: serde_json::Map<_, _> = counts
+            .iter()
+            .map(|(name, count)| ((*name).to_owned(), json!(count)))
+            .collect();
+        print_json(
+            out,
+            &json!({"sources": snapshot.remote_sources, "counts": counts}),
+        )?;
+    } else {
+        for source in &snapshot.remote_sources {
+            let (state, detail) = match &source.state {
+                SyncState::Idle => ("idle", ""),
+                SyncState::Syncing => ("syncing", ""),
+                SyncState::Connected => ("connected", ""),
+                SyncState::Offline { detail } => ("offline", detail.as_str()),
+            };
+            let revision = source.revision.as_deref().unwrap_or("-");
+            writeln!(
+                out,
+                "{state:<9}  {}  revision {revision}  {} files",
+                source.id, source.file_count
+            )?;
+            if !detail.is_empty() {
+                writeln!(out, "  {detail}")?;
+            }
+        }
+        for (name, count) in counts {
+            writeln!(out, "{}: {count}", name.replace('_', " "))?;
+        }
+    }
+    let offline: Vec<_> = snapshot
+        .remote_sources
+        .iter()
+        .filter(|source| matches!(source.state, SyncState::Offline { .. }))
+        .map(|source| source.id.as_str())
+        .collect();
+    if !offline.is_empty() {
+        bail!("Offline sources: {}", offline.join(", "));
+    }
+    Ok(())
+}
+
+pub(crate) fn compile(input: Input, dir: &Path, out: &mut impl Write) -> Result<()> {
+    let snapshot = compilable(input, out)?;
     for path in compile_to_dir(&snapshot, dir)?.written {
         writeln!(out, "{}", path.display())?;
     }
     Ok(())
 }
 
-pub(crate) fn drift(options: &LoadOptions, dir: &Path, out: &mut impl Write) -> Result<()> {
-    let report = check_drift(&compilable(options, out)?, dir)?;
+pub(crate) fn drift(input: Input, dir: &Path, out: &mut impl Write) -> Result<()> {
+    let report = check_drift(&compilable(input, out)?, dir)?;
     for entry in &report.entries {
         let state = match entry.state {
             DriftState::Missing => "missing",
@@ -64,18 +160,13 @@ pub(crate) fn drift(options: &LoadOptions, dir: &Path, out: &mut impl Write) -> 
     Ok(())
 }
 
-pub(crate) fn graph(options: &LoadOptions, out: &mut impl Write) -> Result<()> {
-    let snapshot = load_workspace(options)?;
+pub(crate) fn graph(input: Input, out: &mut impl Write) -> Result<()> {
+    let snapshot = input.load()?;
     print_json(out, &awp_lang::compile_graph_json(&snapshot))
 }
 
-pub(crate) fn what_if(
-    options: &LoadOptions,
-    query: &str,
-    json: bool,
-    out: &mut impl Write,
-) -> Result<()> {
-    let snapshot = load_workspace(options)?;
+pub(crate) fn what_if(input: Input, query: &str, json: bool, out: &mut impl Write) -> Result<()> {
+    let snapshot = input.load()?;
     let info = single(&snapshot, query, Some(SymbolKind::Premise))?;
     let AnyEntityId::Premise(id) = &info.id else {
         bail!("{query} is a {}. Expected a premise.", info.kind);
@@ -98,8 +189,22 @@ pub(crate) fn what_if(
     Ok(())
 }
 
-pub(crate) fn measure(options: &LoadOptions, json: bool, out: &mut impl Write) -> Result<()> {
-    let report = awp_workspace::measure(&load_workspace(options)?);
+pub(crate) fn measure(
+    input: Input,
+    scope: &ScopeFilter,
+    json: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let snapshot = input.load()?;
+    let mut report = awp_workspace::measure(&snapshot);
+    if let Some(selection) = scope.select(&snapshot)? {
+        report
+            .skills
+            .retain(|item| selection.skills.contains(&item.skill_id));
+        report
+            .profiles
+            .retain(|item| selection.profiles.contains(&item.profile_id));
+    }
     if json {
         return print_json(out, &json!(report));
     }
@@ -128,13 +233,8 @@ pub(crate) fn measure(options: &LoadOptions, json: bool, out: &mut impl Write) -
     Ok(())
 }
 
-pub(crate) fn refs(
-    options: &LoadOptions,
-    query: &str,
-    json: bool,
-    out: &mut impl Write,
-) -> Result<()> {
-    let snapshot = load_workspace(options)?;
+pub(crate) fn refs(input: Input, query: &str, json: bool, out: &mut impl Write) -> Result<()> {
+    let snapshot = input.load()?;
     let info = single(&snapshot, query, None)?;
     let references = find_references(&snapshot, &info.id, false);
     if json {
@@ -151,13 +251,13 @@ pub(crate) fn refs(
 }
 
 pub(crate) fn rename(
-    options: &LoadOptions,
+    input: Input,
     query: &str,
     name: &str,
     apply: bool,
     out: &mut impl Write,
 ) -> Result<()> {
-    let snapshot = load_workspace(options)?;
+    let snapshot = input.load()?;
     let info = single(&snapshot, query, None)?;
     let edits = plan_rename(&snapshot, &info.id, name)?;
     for edit in &edits {
@@ -185,8 +285,8 @@ pub(crate) fn rename(
     Ok(())
 }
 
-fn compilable(options: &LoadOptions, out: &mut impl Write) -> Result<WorkspaceSnapshot> {
-    let snapshot = load_workspace(options)?;
+fn compilable(input: Input, out: &mut impl Write) -> Result<WorkspaceSnapshot> {
+    let snapshot = input.load()?;
     if snapshot.stats.error_count > 0 {
         print_diagnostics(&snapshot, out)?;
     }

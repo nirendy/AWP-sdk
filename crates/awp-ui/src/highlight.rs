@@ -3,6 +3,8 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId};
 use std::ops::Range;
 
+mod markup;
+
 const FONT_SIZE: f32 = 13.0;
 
 const DECLARATIONS: [&str; 12] = [
@@ -106,7 +108,35 @@ enum Token {
     Number,
     Arrow,
     Punctuation,
+    Comment,
     Plain,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HighlightKind {
+    #[default]
+    Awp,
+    Yaml,
+    Markdown,
+}
+
+impl HighlightKind {
+    fn tokenize(self, source: &str) -> markup::Tokens {
+        match self {
+            Self::Awp => tokenize(source),
+            Self::Yaml => markup::yaml(source),
+            Self::Markdown => markup::markdown(source),
+        }
+    }
+}
+
+pub fn highlight_kind_for_path(path: &str) -> HighlightKind {
+    let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    match extension.to_ascii_lowercase().as_str() {
+        "yaml" | "yml" | "json" => HighlightKind::Yaml,
+        "md" | "markdown" => HighlightKind::Markdown,
+        _ => HighlightKind::Awp,
+    }
 }
 
 impl Token {
@@ -118,7 +148,7 @@ impl Token {
             Token::Text => palette.string,
             Token::Number => palette.number,
             Token::Arrow => palette.arrow,
-            Token::Punctuation => palette.punctuation,
+            Token::Punctuation | Token::Comment => palette.punctuation,
             Token::Plain => palette.plain,
         }
     }
@@ -204,11 +234,11 @@ fn tokenize(source: &str) -> Vec<(Range<usize>, Token)> {
     tokens
 }
 
-pub(crate) fn highlighted(source: &str, theme: &Theme) -> LayoutJob {
+pub(crate) fn highlighted(source: &str, kind: HighlightKind, theme: &Theme) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
     job.keep_trailing_whitespace = true;
-    for (range, token) in tokenize(source) {
+    for (range, token) in kind.tokenize(source) {
         let format = TextFormat::simple(FontId::monospace(FONT_SIZE), token.color(&theme.syntax));
         job.append(&source[range], 0.0, format);
     }
@@ -250,9 +280,136 @@ mod tests {
             }
             assert_eq!(end, source.len(), "{source:?}");
             assert_eq!(
-                highlighted(source, &crate::theme_for(Default::default())).text,
+                highlighted(
+                    source,
+                    HighlightKind::Awp,
+                    &crate::theme_for(Default::default())
+                )
+                .text,
                 source
             );
+        }
+    }
+
+    #[test]
+    fn yaml_and_markdown_cover_every_byte_even_in_broken_drafts() {
+        let whole = [
+            "---", "a: \"é", "b: |", "  ☃", "- 'x'", "{[", "```", "# é", "**", "[l](", "<!--", "&",
+            "\"\\", "---", "",
+        ]
+        .join("\r\n");
+        for kind in [HighlightKind::Yaml, HighlightKind::Markdown] {
+            for (start, _) in whole.char_indices() {
+                for end in (start..=whole.len()).filter(|&end| whole.is_char_boundary(end)) {
+                    let source = &whole[start..end];
+                    let mut covered = 0;
+                    for (range, _) in kind.tokenize(source) {
+                        assert_eq!(range.start, covered, "{kind:?} {source:?}");
+                        assert!(
+                            source
+                                .get(range.clone())
+                                .is_some_and(|text| !text.is_empty())
+                        );
+                        covered = range.end;
+                    }
+                    assert_eq!(covered, source.len(), "{kind:?} {source:?}");
+                }
+            }
+        }
+    }
+
+    fn marked(kind: HighlightKind, source: &str) -> Vec<(&str, Token)> {
+        kind.tokenize(source)
+            .into_iter()
+            .map(|(range, token)| (source[range].trim(), token))
+            .filter(|(text, _)| !text.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn yaml_separates_keys_links_text_and_comments() {
+        use Token::*;
+        let source = [
+            "imports:·{·core:·../a.yaml·}",
+            "-·premise:1:",
+            "····text:·|",
+            "······Notes:·fade.·#·kept",
+            "····from:·[core#premise:2,·2]",
+            "····on:·true·#·why",
+            "\"key\":·\"a:·b\"",
+        ]
+        .join("\n")
+        .replace('·', " ");
+        let marked = marked(HighlightKind::Yaml, &source);
+        let marked: Vec<_> = marked
+            .into_iter()
+            .filter(|(_, token)| *token != Punctuation)
+            .map(|(text, token)| (text.replace(' ', "·"), token))
+            .collect();
+        let expected = [
+            ("imports", Keyword),
+            ("core", Keyword),
+            ("../a.yaml", Symbol),
+            ("premise:1", Symbol),
+            ("text", Keyword),
+            ("Notes:·fade.·#·kept", Text),
+            ("from", Keyword),
+            ("core#premise:2", Symbol),
+            ("2", Number),
+            ("on", Keyword),
+            ("true", Kind),
+            ("#·why", Comment),
+            ("\"key\"", Keyword),
+            ("\"a:·b\"", Text),
+        ];
+        assert_eq!(
+            marked,
+            expected.map(|(text, token)| (text.to_owned(), token))
+        );
+    }
+
+    #[test]
+    fn markdown_separates_front_matter_headings_code_and_links() {
+        use Token::*;
+        let source = [
+            "---",
+            "name:·plan",
+            "---",
+            "#·Plan",
+            "-·see·**all**·`x`·[a](b.md)",
+            "```",
+            "#·code",
+            "```",
+        ]
+        .join("\n")
+        .replace('·', " ");
+        let marked: Vec<_> = marked(HighlightKind::Markdown, &source)
+            .into_iter()
+            .filter(|(_, token)| *token != Punctuation)
+            .map(|(text, token)| (text.replace(' ', "·"), token))
+            .collect();
+        let expected = [
+            ("name", Keyword),
+            ("plan", Plain),
+            ("#·Plan", Keyword),
+            ("see", Plain),
+            ("**all**", Kind),
+            ("`x`", Text),
+            ("[a]", Symbol),
+            ("(b.md)", Arrow),
+            ("```\n#·code\n```", Text),
+        ];
+        assert_eq!(
+            marked,
+            expected.map(|(text, token)| (text.to_owned(), token))
+        );
+        for (path, kind) in [
+            ("a/tenets.yaml", HighlightKind::Yaml),
+            ("a/workflow.json", HighlightKind::Yaml),
+            ("a/SKILL.md", HighlightKind::Markdown),
+            ("a/rules.awp", HighlightKind::Awp),
+        ] {
+            assert_eq!(highlight_kind_for_path(path), kind);
         }
     }
 

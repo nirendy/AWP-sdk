@@ -53,7 +53,7 @@ impl<'a> Record<'a> {
     }
 }
 
-pub(super) fn strings(value: &Value) -> Vec<&str> {
+pub(crate) fn strings(value: &Value) -> Vec<&str> {
     match value {
         Value::Sequence(items) => items.iter().filter_map(Value::as_str).collect(),
         other => other.as_str().into_iter().collect(),

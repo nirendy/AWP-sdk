@@ -20,7 +20,11 @@ pub fn analyze(
     {
         let (file, items) = parse_file(source);
         seed.diagnostics.extend(file.diagnostics);
-        declarations.extend(items.into_iter().filter(|item| resolver.declare(item)));
+        declarations.extend(
+            items
+                .into_iter()
+                .filter(|item| resolver.declare(item, &source.scope)),
+        );
     }
     check::imports(&mut seed, &resolver.symbols);
     declarations.sort_by(|a, b| a.id.cmp(&b.id));

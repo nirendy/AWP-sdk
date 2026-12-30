@@ -16,6 +16,14 @@ pub struct WorkspaceSnapshot {
     pub loadouts: Vec<Loadout>,
     pub profiles: Vec<Profile>,
     pub overlays: Vec<Overlay>,
+    #[serde(default)]
+    pub projects: Vec<Project>,
+    #[serde(default)]
+    pub advisers: Vec<Adviser>,
+    #[serde(default)]
+    pub documents: Vec<RuleDocument>,
+    #[serde(default)]
+    pub remote_sources: Vec<RemoteSourceStatus>,
     pub diagnostics: Vec<Diagnostic>,
     pub compiled_skills: Vec<CompiledSkill>,
     pub falsifications: Vec<FalsificationReport>,
@@ -45,7 +53,14 @@ impl WorkspaceSnapshot {
     lookup!(loadout, loadouts, LoadoutId, Loadout);
     lookup!(profile, profiles, ProfileId, Profile);
     lookup!(overlay, overlays, OverlayId, Overlay);
+    lookup!(project, projects, ProjectId, Project);
+    lookup!(adviser, advisers, AdviserId, Adviser);
+    lookup!(document, documents, FileId, RuleDocument);
     lookup!(symbol, symbols, AnyEntityId, SymbolInfo);
+
+    pub fn symbols_in_scope(&self, scope: &Scope) -> impl Iterator<Item = &SymbolInfo> {
+        self.symbols.iter().filter(move |info| &info.scope == scope)
+    }
 
     pub fn file_path(&self, id: &FileId) -> Option<&str> {
         self.file(id).map(|file| file.path.as_str())

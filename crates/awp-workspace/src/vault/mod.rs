@@ -3,10 +3,14 @@ mod locate;
 mod modules;
 mod record;
 
-use crate::{load::is_imported, position::span};
+use crate::{
+    ingest::{holds_records, yaml},
+    position::span,
+};
 use awp_core::*;
 use citations::{Citations, Cited};
 use record::Record;
+pub(crate) use record::strings;
 use serde_yaml_ng::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -28,19 +32,6 @@ pub(crate) fn is_record(relative: &Path) -> bool {
             })
     };
     ["tenets", "glossary", "guards"].into_iter().any(named)
-}
-
-pub(crate) fn soften_ungrounded(snapshot: &mut WorkspaceSnapshot) {
-    for diagnostic in &mut snapshot.diagnostics {
-        if diagnostic.severity == DiagnosticSeverity::Error
-            && matches!(diagnostic.code, DiagnosticCode::UngroundedPrinciple { .. })
-            && is_imported(&diagnostic.span.file)
-        {
-            diagnostic.severity = DiagnosticSeverity::Warning;
-            snapshot.stats.error_count -= 1;
-            snapshot.stats.warning_count += 1;
-        }
-    }
 }
 
 struct Document<'a> {
@@ -74,21 +65,23 @@ impl Document<'_> {
 }
 
 pub(crate) fn import(seed: &mut WorkspaceSnapshot) {
+    let documented: BTreeSet<_> = seed.documents.iter().map(|item| &item.id).collect();
     let sources: Vec<_> = seed
         .files
         .iter()
-        .filter(|source| is_imported(&source.id))
+        .filter(|source| !documented.contains(&source.id) && holds_records(source))
         .collect();
-    let mut modules = modules::names(sources.iter().map(|source| &source.id));
+    let mut modules = modules::names(&sources);
     let mut documents = Vec::new();
     for source in sources {
-        match serde_yaml_ng::from_str(&source.content) {
-            Ok(root) => documents.extend(modules.remove(&source.id).map(|module| Document {
+        if let Some(root) = yaml(source, &mut seed.diagnostics)
+            && let Some(module) = modules.remove(&source.id)
+        {
+            documents.push(Document {
                 source,
                 module,
                 root,
-            })),
-            Err(error) => seed.diagnostics.push(unreadable(source, &error)),
+            });
         }
     }
     let citations = Citations::new(&documents);
@@ -104,25 +97,6 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot) {
     seed.guards.extend(out.guards);
     seed.references.extend(out.references);
     seed.diagnostics.extend(out.diagnostics);
-}
-
-fn unreadable(source: &SourceFile, error: &serde_yaml_ng::Error) -> Diagnostic {
-    let at = error
-        .location()
-        .map_or(0, |location| location.index())
-        .min(source.content.len());
-    let start = (0..=at)
-        .rev()
-        .find(|&offset| source.content.is_char_boundary(offset))
-        .unwrap_or_default();
-    Diagnostic {
-        code: DiagnosticCode::SyntaxError {
-            detail: error.to_string(),
-        },
-        severity: DiagnosticSeverity::Error,
-        span: span(source, start..start),
-        quick_fix: None,
-    }
 }
 
 #[derive(Default)]
@@ -300,7 +274,7 @@ impl Import {
             .value
             .get("tenets")
             .and_then(|tenets| tenets.get(relation))
-            .map(record::strings)
+            .map(strings)
             .unwrap_or_default();
         let mut principles = Vec::new();
         for citation in cited {

@@ -1,8 +1,11 @@
-use awp_core::{FileId, ModuleId, kebab_slug};
+use awp_core::{FileId, ModuleId, Scope, SourceFile, kebab_slug};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn names<'a>(files: impl Iterator<Item = &'a FileId>) -> BTreeMap<FileId, ModuleId> {
-    let paths: BTreeMap<_, _> = files.map(|file| (file.clone(), segments(file))).collect();
+pub(super) fn names(files: &[&SourceFile]) -> BTreeMap<FileId, ModuleId> {
+    let paths: BTreeMap<_, _> = files
+        .iter()
+        .map(|file| (file.id.clone(), segments(file)))
+        .collect();
     let distinct: BTreeSet<_> = paths.values().cloned().collect();
     paths
         .into_iter()
@@ -16,8 +19,9 @@ pub(super) fn names<'a>(files: impl Iterator<Item = &'a FileId>) -> BTreeMap<Fil
         .collect()
 }
 
-fn segments(file: &FileId) -> Vec<String> {
-    let mut parts: Vec<&str> = file.as_str().split('/').skip(1).collect();
+fn segments(file: &SourceFile) -> Vec<String> {
+    let fixed_prefix = usize::from(file.scope == Scope::Workspace);
+    let mut parts: Vec<&str> = file.id.as_str().split('/').skip(fixed_prefix).collect();
     let stem = parts
         .pop()
         .and_then(|name| name.rsplit_once('.'))
@@ -27,6 +31,8 @@ fn segments(file: &FileId) -> Vec<String> {
         if stem != directory {
             parts.push(stem);
         }
+    } else if !matches!(stem, "tenets" | "glossary" | "guards") {
+        parts.push(stem);
     }
     let segments: Vec<_> = parts
         .into_iter()

@@ -1,6 +1,6 @@
 use crate::{
     confined::{Slot, ensure_writable, inspect, write_atomic},
-    load::{digest, posix, read_companion},
+    load::{digest, is_compiled, posix, read_companion},
     safe_path::{GRAPH, MANIFEST, SKILL, SafeRelPath},
 };
 use anyhow::{Context, Result, bail};
@@ -154,7 +154,11 @@ fn artifacts(snapshot: &WorkspaceSnapshot) -> Result<Artifacts> {
         bail!("Fix the workspace errors before you compile. Errors found: {errors}");
     }
     let mut artifacts = Artifacts::new();
-    for skill in &snapshot.compiled_skills {
+    for skill in snapshot
+        .compiled_skills
+        .iter()
+        .filter(|skill| is_compiled(snapshot, skill))
+    {
         let markdown = SafeRelPath::parse(&skill.relative_path)?;
         for attachment in &skill.attachments {
             let companion = SafeRelPath::companion(&attachment.path)?;
@@ -201,15 +205,11 @@ fn verified_companion(
     attachment: &Attachment,
     path: &SafeRelPath,
 ) -> Result<Vec<u8>> {
-    let root = snapshot
-        .root_path
-        .as_deref()
-        .context("This workspace has no folder")?;
     let owner = &attachment.span.file;
     let source = snapshot
         .file(owner)
         .with_context(|| format!("{owner} is not in this workspace"))?;
-    let content = read_companion(&fs::canonicalize(root)?, source, path)
+    let content = read_companion(snapshot.root_path.as_deref(), source, path)
         .with_context(|| format!("Cannot read {} for {owner}", attachment.path))?;
     if attachment.sha256.as_deref() != Some(digest(&content).as_str()) {
         bail!(

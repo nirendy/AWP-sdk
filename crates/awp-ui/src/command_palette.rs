@@ -2,7 +2,7 @@ use crate::icons::{IconKind, paint_icon};
 use crate::theme::{Theme, cr, with_alpha};
 use crate::widgets::{elided, empty_state, meta, paint_left};
 use crate::{labels, tr};
-use awp_core::{AnyEntityId, WorkspaceSnapshot};
+use awp_core::{AnyEntityId, FileId, WorkspaceSnapshot};
 use egui::{
     Align, Align2, CursorIcon, FontId, Id, Key, Margin, Modifiers, Pos2, Rect, Response, Role,
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo,
@@ -61,6 +61,24 @@ pub fn symbol_entries(snapshot: &WorkspaceSnapshot) -> Vec<PaletteEntry<AnyEntit
             .collect::<Vec<_>>()
             .join(" · "),
             icon: IconKind::for_symbol(symbol.kind),
+        })
+        .collect()
+}
+
+pub fn document_entries(snapshot: &WorkspaceSnapshot) -> Vec<PaletteEntry<FileId>> {
+    snapshot
+        .documents
+        .iter()
+        .map(|document| PaletteEntry {
+            value: document.id.clone(),
+            title: document.title.clone(),
+            detail: [
+                labels::document_kind(document.kind),
+                &labels::scope(&document.scope, Some(snapshot)),
+                document.id.as_str(),
+            ]
+            .join(" · "),
+            icon: IconKind::Document,
         })
         .collect()
 }

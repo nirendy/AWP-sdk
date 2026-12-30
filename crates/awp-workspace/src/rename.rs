@@ -1,4 +1,4 @@
-use crate::{edit::apply_edits, load::is_imported, navigate::find_references};
+use crate::{edit::apply_edits, load::is_imported, lock::is_editable, navigate::find_references};
 use anyhow::{Context, Result, bail};
 use awp_core::*;
 use std::mem::{Discriminant, discriminant};
@@ -39,7 +39,17 @@ pub fn plan_rename(
             awp_lang::diagnostic_message(&blocker.code)
         );
     }
-    let edits: Vec<_> = find_references(snapshot, id, true)
+    let spans = find_references(snapshot, id, true);
+    if let Some(locked) = spans.iter().find(|span| {
+        let source = snapshot.file(&span.file);
+        source.is_some_and(|source| !is_editable(source))
+    }) {
+        bail!(
+            "{} is read-only here. Rename {id} at its source.",
+            locked.file
+        );
+    }
+    let edits: Vec<_> = spans
         .into_iter()
         .map(|span| RenameEdit {
             file: span.file.clone(),

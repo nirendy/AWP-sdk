@@ -3,7 +3,7 @@ use super::*;
 fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'static str]) {
     use SymbolKind::*;
     match kind {
-        Module => unreachable!(),
+        Module | Project | Adviser => unreachable!(),
         Premise => (&["statement"], &["when_false", "status", "owner"]),
         Principle => (&["rule"], &["prefers", "over", "frame", "ref"]),
         Outcome => (&["check", "evidence"], &[]),

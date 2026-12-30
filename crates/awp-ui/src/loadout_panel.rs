@@ -1,5 +1,6 @@
 use crate::icons::{IconKind, paint_icon};
 use crate::lineage_canvas::{impact_badges, impact_color};
+use crate::scope_cards::composition_card;
 use crate::theme::{Theme, cr, lerp_color, with_alpha};
 use crate::widgets::{
     NavItem, badge, card, elided, empty_state, meta, paint_left, pill_button, section_header,
@@ -53,6 +54,9 @@ pub fn loadout_panel(
     }
     let costs = skill_costs(snapshot, &loadouts);
     let mut event = cost_card(ui, &costs, budget, theme);
+    for loadout in &loadouts {
+        event = composition_card(ui, loadout, snapshot, theme).or(event);
+    }
     let report = falsified.and_then(|id| snapshot.falsification_for(id));
     let mut used = HashSet::new();
     for loadout in &loadouts {

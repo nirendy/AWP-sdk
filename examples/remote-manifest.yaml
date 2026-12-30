@@ -1,0 +1,34 @@
+version: 1
+name: Example workspace
+cache_dir: ~/.cache/awp-studio/example
+sources:
+  - kind: local
+    id: starter
+    label: Starter
+    path: starter
+    layout:
+      awp_roots: ["."]
+  - kind: silverbullet
+    id: docs
+    label: Docs
+    space: Docs
+    commit_prefix: docs/
+    layout:
+      global_tenets_dirs: [global]
+      global_workflows_dirs: [global/workflows]
+      standing_dirs: [standing]
+      rubric_paths: [global/rubric.yaml]
+      projects_dir: projects
+      advisers_dir: advisers
+    read_only: ["standing/archive/**"]
+  - kind: git_repo
+    id: catalog
+    label: Shared catalog
+    repo_url: https://example.invalid/org/catalog.git
+    branch: main
+    pr_tool: forgejo
+    layout:
+      marketplace_root: "."
+      workflow_names_dir: workflows
+      awp_roots: [definitions]
+    read_only: ["vendor/**"]

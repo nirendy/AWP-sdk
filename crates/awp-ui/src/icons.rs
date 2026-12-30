@@ -43,6 +43,8 @@ pub enum IconKind {
     Fix,
     Refs,
     WhatIf,
+    Globe,
+    Lock,
 }
 
 impl IconKind {
@@ -60,6 +62,8 @@ impl IconKind {
             SymbolKind::Loadout => Self::Loadout,
             SymbolKind::Profile => Self::Profile,
             SymbolKind::Overlay => Self::Overlay,
+            SymbolKind::Project => Self::Folder,
+            SymbolKind::Adviser => Self::Profile,
         }
     }
 }
@@ -336,6 +340,19 @@ pub fn paint_icon(
             pen.arc((0.0, -0.42), 0.45, PI, TAU + 0.9);
             pen.line(&[(0.28, -0.07), (0.0, 0.18), (0.0, 0.42)]);
             pen.dot((0.0, 0.82), 0.12);
+        }
+        IconKind::Globe => {
+            pen.circle((0.0, 0.0), 0.92);
+            pen.line(&[(-0.92, 0.0), (0.92, 0.0)]);
+            pen.arc((0.75, 0.0), 1.18, PI * 0.72, PI * 1.28);
+            pen.arc((-0.75, 0.0), 1.18, PI * -0.28, PI * 0.28);
+        }
+        IconKind::Lock => {
+            pen.block((-0.72, -0.1), (0.72, 0.92), 0.16);
+            pen.line(&[(-0.42, -0.1), (-0.42, -0.5)]);
+            pen.line(&[(0.42, -0.1), (0.42, -0.5)]);
+            pen.arc((0.0, -0.5), 0.42, PI, TAU);
+            pen.dot((0.0, 0.4), 0.14);
         }
     }
 }

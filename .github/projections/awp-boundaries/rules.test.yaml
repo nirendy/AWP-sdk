@@ -25,3 +25,33 @@ cases:
         - {id: model, kind: depends-on, from: lang, to: core}
     expect:
       respect-crate-boundaries: {outcome: pass}
+  - name: the CLI and app can use remote sources through the workspace and shared types
+    extraction:
+      protocolVersion: 0
+      schema: architecture/v0
+      entities:
+        - {id: core, kind: crate, label: awp-core, data: {name: awp-core}}
+        - {id: workspace, kind: crate, label: awp-workspace, data: {name: awp-workspace}}
+        - {id: remote, kind: crate, label: awp-remote, data: {name: awp-remote}}
+        - {id: cli, kind: crate, label: awp-cli, data: {name: awp-cli}}
+        - {id: app, kind: crate, label: awp-app, data: {name: awp-app}}
+      relationships:
+        - {id: cli-sync, kind: depends-on, from: cli, to: remote}
+        - {id: app-sync, kind: depends-on, from: app, to: remote}
+        - {id: model, kind: depends-on, from: remote, to: core}
+        - {id: load, kind: depends-on, from: remote, to: workspace}
+    expect:
+      respect-crate-boundaries: {outcome: pass}
+  - name: workspace must not depend on remote transports
+    extraction:
+      protocolVersion: 0
+      schema: architecture/v0
+      entities:
+        - {id: workspace, kind: crate, label: awp-workspace, data: {name: awp-workspace}}
+        - {id: remote, kind: crate, label: awp-remote, data: {name: awp-remote}}
+      relationships:
+        - {id: sync, kind: depends-on, from: workspace, to: remote}
+    expect:
+      respect-crate-boundaries:
+        outcome: violation
+        violations: [{from: workspace, to: remote}]

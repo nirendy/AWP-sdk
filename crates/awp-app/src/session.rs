@@ -1,20 +1,32 @@
+use crate::{loading::Loaded, scope::ScopeFilter};
 use awp_core::{
-    AnyEntityId, Diagnostic, DiagnosticCode, FileId, LoadoutId, PremiseId, QuickFix, SourceFile,
-    Span, SymbolInfo, Term, WorkspaceSnapshot,
+    AnyEntityId, Diagnostic, DiagnosticCode, FileId, LoadoutId, PremiseId, QuickFix, RemoteKind,
+    RemoteSourceStatus, RuleDocument, Scope, SourceFile, Span, SymbolInfo, SyncState, Term,
+    WorkspaceSnapshot,
 };
-use awp_ui::LineageState;
+use awp_remote::WorkspaceManifest;
+use awp_ui::{LineageState, tr_remote};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
+
+mod live;
+mod proposal;
+mod refresh;
+
+use live::Live;
+pub use proposal::PendingProposal;
+pub use refresh::Refreshed;
 
 const OUTPUT_DIRECTORY: &str = "dist";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SaveProblem {
-    Conflict(Vec<FileId>),
-    Failed(String),
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SaveReport {
+    pub saved: Vec<FileId>,
+    pub conflicts: Vec<FileId>,
+    pub failure: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,16 +49,33 @@ pub struct Session {
     pub scroll_to_line: Option<usize>,
     pub follow_selection: bool,
     pub compiled_loadout: Option<LoadoutId>,
+    location: PathBuf,
+    manifest: Option<WorkspaceManifest>,
     session_id: u64,
     selected: Option<AnyEntityId>,
+    document: Option<FileId>,
     active_file: Option<FileId>,
     saved: BTreeMap<FileId, String>,
     dirty: BTreeSet<FileId>,
+    diverged: BTreeSet<FileId>,
+    detached: BTreeSet<FileId>,
+    upstream: BTreeMap<FileId, String>,
+    proposals: Vec<PendingProposal>,
+    live: Live,
+    replaced: BTreeMap<FileId, usize>,
+    lineage_view: Option<(ScopeFilter, WorkspaceSnapshot)>,
 }
 
 impl Session {
-    fn new(snapshot: WorkspaceSnapshot) -> Self {
+    fn new(loaded: Loaded) -> Self {
+        let Loaded {
+            location,
+            manifest,
+            snapshot,
+        } = loaded;
         Self {
+            location,
+            manifest,
             falsified: None,
             lineage: LineageState::default(),
             scroll_to_line: None,
@@ -54,6 +83,7 @@ impl Session {
             compiled_loadout: None,
             session_id: 0,
             selected: None,
+            document: None,
             active_file: snapshot.files.first().map(|file| file.id.clone()),
             saved: snapshot
                 .files
@@ -61,18 +91,26 @@ impl Session {
                 .map(|file| (file.id.clone(), file.content.clone()))
                 .collect(),
             dirty: BTreeSet::new(),
+            diverged: BTreeSet::new(),
+            detached: BTreeSet::new(),
+            upstream: BTreeMap::new(),
+            proposals: Vec::new(),
+            live: Live::default(),
+            replaced: BTreeMap::new(),
+            lineage_view: None,
             snapshot,
         }
     }
 
-    pub fn resuming(snapshot: WorkspaceSnapshot, previous: Option<Self>) -> Self {
-        let mut session = Self::new(snapshot);
+    pub fn resuming(loaded: Loaded, previous: Option<Self>) -> Self {
+        let mut session = Self::new(loaded);
         session.session_id = previous.as_ref().map_or(0, |old| old.session_id + 1);
-        let Some(previous) =
-            previous.filter(|old| old.snapshot.root_path == session.snapshot.root_path)
-        else {
+        let Some(previous) = previous.filter(|old| old.location == session.location) else {
             return session;
         };
+        session.document = previous
+            .document
+            .filter(|id| session.snapshot.document(id).is_some());
         session.selected = previous
             .selected
             .filter(|id| session.snapshot.symbol(id).is_some());
@@ -86,7 +124,41 @@ impl Session {
             session.active_file = Some(file);
         }
         session.lineage = previous.lineage;
+        session.proposals = previous.proposals;
         session
+    }
+
+    pub fn location(&self) -> &Path {
+        &self.location
+    }
+
+    pub fn manifest(&self) -> Option<&WorkspaceManifest> {
+        self.manifest.as_ref()
+    }
+
+    pub fn statuses(&self, syncing: bool) -> Vec<RemoteSourceStatus> {
+        let mut statuses = self.snapshot.remote_sources.clone();
+        for status in &mut statuses {
+            if syncing && status.kind != RemoteKind::Local {
+                status.state = SyncState::Syncing;
+            }
+        }
+        statuses
+    }
+
+    pub fn document(&self) -> Option<&RuleDocument> {
+        self.snapshot.document(self.document.as_ref()?)
+    }
+
+    pub fn open_scope(&self) -> Option<Scope> {
+        if let Some(document) = self.document() {
+            return Some(document.scope.clone());
+        }
+        let symbol = self.selected_symbol()?;
+        Some(match &symbol.id {
+            AnyEntityId::Loadout(id) => Scope::Loadout(id.clone()),
+            _ => symbol.scope.clone(),
+        })
     }
 
     pub fn selected(&self) -> Option<&AnyEntityId> {
@@ -102,11 +174,47 @@ impl Session {
     }
 
     pub fn editor_salt(&self, file: &FileId) -> String {
-        format!("awp-editor-{}-{}", self.session_id, file.as_str())
+        let replaced = self.replaced.get(file).copied().unwrap_or_default();
+        format!("awp-editor-{}-{replaced}-{file}", self.session_id)
     }
 
     pub fn dirty(&self) -> &BTreeSet<FileId> {
         &self.dirty
+    }
+
+    pub fn is_diverged(&self, file: &FileId) -> bool {
+        self.diverged.contains(file)
+    }
+
+    pub fn is_detached(&self, file: &FileId) -> bool {
+        self.detached.contains(file)
+    }
+
+    pub fn saved_text(&self, file: &FileId) -> &str {
+        self.saved.get(file).map_or("", String::as_str)
+    }
+
+    pub fn open_document(&mut self, id: FileId) {
+        if self.snapshot.document(&id).is_some() {
+            self.clear_selection();
+            self.active_file = Some(id.clone());
+            self.scroll_to_line = None;
+            self.document = Some(id);
+            self.follow_selection = true;
+        }
+    }
+
+    pub fn lineage_in(&mut self, filter: ScopeFilter) -> &WorkspaceSnapshot {
+        if filter == ScopeFilter::All {
+            return &self.snapshot;
+        }
+        let snapshot = &self.snapshot;
+        let view = self
+            .lineage_view
+            .take()
+            .filter(|(held, _)| *held == filter)
+            .unwrap_or_else(|| (filter, filter.lineage(snapshot)));
+        &self.lineage_view.insert(view).1
     }
 
     pub fn select(&mut self, id: AnyEntityId) {
@@ -119,11 +227,13 @@ impl Session {
             ..LineageState::default()
         };
         self.selected = Some(id);
+        self.document = None;
         self.follow_selection = true;
     }
 
     pub fn clear_selection(&mut self) {
         self.selected = None;
+        self.document = None;
         self.lineage = LineageState::default();
     }
 
@@ -134,6 +244,7 @@ impl Session {
         }
     }
 
+    #[cfg(test)]
     pub fn edit(&mut self, file: &FileId, content: String) {
         self.replace(awp_workspace::apply_in_memory_edit(
             &self.snapshot,
@@ -143,6 +254,7 @@ impl Session {
     }
 
     pub fn apply_fix(&mut self, fix: &QuickFix) -> bool {
+        self.settle();
         let next = self
             .snapshot
             .diagnostics
@@ -161,6 +273,8 @@ impl Session {
             self.selected = Some(renamed);
         }
         self.snapshot = next;
+        self.live.is_current();
+        self.lineage_view = None;
         self.track_changes();
     }
 
@@ -187,6 +301,7 @@ impl Session {
             .filter(|file| self.saved.get(&file.id) != Some(&file.content))
             .map(|file| file.id.clone())
             .collect();
+        self.diverged.retain(|id| self.dirty.contains(id));
     }
 
     pub fn references(&self) -> Vec<Span> {
@@ -195,22 +310,44 @@ impl Session {
         })
     }
 
-    pub fn save(&mut self, files: &[FileId], overwrite: bool) -> Result<(), SaveProblem> {
-        let (conflicts, ready): (Vec<_>, Vec<_>) = files
-            .iter()
-            .cloned()
-            .partition(|id| !overwrite && self.changed_on_disk(id));
-        awp_workspace::save_files(&self.snapshot, &ready)
-            .map_err(|error| SaveProblem::Failed(format!("{error:#}")))?;
-        for file in ready.iter().filter_map(|id| self.snapshot.file(id)) {
-            self.saved.insert(file.id.clone(), file.content.clone());
+    pub fn save(&mut self, files: &[FileId], overwrite: bool) -> SaveReport {
+        let mut report = SaveReport::default();
+        let mut failures = Vec::new();
+        for id in files {
+            if self.detached.contains(id) {
+                failures.push(format!(tr_remote!(draft_detached_fmt), file = id));
+                continue;
+            }
+            if !overwrite && (self.diverged.contains(id) || self.changed_on_disk(id)) {
+                report.conflicts.push(id.clone());
+                continue;
+            }
+            if let Err(error) = awp_workspace::save_files(&self.snapshot, std::slice::from_ref(id))
+            {
+                failures.push(format!("{error:#}"));
+                continue;
+            }
+            if let Some(file) = self.snapshot.file(id) {
+                self.saved.insert(id.clone(), file.content.clone());
+            }
+            self.diverged.remove(id);
+            report.saved.push(id.clone());
         }
         self.track_changes();
-        if conflicts.is_empty() {
-            Ok(())
-        } else {
-            Err(SaveProblem::Conflict(conflicts))
-        }
+        report.failure = (!failures.is_empty()).then(|| failures.join(" "));
+        report
+    }
+
+    pub fn discard(&mut self, file: &FileId) {
+        self.saved.remove(file);
+        self.upstream.remove(file);
+        self.detached.remove(file);
+        self.diverged.remove(file);
+        let mut next = self.snapshot.clone();
+        next.files.retain(|source| source.id != *file);
+        next.documents.retain(|document| document.id != *file);
+        *self.replaced.entry(file.clone()).or_default() += 1;
+        self.replace(awp_workspace::reanalyze(&next));
     }
 
     fn changed_on_disk(&self, id: &FileId) -> bool {
@@ -227,20 +364,32 @@ impl Session {
         }
     }
 
-    pub fn compile(&self) -> Result<Compiled, CompileProblem> {
+    pub fn compile(&mut self) -> Result<Compiled, CompileProblem> {
+        self.settle();
         let errors = self.snapshot.stats.error_count;
         if errors > 0 {
             return Err(CompileProblem::Blocked(errors));
         }
-        let root = self.snapshot.root_path.as_deref().unwrap_or(".");
-        let directory = PathBuf::from(root).join(OUTPUT_DIRECTORY);
-        awp_workspace::compile_to_dir(&self.snapshot, &directory)
-            .map(|_| Compiled {
-                skills: self.snapshot.skills.len(),
-                directory,
-                unsaved: self.dirty.iter().cloned().collect(),
-            })
-            .map_err(|error| CompileProblem::Failed(format!("{error:#}")))
+        let Some(root) = self.snapshot.root_path.as_deref() else {
+            let detail = tr_remote!(compile_needs_local).to_owned();
+            return Err(CompileProblem::Failed(detail));
+        };
+        let directory = Path::new(root).join(OUTPUT_DIRECTORY);
+        let report = awp_workspace::compile_to_dir(&self.snapshot, &directory)
+            .map_err(|error| CompileProblem::Failed(format!("{error:#}")))?;
+        let written: BTreeSet<_> = report.written.into_iter().collect();
+        let skills: BTreeSet<_> = self
+            .snapshot
+            .compiled_skills
+            .iter()
+            .filter(|skill| written.contains(&directory.join(&skill.relative_path)))
+            .map(|skill| &skill.skill_id)
+            .collect();
+        Ok(Compiled {
+            skills: skills.len(),
+            directory,
+            unsaved: self.dirty.iter().cloned().collect(),
+        })
     }
 }
 
@@ -259,8 +408,7 @@ pub fn avoid_hits<'a>(
     snapshot.diagnostics.iter().filter(|diagnostic| {
         matches!(
             &diagnostic.code,
-            DiagnosticCode::GlossaryAvoidTerm { avoided, preferred }
-                if *preferred == term.label && term.avoid.contains(avoided)
+            DiagnosticCode::GlossaryAvoidTerm { term_id, .. } if *term_id == term.id
         )
     })
 }

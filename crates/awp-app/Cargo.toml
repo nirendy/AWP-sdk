@@ -14,12 +14,15 @@ path = "src/main.rs"
 [dependencies]
 awp-core.workspace = true
 awp-workspace.workspace = true
+awp-remote.workspace = true
 awp-cli.workspace = true
 awp-ui.workspace = true
 anyhow.workspace = true
+crossbeam-channel.workspace = true
 dirs.workspace = true
 eframe.workspace = true
 egui.workspace = true
+parking_lot.workspace = true
 
 [dev-dependencies]
 awp-lang.workspace = true

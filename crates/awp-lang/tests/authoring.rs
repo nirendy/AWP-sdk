@@ -86,12 +86,7 @@ impl AttachmentResolver for Files {
 }
 
 fn source(path: &str, content: &str) -> SourceFile {
-    SourceFile {
-        id: FileId::new(path),
-        path: path.into(),
-        content: content.into(),
-        version: 1,
-    }
+    SourceFile::local(FileId::new(path), path, content, 1)
 }
 
 fn build(reverse: bool) -> WorkspaceSnapshot {

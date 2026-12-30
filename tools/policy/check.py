@@ -36,8 +36,12 @@ CRATE_PATH = re.compile(
 EXAMPLE_PATH = re.compile(r'examples/[a-z0-9_/-]+\.(?:awp|md|yaml|json|txt)')
 ID_FIELDS = {
     f'{kind}_id': f'{kind.title()}Id'
-    for kind in 'premise principle outcome bundle term guard skill workflow loadout profile overlay module file'.split()
+    for kind in (
+        'premise principle outcome bundle term guard skill workflow loadout profile overlay '
+        'module file source project adviser'
+    ).split()
 }
+UI_COPY = {Path('crates/awp-ui/src/en.rs'), Path('crates/awp-ui/src/en_remote.rs')}
 DISPLAY_CALL = re.compile(
     rb'(?:\b(?:label|button|small_button|link|hint_text|on_hover_text|heading|checkbox|selectable_label|'
     rb'collapsing|menu_button|radio|radio_value|run_native)|(?:RichText|Label|Button|Window)::new)$'
@@ -70,7 +74,7 @@ def check_source(path, crate, bodies):
     root = PARSER.parse(path.read_bytes()).root_node
     if root.has_error:
         yield f'{path}: cannot parse Rust'
-    check_copy = crate in {'awp-ui', 'awp-app'} and path != Path('crates/awp-ui/src/en.rs')
+    check_copy = crate in {'awp-ui', 'awp-app'} and path not in UI_COPY
     for node in nodes(root):
         at = f'{path}:{node.start_point.row + 1}'
         if node.type in {'line_comment', 'block_comment'}:
@@ -81,7 +85,7 @@ def check_source(path, crate, bodies):
         ):
             if re.search(rb'\b(?:allow|expect)\s*\(|rustfmt\s*::\s*skip\b', node.text):
                 yield f'{at}: remove the override and fix the underlying lint or run cargo fmt'
-        if node.type == 'mod_item' and public(node) and crate in {'awp-lang', 'awp-workspace', 'awp-cli'}:
+        if node.type == 'mod_item' and public(node) and crate in {'awp-lang', 'awp-workspace', 'awp-remote', 'awp-cli'}:
             yield f'{at}: keep modules private and re-export supported operations in lib.rs'
         if node.type == 'field_declaration':
             field = node.child_by_field_name('name').text.decode().removeprefix('r#')
@@ -95,7 +99,7 @@ def check_source(path, crate, bodies):
                     yield f'{at}: same implementation as {bodies[body]}'
                 bodies[body] = at
         if check_copy and node.type in {'string_literal', 'raw_string_literal'} and display_copy(node):
-            yield f'{at}: put display copy in awp-ui/src/en.rs and use tr!(key)'
+            yield f'{at}: put display copy in awp-ui/src/en.rs or en_remote.rs and use tr!(key)'
 
 
 def check_manifest(path, crate, workspace, allowed):

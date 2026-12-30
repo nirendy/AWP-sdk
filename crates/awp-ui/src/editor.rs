@@ -1,6 +1,7 @@
-use crate::highlight::highlighted;
+use crate::highlight::{HighlightKind, highlighted};
 use crate::icons::IconKind;
 use crate::markdown::markdown_preview;
+use crate::remote::lock_badge;
 use crate::theme::{Theme, cr, with_alpha};
 use crate::widgets::{
     badge, card, meta, pill_button, rating_card, section_header, severity_color, token_stack,
@@ -23,6 +24,12 @@ pub struct EditorOutput {
     pub hovered_diag: Option<usize>,
     pub cursor_byte: Option<usize>,
     pub event: Option<UiEvent>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EditorOptions {
+    pub kind: HighlightKind,
+    pub read_only: bool,
 }
 
 fn byte_of(text: &str, chars: usize) -> usize {
@@ -93,7 +100,31 @@ pub fn awp_editor(
     scroll_to_line: Option<usize>,
     theme: &Theme,
 ) -> EditorOutput {
+    let options = EditorOptions::default();
+    awp_editor_for(
+        ui,
+        id_salt,
+        text,
+        diagnostics,
+        scroll_to_line,
+        options,
+        theme,
+    )
+}
+
+pub fn awp_editor_for(
+    ui: &mut Ui,
+    id_salt: &str,
+    text: &mut String,
+    diagnostics: &[Diagnostic],
+    scroll_to_line: Option<usize>,
+    options: EditorOptions,
+    theme: &Theme,
+) -> EditorOutput {
     let id = ui.make_persistent_id(id_salt);
+    if options.read_only {
+        lock_badge(ui, theme);
+    }
     egui::Frame::new()
         .fill(theme.bg_bottom)
         .stroke(Stroke::new(1.0_f32, theme.stroke))
@@ -103,7 +134,7 @@ pub fn awp_editor(
                 .id_salt(id)
                 .auto_shrink(false)
                 .show(ui, |ui| {
-                    editor_contents(ui, id, text, diagnostics, scroll_to_line, theme)
+                    editor_contents(ui, id, text, diagnostics, scroll_to_line, options, theme)
                 })
                 .inner
         })
@@ -116,6 +147,7 @@ fn editor_contents(
     text: &mut String,
     diagnostics: &[Diagnostic],
     scroll_to_line: Option<usize>,
+    options: EditorOptions,
     theme: &Theme,
 ) -> EditorOutput {
     if let Some(line) = scroll_to_line {
@@ -128,7 +160,7 @@ fn editor_contents(
     let digits = text.lines().count().max(1).ilog10() + 1;
     let gutter_width = 34.0 + digits.max(2) as f32 * 8.0;
     let mut layouter = |ui: &Ui, buffer: &dyn TextBuffer, _: f32| -> Arc<Galley> {
-        ui.fonts_mut(|fonts| fonts.layout_job(highlighted(buffer.as_str(), theme)))
+        ui.fonts_mut(|fonts| fonts.layout_job(highlighted(buffer.as_str(), options.kind, theme)))
     };
     let content = layouter(ui, text, f32::INFINITY).size();
     let visible = ui.clip_rect().size().min(ui.available_size());
@@ -141,7 +173,9 @@ fn editor_contents(
         .horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(gutter_width);
-            let output = TextEdit::multiline(text)
+            let mut locked = text.as_str();
+            let buffer: &mut dyn TextBuffer = if options.read_only { &mut locked } else { text };
+            let output = TextEdit::multiline(buffer)
                 .id(id)
                 .code_editor()
                 .frame(egui::Frame::new().inner_margin(Margin::same(TEXT_MARGIN as i8)))
@@ -179,7 +213,7 @@ fn editor_contents(
     }
 
     let mut result = EditorOutput {
-        changed: output.response.changed(),
+        changed: output.response.changed() && !options.read_only,
         cursor_byte,
         ..EditorOutput::default()
     };

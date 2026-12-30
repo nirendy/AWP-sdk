@@ -393,6 +393,12 @@ macro_rules! tr {
     (kind_overlay) => {
         "Overlay"
     };
+    (kind_project) => {
+        "Project"
+    };
+    (kind_adviser) => {
+        "Adviser"
+    };
     (skill_rule) => {
         "Rule"
     };

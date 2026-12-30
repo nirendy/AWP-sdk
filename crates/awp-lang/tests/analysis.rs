@@ -2,12 +2,7 @@ use awp_core::*;
 use awp_lang::*;
 
 fn source(path: &str, content: &str) -> SourceFile {
-    SourceFile {
-        id: FileId::new(path),
-        path: path.into(),
-        content: content.into(),
-        version: 1,
-    }
+    SourceFile::local(FileId::new(path), path, content, 1)
 }
 
 fn run(text: &str) -> WorkspaceSnapshot {

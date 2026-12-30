@@ -4,6 +4,7 @@ mod diagnostics;
 mod ide;
 mod ids;
 mod model;
+mod remote;
 mod snapshot;
 mod span;
 
@@ -12,6 +13,7 @@ pub use diagnostics::*;
 pub use ide::*;
 pub use ids::*;
 pub use model::*;
+pub use remote::*;
 pub use snapshot::WorkspaceSnapshot;
 pub use span::*;
 

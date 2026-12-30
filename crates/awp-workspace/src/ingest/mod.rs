@@ -1,0 +1,179 @@
+mod catalog;
+mod document;
+mod loadouts;
+mod markdown_skill;
+mod read;
+mod seats;
+mod shelf;
+
+use crate::{
+    layout::{PROFILE, SEAT_WORKFLOWS},
+    load::{is_compiled, is_imported},
+    safe_path::SKILL,
+};
+use awp_core::*;
+use catalog::Catalog;
+use loadouts::Composer;
+pub(crate) use read::yaml;
+use seats::Folder;
+use shelf::Shelf;
+use std::{collections::BTreeMap, mem::take};
+
+pub(crate) fn holds_records(source: &SourceFile) -> bool {
+    let name = read::file_name(&source.id);
+    is_imported(&source.id)
+        && !name.ends_with(".json")
+        && !(matches!(source.scope, Scope::Adviser(_)) && [PROFILE, SEAT_WORKFLOWS].contains(&name))
+}
+
+pub(crate) fn import(seed: &mut WorkspaceSnapshot) {
+    let files: BTreeMap<_, _> = seed.files.iter().map(|file| (&file.id, file)).collect();
+    let mut scopes: BTreeMap<&Scope, Vec<&SourceFile>> = BTreeMap::new();
+    for file in files.values() {
+        scopes.entry(&file.scope).or_default().push(file);
+    }
+    let mut diagnostics = Vec::new();
+
+    seed.documents.retain(|item| files.contains_key(&item.id));
+    seed.documents.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut skills: BTreeMap<&Scope, Vec<SkillId>> = BTreeMap::new();
+    for document in &mut seed.documents {
+        let source = files[&document.id];
+        document::describe(document, source, &mut diagnostics);
+        if document.kind == DocumentKind::SkillMarkdown
+            && let Some(skill) = markdown_skill::read(source, &mut diagnostics)
+        {
+            let shared = skills.entry(&source.scope).or_default();
+            if !shared.contains(&skill.id) {
+                shared.push(skill.id.clone());
+            }
+            seed.skills.push(skill);
+        }
+    }
+    let kinds: BTreeMap<_, _> = seed
+        .documents
+        .iter()
+        .map(|document| (document.id.clone(), document.kind))
+        .collect();
+
+    let manifests = files
+        .iter()
+        .filter(|(id, _)| kinds.get(**id) == Some(&DocumentKind::CatalogManifest))
+        .map(|(_, file)| *file);
+    let module = |file: &SourceFile| source_module(&seed.remote_sources, file);
+    let catalog = Catalog::read(manifests, module, &mut diagnostics);
+    let mut manifests = BTreeMap::new();
+    for loadout in &mut seed.loadouts {
+        let scope = Scope::Loadout(loadout.id.clone());
+        loadout.skills = skills.remove(&scope).unwrap_or_default();
+        loadout.nested_loadouts.clear();
+        loadout.add_ons.clear();
+        let files = scopes.get(&scope).map_or(&[][..], Vec::as_slice);
+        let manifest = loadouts::manifest(files);
+        if let Some(first) = manifest.or(files.first().copied()) {
+            loadout.span = crate::position::span(first, 0..0);
+        }
+        if let Some(manifest) = manifest {
+            manifests.insert(loadout.id.clone(), manifest);
+        }
+    }
+    let composed = Composer {
+        catalog: &catalog,
+        manifests: &manifests,
+        skills: &seed.skills,
+    }
+    .compose(&mut seed.loadouts);
+    seed.references.extend(composed.references);
+    diagnostics.extend(composed.diagnostics);
+    let mut shelf = Shelf::new(&seed.loadouts);
+
+    for project in &mut seed.projects {
+        let files = scopes.remove(&project.scope).unwrap_or_default();
+        seats::project(project, &Folder::new(files, &kinds), &mut shelf);
+    }
+    let mut advisers: Vec<_> = scopes
+        .into_iter()
+        .filter_map(|(scope, files)| {
+            let Scope::Adviser(id) = scope else {
+                return None;
+            };
+            let skills = skills.remove(scope).unwrap_or_default();
+            seats::adviser(id, &Folder::new(files, &kinds), skills, &mut diagnostics)
+        })
+        .collect();
+
+    catalog.seat(&mut advisers, &mut shelf);
+    advisers.sort_by(|a, b| a.id.cmp(&b.id));
+    seed.advisers = advisers;
+    seed.projects.sort_by(|a, b| a.id.cmp(&b.id));
+    seed.profiles.extend(catalog.profiles(&mut shelf));
+    seed.references.extend(shelf.references);
+    seed.diagnostics.extend(shelf.diagnostics);
+    seed.diagnostics.extend(diagnostics);
+}
+
+fn source_module(sources: &[RemoteSourceStatus], file: &SourceFile) -> ModuleId {
+    let owner = sources
+        .iter()
+        .find(|source| {
+            let rest = file.id.as_str().strip_prefix(source.id.as_str());
+            rest.is_some_and(|rest| rest.starts_with('/'))
+        })
+        .or(sources.first());
+    ModuleId::new(owner.map_or("catalog", |source| source.id.as_str()))
+}
+
+pub(crate) fn settle(snapshot: &mut WorkspaceSnapshot) {
+    let scopes: BTreeMap<AnyEntityId, &Scope> = snapshot
+        .projects
+        .iter()
+        .map(|project| (project.id.clone().into(), &project.scope))
+        .chain(
+            snapshot
+                .advisers
+                .iter()
+                .map(|adviser| (adviser.id.clone().into(), &adviser.scope)),
+        )
+        .collect();
+    for symbol in &mut snapshot.symbols {
+        if let Some(&scope) = scopes.get(&symbol.id) {
+            symbol.scope = scope.clone();
+        } else if let AnyEntityId::Loadout(id) = &symbol.id
+            && is_imported(&symbol.span.file)
+        {
+            symbol.scope = Scope::Loadout(id.clone());
+        }
+    }
+    let mut outputs: BTreeMap<String, usize> = BTreeMap::new();
+    for skill in &snapshot.compiled_skills {
+        *outputs.entry(skill.relative_path.clone()).or_default() +=
+            usize::from(is_compiled(snapshot, skill));
+    }
+    let mut kept: Vec<Diagnostic> = Vec::new();
+    for mut diagnostic in take(&mut snapshot.diagnostics) {
+        let imported = is_imported(&diagnostic.span.file);
+        let is_kept = match &diagnostic.code {
+            DiagnosticCode::DuplicateSymbol { symbol } if symbol.ends_with(SKILL) => {
+                !imported && outputs.get(symbol).is_none_or(|&count| count > 1)
+            }
+            DiagnosticCode::UngroundedPrinciple { .. } if imported => {
+                diagnostic.severity = DiagnosticSeverity::Warning;
+                true
+            }
+            _ => true,
+        };
+        let is_repeated = imported
+            && kept
+                .iter()
+                .rev()
+                .take_while(|known| known.span == diagnostic.span)
+                .any(|known| *known == diagnostic);
+        if is_kept && !is_repeated {
+            kept.push(diagnostic);
+        }
+    }
+    let count = |severity| kept.iter().filter(|item| item.severity == severity).count();
+    snapshot.stats.error_count = count(DiagnosticSeverity::Error);
+    snapshot.stats.warning_count = count(DiagnosticSeverity::Warning);
+    snapshot.diagnostics = kept;
+}

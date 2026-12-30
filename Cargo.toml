@@ -4,6 +4,7 @@ members = [
     "crates/awp-core",
     "crates/awp-lang",
     "crates/awp-workspace",
+    "crates/awp-remote",
     "crates/awp-cli",
     "crates/awp-ui",
     "crates/awp-app",
@@ -18,15 +19,19 @@ license = "MIT"
 awp-core = { path = "crates/awp-core" }
 awp-lang = { path = "crates/awp-lang" }
 awp-workspace = { path = "crates/awp-workspace" }
+awp-remote = { path = "crates/awp-remote" }
 awp-cli = { path = "crates/awp-cli" }
 awp-ui = { path = "crates/awp-ui" }
 
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+crossbeam-channel = "0.5.17"
 dirs = "7.0.0"
 eframe = "0.38.1"
 egui = "0.38.1"
+globset = "0.4.22"
 hex = "0.4.3"
+parking_lot = "0.13.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 serde_yaml_ng = "0.10.0"

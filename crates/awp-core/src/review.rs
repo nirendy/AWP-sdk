@@ -88,6 +88,8 @@ pub fn valid_review_date(value: &str) -> bool {
     fields.next().is_none() && year > 0 && (1..=days_in_month(year, month)).contains(&day)
 }
 
+pub const MIN_STRONG_CONFIDENCE_PERCENT: u8 = 50;
+
 pub fn valid_confidence(percent: u8) -> bool {
     percent <= 100
 }

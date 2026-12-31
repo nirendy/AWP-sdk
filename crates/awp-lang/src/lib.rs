@@ -13,6 +13,7 @@ mod resolve;
 use awp_core::*;
 
 pub use analyze::analyze;
+pub use check::{approved, approved_with};
 pub use compile::compile_skill;
 pub use diagnostics::diagnostic_message;
 pub use glossary::whole_word_ranges;

@@ -161,11 +161,18 @@ fn parents(snapshot: &WorkspaceSnapshot, p: &Principle) -> Vec<AnyEntityId> {
         .collect()
 }
 
-pub(crate) fn approved(snapshot: &WorkspaceSnapshot) -> BTreeSet<AnyEntityId> {
+pub fn approved(snapshot: &WorkspaceSnapshot) -> BTreeSet<AnyEntityId> {
+    approved_with(snapshot, |_| true)
+}
+
+pub fn approved_with(
+    snapshot: &WorkspaceSnapshot,
+    include: impl Fn(&Premise) -> bool,
+) -> BTreeSet<AnyEntityId> {
     let mut approved: BTreeSet<AnyEntityId> = snapshot
         .premises
         .iter()
-        .filter(|p| p.status.approval_group() == ApprovalGroup::InForce)
+        .filter(|p| p.status.approval_group() == ApprovalGroup::InForce && include(p))
         .map(|p| p.id.clone().into())
         .collect();
     let unresolved = |span: &Span| {

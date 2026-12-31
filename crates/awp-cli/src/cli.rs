@@ -1,3 +1,5 @@
+mod audit;
+
 use crate::{
     commands,
     import::{Import, import_external},
@@ -26,6 +28,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(about = "Audit lineage, policies, unused items, conflicts, reviews and delivery")]
+    Audit(audit::Audit),
     #[command(about = "Search file contents")]
     Search {
         input: PathBuf,
@@ -184,7 +188,7 @@ struct Scopes {
     #[arg(
         long = "scope",
         value_name = "SCOPE",
-        help = "all, global, project:<slug>, adviser:<slug>, loadout:<slug> or an exact ID such as source#project:<slug>. Repeat to combine scopes. (default: all)"
+        help = "all, global, project:<slug>, profile:<slug>, adviser:<slug>, loadout:<slug> or an exact ID such as source#project:<slug>. Repeat to combine scopes. (default: all)"
     )]
     chosen: Vec<ScopeFilter>,
 }
@@ -227,9 +231,11 @@ impl Source {
 
 pub fn try_run_cli_from_args(args: &[String]) -> Option<Result<()>> {
     match args.get(1)?.as_str() {
-        "search" | "policies" | "relations" | "surfaces" | "check" | "delivery" | "sync"
-        | "compile" | "graph" | "what-if" | "measure" | "refs" | "rename" | "import-external"
-        | "lsp" | "--help" | "-h" | "--version" | "-V" => Some(run(args, &mut stdout().lock())),
+        "audit" | "search" | "policies" | "relations" | "surfaces" | "check" | "delivery"
+        | "sync" | "compile" | "graph" | "what-if" | "measure" | "refs" | "rename"
+        | "import-external" | "lsp" | "--help" | "-h" | "--version" | "-V" => {
+            Some(run(args, &mut stdout().lock()))
+        }
         _ => None,
     }
 }
@@ -237,16 +243,14 @@ pub fn try_run_cli_from_args(args: &[String]) -> Option<Result<()>> {
 fn run(args: &[String], out: &mut impl Write) -> Result<()> {
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
-        Err(error) if error.use_stderr() => {
-            let message = error.to_string();
-            bail!("{}", message.trim_start_matches("error: ").trim_end());
-        }
+        Err(error) if error.use_stderr() => return Err(error.into()),
         Err(help) => {
             write!(out, "{help}")?;
             return Ok(());
         }
     };
     match cli.command {
+        Command::Audit(audit) => audit.run(out),
         Command::Search {
             input,
             query,

@@ -70,13 +70,7 @@ impl Resolver<'_> {
         let file = self.snapshot.file(&projection.rules_file);
         for rule in &projection.rules {
             let id = format!("{}/{}", projection.id, rule.id);
-            let location = file.map(|f| {
-                let range = f
-                    .content
-                    .find(&rule.id)
-                    .map_or(0..0, |start| start..start + rule.id.len());
-                span(f, range)
-            });
+            let location = file.map(|f| crate::position::policy_rule_span(f, &rule.id));
             if rule.status.approval_group() != ApprovalGroup::InForce {
                 self.omit(&id, "Policy rule is not approved", location.as_ref(), &path);
                 continue;

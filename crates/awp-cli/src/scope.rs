@@ -7,6 +7,7 @@ pub(crate) enum ScopeFilter {
     All,
     Global,
     Project(String),
+    Profile(String),
     Adviser(String),
     Loadout(String),
 }
@@ -20,12 +21,13 @@ impl FromStr for ScopeFilter {
         };
         if let Some((_, local)) = value.split_once('#') {
             let kind = value.split_once(':').map(|(kind, _)| kind);
-            if !matches!(kind, Some("project" | "adviser" | "loadout")) {
+            if !matches!(kind, Some("project" | "profile" | "adviser" | "loadout")) {
                 let make = match local.split_once(':') {
                     Some(("project", _)) => Self::Project,
+                    Some(("profile", _)) => Self::Profile,
                     Some(("adviser", _)) => Self::Adviser,
                     Some(("loadout", _)) => Self::Loadout,
-                    _ => bail!("{value} is not a project, adviser or loadout ID"),
+                    _ => bail!("{value} is not a project, profile, adviser or loadout ID"),
                 };
                 return Ok(make(value.to_owned()));
             }
@@ -34,19 +36,23 @@ impl FromStr for ScopeFilter {
             None if value == "all" => Some(Self::All),
             None if value == "global" => Some(Self::Global),
             Some(("project", slug)) => named(Self::Project, slug),
+            Some(("profile", slug)) => named(Self::Profile, slug),
             Some(("adviser", slug)) => named(Self::Adviser, slug),
             Some(("loadout", slug)) => named(Self::Loadout, slug),
             _ => None,
         };
         match filter {
             Some(filter) => Ok(filter),
-            None => bail!("Use all, global, project:<slug>, adviser:<slug> or loadout:<slug>"),
+            None => bail!(
+                "Use all, global, project:<slug>, profile:<slug>, adviser:<slug> or loadout:<slug>"
+            ),
         }
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Selection {
+    pub scopes: BTreeSet<Scope>,
     pub files: BTreeSet<FileId>,
     pub skills: BTreeSet<SkillId>,
     pub profiles: BTreeSet<ProfileId>,
@@ -54,11 +60,27 @@ pub(crate) struct Selection {
 
 impl Selection {
     pub fn union(scopes: &[ScopeFilter], snapshot: &WorkspaceSnapshot) -> Result<Option<Self>> {
+        Self::combine(scopes, snapshot, false)
+    }
+
+    pub fn audit(scopes: &[ScopeFilter], snapshot: &WorkspaceSnapshot) -> Result<Option<Self>> {
+        Self::combine(scopes, snapshot, true)
+    }
+
+    fn combine(
+        scopes: &[ScopeFilter],
+        snapshot: &WorkspaceSnapshot,
+        audit: bool,
+    ) -> Result<Option<Self>> {
         let mut union = Self::default();
         let mut is_whole = scopes.is_empty();
         for scope in scopes {
             match scope.select(snapshot)? {
-                Some(selection) => {
+                Some(mut selection) => {
+                    if audit {
+                        selection.expand_loadouts(snapshot, scope);
+                    }
+                    union.scopes.extend(selection.scopes);
                     union.files.extend(selection.files);
                     union.skills.extend(selection.skills);
                     union.profiles.extend(selection.profiles);
@@ -67,6 +89,38 @@ impl Selection {
             }
         }
         Ok((!is_whole).then_some(union))
+    }
+
+    fn expand_loadouts(&mut self, snapshot: &WorkspaceSnapshot, filter: &ScopeFilter) {
+        let mut pending: Vec<&LoadoutId> = Vec::new();
+        for scope in &self.scopes {
+            match scope {
+                Scope::Project(id) => {
+                    if let Some(project) = snapshot.project(id) {
+                        pending.extend(&project.bound_loadouts);
+                    }
+                }
+                Scope::Loadout(id) => {
+                    if let Some(loadout) = snapshot.loadout(id) {
+                        pending.extend(&loadout.nested_loadouts);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if matches!(filter, ScopeFilter::Project(_) | ScopeFilter::Profile(_)) {
+            for profile in self.profiles.iter().filter_map(|id| snapshot.profile(id)) {
+                pending.extend(&profile.loadouts);
+            }
+        }
+        while let Some(id) = pending.pop() {
+            if self.scopes.insert(Scope::Loadout(id.clone()))
+                && let Some(loadout) = snapshot.loadout(id)
+            {
+                pending.extend(&loadout.nested_loadouts);
+                self.skills.extend(loadout.skills.iter().cloned());
+            }
+        }
     }
 
     pub fn holds(&self, symbol: &SymbolInfo) -> bool {
@@ -82,6 +136,22 @@ impl Selection {
 }
 
 impl ScopeFilter {
+    pub fn label(&self) -> String {
+        let (kind, name) = match self {
+            Self::All => return "all".into(),
+            Self::Global => return "global".into(),
+            Self::Project(name) => ("project", name),
+            Self::Profile(name) => ("profile", name),
+            Self::Adviser(name) => ("adviser", name),
+            Self::Loadout(name) => ("loadout", name),
+        };
+        if name.contains('#') {
+            name.clone()
+        } else {
+            format!("{kind}:{name}")
+        }
+    }
+
     fn select(&self, snapshot: &WorkspaceSnapshot) -> Result<Option<Selection>> {
         let mut scopes = BTreeSet::new();
         let mut opened: Option<&Loadout> = None;
@@ -99,6 +169,12 @@ impl ScopeFilter {
                 for name in &project.bound_profiles {
                     profiles.extend(bound_profiles(snapshot, &project.id, name)?);
                 }
+            }
+            Self::Profile(slug) => {
+                let profile = named(&snapshot.profiles, slug, "profile", |p| {
+                    (p.id.as_str(), &p.symbol)
+                })?;
+                profiles.insert(&profile.id);
             }
             Self::Adviser(slug) => {
                 let adviser = named(&snapshot.advisers, slug, "adviser", |item| {
@@ -145,6 +221,7 @@ impl ScopeFilter {
             .map(|profile| profile.id.clone())
             .collect();
         Ok(Some(Selection {
+            scopes,
             files,
             skills,
             profiles,

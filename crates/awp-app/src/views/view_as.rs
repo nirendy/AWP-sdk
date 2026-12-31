@@ -3,10 +3,13 @@ use crate::scope::{Filter, Relation, Subject};
 use crate::state::{Action, Picker, Section, Studio};
 use awp_core::{AnyEntityId, Scope, WorkspaceSnapshot};
 use awp_ui::{
-    IconKind, NavKey, Stop, TREE_ROW, Theme, TreeItem, chrome_button, empty_state, icon_button,
-    pill_button, search_field, tr_delivery, tr_remote, tr_views, tree_row,
+    Anchor, IconKind, NavKey, Stop, TREE_ROW, Theme, TreeItem, chrome_button, empty_state,
+    icon_button, pill_button, search_field, tr_delivery, tr_remote, tr_views, tree_row,
 };
-use egui::{Align, Id, Layout, Popup, PopupCloseBehavior, RichText, ScrollArea, Ui, Vec2};
+use egui::{
+    Align, Id, Key, KeyboardShortcut, Layout, Modifiers, Popup, PopupCloseBehavior, RichText,
+    ScrollArea, Ui, Vec2,
+};
 
 const WIDTH: f32 = 340.0;
 const HEIGHT: f32 = 380.0;
@@ -110,7 +113,8 @@ pub fn view_as(
         .id(view_popup())
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| picker_rows(ui, (snapshot, filter), picker, theme, actions));
-    ui.add_enabled_ui(!filter.is_open(), |ui| {
+    let place = button.rect;
+    let shown = ui.add_enabled_ui(!filter.is_open(), |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         for (relation, label, hint) in [
             (
@@ -129,6 +133,8 @@ pub fn view_as(
             }
         }
     });
+    let place = place.union(shown.response.rect);
+    studio.anchors.mark(Anchor::ViewAsBar, place);
 }
 
 fn picker_rows(
@@ -206,11 +212,10 @@ fn picker_rows(
                 }
             }
         });
-    ui.label(
-        RichText::new(tr_delivery!(view_keys))
-            .size(11.0)
-            .color(theme.text_faint),
-    );
+    let add = KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
+    let add = ui.ctx().format_shortcut(&add);
+    let hint = RichText::new(format!(tr_delivery!(view_keys_fmt), add = add));
+    ui.label(hint.size(11.0).color(theme.text_faint));
     if let Some((filter, is_done)) = next {
         actions.push(Action::Filter(filter));
         if is_done {

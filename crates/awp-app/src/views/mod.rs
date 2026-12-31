@@ -12,6 +12,7 @@ mod status_bar;
 mod title_bar;
 mod tools;
 mod tree;
+mod tutorial;
 mod view_as;
 mod visual;
 mod workbench;
@@ -26,8 +27,10 @@ pub use rows::section_key;
 pub use sidebar::sidebar;
 pub use status_bar::status_bar;
 pub use title_bar::{notice_bar, title_bar};
+pub use tree::listed_count;
 #[cfg(test)]
 pub use tree::{Expansion, Folder, Item, groups};
+pub use tutorial::tutorial;
 pub use view_as::view_popup;
 pub use visual::surface_at_cursor;
 pub use workbench::workbench;

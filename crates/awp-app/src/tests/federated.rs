@@ -6,6 +6,8 @@ mod lifecycle;
 mod pages;
 mod surfaces;
 mod tabs;
+mod tutorial;
+mod tutorial_limits;
 
 use super::*;
 use crate::state::Place;

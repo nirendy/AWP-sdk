@@ -7,11 +7,13 @@ use crate::{
     settings::UserPreferences,
     tabs::Tabs,
     task::{Stopped, Task},
+    tutorial::Tutorial,
 };
 use awp_core::{FileId, OverlapRuling};
 use awp_ui::{
     Cursor, ImportAction, ImportState, Personal, PublishAction, PublishModalState, SettingsAction,
-    TabAction, ThemeKind, UiEvent, tr, tr_relations, tr_remote, tr_studio, tr_views,
+    TabAction, ThemeKind, TutorialAction, TutorialAnchors, UiEvent, tr, tr_relations, tr_remote,
+    tr_studio, tr_views,
 };
 use std::path::{Path, PathBuf};
 
@@ -181,6 +183,7 @@ pub enum Action {
     Settings(SettingsAction),
     Output(Option<String>),
     Keep,
+    Tutorial(TutorialAction),
 }
 
 struct Opening {
@@ -231,6 +234,8 @@ pub struct Studio {
     pub personal: Personal,
     pub shown: Shown,
     pub background: Background,
+    pub tutorial: Tutorial,
+    pub anchors: TutorialAnchors,
     viewed: Option<u64>,
     opening: Option<Opening>,
     syncing: Option<Syncing>,

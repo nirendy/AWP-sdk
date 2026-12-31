@@ -75,8 +75,8 @@ macro_rules! tr_delivery {
     (view_remove) => {
         "Remove from the view"
     };
-    (view_keys) => {
-        "Enter chooses · Ctrl+Enter adds · Esc closes"
+    (view_keys_fmt) => {
+        "Enter chooses · {add} adds · Esc closes"
     };
     (receives) => {
         "Receives"
@@ -116,9 +116,6 @@ macro_rules! tr_delivery {
     };
     (sync_hint) => {
         "Fetch the newest files from every source"
-    };
-    (import_skill) => {
-        "Import a skill"
     };
     (toggle_sidebar) => {
         "Show or hide the sidebar"

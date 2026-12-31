@@ -1,7 +1,7 @@
 use super::StudioApp;
 use crate::keyboard::VIM;
 use crate::settings::{PreferenceKey, UserPreferences};
-use awp_ui::{Setting, SettingsAction, apply_theme};
+use awp_ui::{Setting, SettingsAction, TutorialAction, apply_theme};
 
 impl StudioApp {
     pub(super) fn show_preferences(&mut self, ctx: &egui::Context) {
@@ -29,11 +29,13 @@ impl StudioApp {
                 preferences.keymap_preset = UserPreferences::default().keymap_preset;
             }
             SettingsAction::Restore(is_on) => preferences.restore_session = is_on,
+            SettingsAction::StartTutorial => return self.guide(TutorialAction::Start, ctx),
             SettingsAction::Output(id) => return self.choose_output(Some(id)),
             SettingsAction::Reset(setting) => match setting {
                 Setting::Theme => preferences.reset(PreferenceKey::Theme),
                 Setting::Keymap => preferences.reset(PreferenceKey::Keymap),
                 Setting::RestoreSession => preferences.reset(PreferenceKey::RestoreSession),
+                Setting::Tutorial => preferences.reset(PreferenceKey::Tutorial),
                 Setting::OutputTarget => return self.choose_output(None),
                 Setting::TextSize => {
                     let shown = self.studio.shown.text_size;

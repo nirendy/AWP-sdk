@@ -35,6 +35,7 @@ pub struct DeliveryOutput {
     pub explain: bool,
     pub escape: bool,
     pub focused_row: Option<Rect>,
+    pub table: Option<Rect>,
 }
 
 struct Columns {
@@ -547,7 +548,7 @@ pub fn delivery_view(
     let follow = state.cursor.take_follow();
     let mut folded = None;
     let salt = ("delivery", report.receiver.id());
-    ScrollArea::vertical()
+    let shown = ScrollArea::vertical()
         .id_salt(salt)
         .auto_shrink(false)
         .show(ui, |ui| {
@@ -616,6 +617,9 @@ pub fn delivery_view(
                 }
             }
         });
+    let mut table = shown.inner_rect;
+    table.set_height(table.height().min(shown.content_size.y));
+    output.table = Some(table);
     if let Some((key, is_open)) = folded {
         state.fold(key, is_open);
     }

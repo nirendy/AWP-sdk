@@ -1,6 +1,6 @@
 use crate::place::{CenterTab, Pane, Place, Section};
 use crate::state::{Action, Studio};
-use awp_ui::{NavKey, TabAction};
+use awp_ui::{NavKey, TabAction, TutorialAction};
 use egui::{Context, Event, FocusDirection, Key, Modifiers, Popup, os::OperatingSystem};
 
 const PLACES: [Key; 6] = [
@@ -123,6 +123,8 @@ pub fn shortcuts(ctx: &Context, studio: &Studio) -> Vec<Action> {
         (Modifiers::NONE, Key::F8, Action::Jump(true)),
     ];
     if !ctx.text_edit_focused() {
+        let tutorial = Action::Tutorial(TutorialAction::Toggle);
+        bound.push((Modifiers::NONE, Key::F1, tutorial));
         bound.push((shift, Key::F12, Action::Usages));
         bound.push((Modifiers::ALT, Key::F12, Action::PeekUsages));
         bound.push((Modifiers::NONE, Key::F12, Action::Definition));

@@ -18,7 +18,7 @@ mod visual;
 mod workbench;
 
 pub use finding_groups::SurfaceFilter;
-pub use findings::{finding_count, finding_event};
+pub use findings::{FindingsMemo, finding_count, finding_event};
 pub use inspector::{inspector, use_at_cursor};
 pub use peek::{Peeked, Subject as PeekSubject, peek};
 #[cfg(test)]

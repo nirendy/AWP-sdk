@@ -1,5 +1,5 @@
 use super::Session;
-use crate::ready::Ready;
+use crate::memo::{Memo, Stamp};
 use crate::scope::Filter;
 use crate::views::SurfaceFilter;
 use awp_core::{
@@ -10,10 +10,10 @@ use awp_ui::{GroupData, GroupRow, IconKind, LinkKind, ProjectLink, ProjectRow, l
 use awp_workspace::{GroupMember, summarize_group};
 use std::collections::{BTreeMap, BTreeSet};
 
-type Key = (u64, Filter);
+type Key = (Stamp, Filter, String);
 
 #[derive(Default)]
-pub struct Groups(BTreeMap<GroupTarget, Ready<Key, GroupData>>);
+pub struct Groups(BTreeMap<GroupTarget, Memo<Key, GroupData>>);
 
 fn row(snapshot: &WorkspaceSnapshot, member: GroupMember) -> GroupRow {
     let (kind, icon) = match &member.detail {
@@ -83,11 +83,17 @@ fn is_shown(snapshot: &WorkspaceSnapshot, filter: &Filter, member: &GroupMember)
 }
 
 impl Session {
-    pub fn want_group(&mut self, ctx: &egui::Context, target: &GroupTarget, filter: &Filter) {
-        let key = (self.revision, filter.clone());
+    pub fn want_group(
+        &mut self,
+        ctx: &egui::Context,
+        target: &GroupTarget,
+        filter: &Filter,
+        today: String,
+    ) {
+        let key = (self.stamp, filter.clone(), today);
         let mut groups = std::mem::take(&mut self.groups);
-        let ready = groups.0.entry(target.clone()).or_default();
-        ready.want(ctx, key, || {
+        let group = groups.0.entry(target.clone()).or_default();
+        group.want(ctx, key, || {
             let (snapshot, target) = (self.snapshot.clone(), target.clone());
             let filter = filter.clone();
             let shown = SurfaceFilter::new(&self.snapshot, &filter);
@@ -203,5 +209,31 @@ impl Session {
             .find(is_named)
             .filter(|item| item.kind != SymbolKind::Module);
         symbol.map(|symbol| &symbol.id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Filter, GroupTarget, Session};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_group_is_counted_again_when_the_utc_day_changes() {
+        let starter = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/starter");
+        let loaded = crate::loading::load(starter.as_ref()).unwrap();
+        let mut session = Session::resuming(loaded, None);
+        let (ctx, filter) = (egui::Context::default(), Filter::default());
+        let target = GroupTarget::AllPolicies;
+        for today in ["2026-12-31", "2027-01-01"] {
+            let key = (session.stamp, filter.clone(), today.to_owned());
+            session.want_group(&ctx, &target, &filter, today.to_owned());
+            assert!(!session.groups.0[&target].is_settled(&key));
+            let start = Instant::now();
+            while !session.groups.0[&target].is_settled(&key) {
+                assert!(start.elapsed() < Duration::from_secs(10));
+                std::thread::yield_now();
+                session.want_group(&ctx, &target, &filter, today.to_owned());
+            }
+        }
     }
 }

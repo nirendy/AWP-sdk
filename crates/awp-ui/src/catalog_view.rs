@@ -1,10 +1,11 @@
 use crate::facts::{Link, chips, fact, lazily, links, masonry, names, row};
 use crate::icons::IconKind;
 use crate::overlay_records::{Records, Selection, source_text};
+use crate::overviews::nothing;
 use crate::remote::short_revision;
 use crate::theme::Theme;
 use crate::view_filter::ViewFilter;
-use crate::widgets::{badge, card, empty_state, meta, pill_button, section_header};
+use crate::widgets::{badge, card, meta, pill_button, section_header};
 use crate::{UiEvent, labels, tr, tr_views};
 use awp_core::{
     AddOnContract, AddOnInteraction, AddOnKind, AnyEntityId, CatalogAddOn, DocumentKind,
@@ -32,16 +33,6 @@ pub(crate) fn state_badges(ui: &mut Ui, item: &CatalogAddOn, theme: &Theme) {
     {
         badge(ui, text, state_color(text, theme), theme);
     }
-}
-
-fn nothing(ui: &mut Ui, theme: &Theme) {
-    empty_state(
-        ui,
-        IconKind::Overlay,
-        tr!(no_items),
-        tr!(no_items_hint),
-        theme,
-    );
 }
 
 fn add_on_card(
@@ -87,7 +78,7 @@ pub(crate) fn add_ons(
 ) -> Option<UiEvent> {
     let items = &selected.add_ons;
     if items.is_empty() {
-        nothing(ui, theme);
+        nothing(ui, IconKind::Overlay, false, theme);
     }
     let mut event = None;
     for kind in [
@@ -216,7 +207,7 @@ pub(crate) fn contracts(
     let contracts = &selected.contracts;
     let interactions = &selected.interactions;
     if contracts.is_empty() && interactions.is_empty() {
-        nothing(ui, theme);
+        nothing(ui, IconKind::Overlay, false, theme);
         return None;
     }
     let count = Some(contracts.len());
@@ -249,7 +240,7 @@ pub(crate) fn coverage(ui: &mut Ui, selected: &Selection<'_>, theme: &Theme) -> 
     let tracked = &selected.tracked;
     let ignored = &selected.ignored;
     if tracked.is_empty() && ignored.is_empty() {
-        nothing(ui, theme);
+        nothing(ui, IconKind::Overlay, false, theme);
         return None;
     }
     let count = Some(tracked.len());

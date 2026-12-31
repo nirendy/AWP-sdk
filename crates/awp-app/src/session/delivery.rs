@@ -1,5 +1,5 @@
-use super::{Insights, Session};
-use crate::task::{Stopped, Task};
+use super::Session;
+use crate::memo::{Memo, Stamp};
 use awp_core::{AnyEntityId, DeliveryReceiver, DeliveryReport, HarnessRecord, Span};
 use awp_core::{DeliveryItem, WorkspaceSnapshot};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,20 +26,19 @@ pub struct Finding {
     pub span: Option<Span>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Asked {
     receiver: DeliveryReceiver,
     harness: Option<String>,
-    revision: u64,
 }
+
+type Resolved = Memo<Stamp, Result<DeliveryReport, String>>;
 
 #[derive(Default)]
 pub(super) struct Deliveries {
     pub(super) opened_harness: Option<String>,
     pub(super) choices: BTreeMap<String, Option<String>>,
-    resolved: Vec<(Asked, Result<DeliveryReport, String>)>,
-    known: Option<u64>,
-    learning: Option<(u64, Task<Insights>)>,
+    resolved: Vec<(Asked, Resolved)>,
 }
 
 pub use awp_workspace::harness_choices;
@@ -179,7 +178,6 @@ impl Session {
         Some(Asked {
             receiver: self.receiver()?,
             harness: self.chosen_harness(),
-            revision: self.revision,
         })
     }
 
@@ -188,60 +186,25 @@ impl Session {
             return;
         };
         let resolved = &mut self.deliveries.resolved;
-        if resolved.iter().any(|(known, _)| *known == asked) {
-            return;
-        }
-        let harness = asked.harness.as_deref();
-        let report = awp_workspace::resolve_delivery(&self.snapshot, &asked.receiver, harness);
-        let report = report.map_err(|error| format!("{error:#}"));
-        let is_same =
-            |known: &Asked| (&known.receiver, &known.harness) == (&asked.receiver, &asked.harness);
-        resolved.retain(|(known, _)| !is_same(known));
-        resolved.truncate(REMEMBERED - 1);
-        resolved.insert(0, (asked, report));
-    }
-
-    pub(super) fn poll_insights(&mut self, ctx: &egui::Context) {
-        if !self.is_catching_up() {
-            self.deliveries.learning = None;
-            return;
-        }
-        let running = self.deliveries.learning.take();
-        let running = running.filter(|(revision, _)| *revision == self.revision);
-        match running.as_ref().map(|(_, task)| task.poll()) {
-            Some(Some(Ok(insights))) => self.keep_insights(insights),
-            Some(None) => self.deliveries.learning = running,
-            Some(Some(Err(Stopped))) => self.trust_insights(),
-            None => {
-                let snapshot = self.snapshot.clone();
-                let task = Task::spawn(ctx, move || Insights::of(&snapshot));
-                self.deliveries.learning = Some((self.revision, task));
-            }
-        }
-    }
-
-    pub(super) fn keep_insights(&mut self, insights: Insights) {
-        self.insights = insights;
-        self.trust_insights();
-    }
-
-    pub(super) fn trust_insights(&mut self) {
-        self.deliveries.known = Some(self.revision);
-    }
-
-    pub fn is_catching_up(&self) -> bool {
-        self.deliveries.known != Some(self.revision)
+        let place = resolved.iter().position(|(known, _)| *known == asked);
+        let place = place.unwrap_or_else(|| {
+            resolved.truncate(REMEMBERED - 1);
+            resolved.insert(0, (asked.clone(), Resolved::default()));
+            0
+        });
+        resolved[place].1.get(self.stamp, || {
+            let harness = asked.harness.as_deref();
+            let report = awp_workspace::resolve_delivery(&self.snapshot, &asked.receiver, harness);
+            report.map_err(|error| format!("{error:#}"))
+        });
     }
 
     pub fn delivered(&self) -> Option<&Result<DeliveryReport, String>> {
-        let receiver = self.receiver()?;
-        let harness = self.chosen_harness();
+        let asked = self.asked()?;
         let mut resolved = self.deliveries.resolved.iter();
-        let same = resolved
-            .clone()
-            .find(|(asked, _)| (&asked.receiver, &asked.harness) == (&receiver, &harness));
-        let same = same.or_else(|| resolved.find(|(asked, _)| asked.receiver == receiver));
-        same.map(|(_, report)| report)
+        let same = resolved.clone().find(|(known, _)| *known == asked);
+        let same = same.or_else(|| resolved.find(|(known, _)| known.receiver == asked.receiver));
+        same?.1.latest()
     }
 
     pub fn jump_to_difference(&mut self, is_forward: bool) -> bool {
@@ -250,8 +213,9 @@ impl Session {
             return false;
         };
         let mut resolved = self.deliveries.resolved.iter();
-        match resolved.find(|(known, _)| *known == asked) {
-            Some((_, Ok(report))) => self.delivery.jump(report, is_forward),
+        let report = resolved.find(|(known, _)| *known == asked);
+        match report.and_then(|(_, report)| report.latest()) {
+            Some(Ok(report)) => self.delivery.jump(report, is_forward),
             _ => false,
         }
     }

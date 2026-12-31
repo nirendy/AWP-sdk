@@ -1,10 +1,10 @@
 use crate::session::PendingProposal;
 use crate::session::Session;
 use crate::state::{Action, Pane, Studio};
-use awp_core::{FileId, Span};
+use awp_core::FileId;
 use awp_ui::{
-    IconKind, NavKey, Step, Stop, Theme, TreeItem, UiEvent, badge, empty_state, pill_button, tr,
-    tr_delivery, tr_remote, tree_row,
+    IconKind, NavKey, Step, Stop, Theme, TreeItem, UiEvent, badge, empty_state, first_line,
+    pill_button, tr, tr_delivery, tr_remote, tree_row,
 };
 use egui::{Label, Response, RichText, ScrollArea, Ui};
 
@@ -43,18 +43,10 @@ pub fn file_proposals(
     }
 }
 
-fn first_line(file: &FileId) -> UiEvent {
+fn opened(file: &FileId) -> UiEvent {
     UiEvent::OpenSource {
         id: String::new(),
-        span: Span {
-            file: file.clone(),
-            start_byte: 0,
-            end_byte: 0,
-            start_line: 1,
-            start_col: 1,
-            end_line: 1,
-            end_col: 1,
-        },
+        span: first_line(file),
     }
 }
 
@@ -109,7 +101,7 @@ pub fn changes(
         if let Some(Step::Open(key)) = studio.list.step(*key, &stops)
             && let Some(file) = key.parse::<usize>().ok().and_then(|at| files.get(at))
         {
-            actions.push(Action::Ui(first_line(file)));
+            actions.push(Action::Ui(opened(file)));
         }
     }
     studio.list.settle(&stops);
@@ -192,7 +184,7 @@ fn file_row(
     let id = ui.make_persistent_id(("change", place));
     let response = tree_row(ui, id, item, theme).response;
     if response.clicked() {
-        actions.push(Action::Ui(first_line(file)));
+        actions.push(Action::Ui(opened(file)));
     }
     response
 }

@@ -2,12 +2,14 @@ use crate::{
     history::History,
     layout::Layout,
     loading::{Loaded, Problem, load},
+    memo::{Memo, Stamp},
     scope::Filter,
     session::{CompileProblem, Compiled, PendingProposal, SaveReport, Session},
     settings::UserPreferences,
     tabs::Tabs,
     task::{Stopped, Task},
     tutorial::Tutorial,
+    views::FindingsMemo,
 };
 use awp_core::{FileId, OverlapRuling};
 use awp_ui::{
@@ -236,7 +238,8 @@ pub struct Studio {
     pub background: Background,
     pub tutorial: Tutorial,
     pub anchors: TutorialAnchors,
-    viewed: Option<u64>,
+    pub findings: FindingsMemo,
+    viewed: Memo<Stamp, ()>,
     opening: Option<Opening>,
     syncing: Option<Syncing>,
     preparing: Option<Preparing>,
@@ -375,22 +378,22 @@ impl Studio {
         let Some(session) = &self.session else {
             return;
         };
-        if self.viewed != Some(session.revision()) {
-            self.viewed = Some(session.revision());
+        self.viewed.get(session.stamp(), || {
             self.filter.resolve(&session.snapshot);
-        }
+        });
         self.sync_shown(ctx);
         self.beside(|studio| studio.sync_shown(ctx));
     }
 
     fn sync_shown(&mut self, ctx: &egui::Context) {
         let group = self.group_target().filter(|_| self.shows_group());
+        let today = self.today();
         let Some(session) = &mut self.session else {
             return;
         };
         session.resolve_deliveries();
         if let Some(group) = group {
-            session.want_group(ctx, &group, &self.filter);
+            session.want_group(ctx, &group, &self.filter, today);
         }
     }
 

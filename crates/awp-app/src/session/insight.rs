@@ -1,5 +1,6 @@
 use super::delivery::{Finding, delivery_findings};
 use super::{Session, ruling};
+use crate::memo::{Memo, Stamp};
 use awp_core::{
     AnyEntityId, DiffLine, GlossaryUsage, InstructionSurface, OverlapRuling, RelationIndex, Span,
     SurfaceFinding, SurfaceReport, WorkspaceSnapshot,
@@ -26,17 +27,7 @@ impl Insights {
     }
 }
 
-pub struct Compared {
-    revision: u64,
-    finding: SurfaceFinding,
-    lines: Vec<DiffLine>,
-}
-
-impl Compared {
-    pub fn lines(&self) -> &[DiffLine] {
-        &self.lines
-    }
-}
+pub type Compared = Memo<(Stamp, SurfaceFinding), Vec<DiffLine>>;
 
 fn text<'a>(snapshot: &'a WorkspaceSnapshot, surface: &InstructionSurface) -> Option<&'a str> {
     let mut skills = snapshot.skills.iter();
@@ -62,30 +53,26 @@ impl Session {
         &self.insights.findings
     }
 
-    pub fn compare(
+    pub fn surface(&self, id: &str) -> Option<&InstructionSurface> {
+        let mut surfaces = self.insights.surfaces.surfaces.iter();
+        surfaces.find(|item| item.id == id)
+    }
+
+    pub fn compare<'a>(
         &self,
-        known: Option<Compared>,
+        compared: &'a mut Compared,
         finding: Option<&SurfaceFinding>,
-    ) -> Option<Compared> {
-        let finding = finding?;
-        let is_known =
-            |known: &Compared| known.revision == self.revision && known.finding == *finding;
-        if let Some(known) = known.filter(is_known) {
-            return Some(known);
-        }
-        let text_of = |id: &str| {
-            let mut surfaces = self.insights.surfaces.surfaces.iter();
-            text(&self.snapshot, surfaces.find(|item| item.id == id)?)
+    ) -> &'a [DiffLine] {
+        let Some(finding) = finding else {
+            return &[];
         };
-        let right = finding.right.as_deref().and_then(text_of);
-        let lines = match (text_of(&finding.left), right) {
-            (Some(left), Some(right)) => awp_remote::diff_lines(left, right).0,
-            _ => Vec::new(),
-        };
-        Some(Compared {
-            revision: self.revision,
-            finding: finding.clone(),
-            lines,
+        compared.get((self.stamp, finding.clone()), || {
+            let text_of = |id: &str| text(&self.snapshot, self.surface(id)?);
+            let right = finding.right.as_deref().and_then(text_of);
+            match (text_of(&finding.left), right) {
+                (Some(left), Some(right)) => awp_remote::diff_lines(left, right).0,
+                _ => Vec::new(),
+            }
         })
     }
 

@@ -1,5 +1,5 @@
 use super::Studio;
-use crate::ready::Ready;
+use crate::memo::{Memo, Stamp};
 use crate::session::Session;
 use crate::task::{Stopped, Task};
 use awp_core::{FileId, SourceId, Span, WorkspaceSnapshot};
@@ -20,8 +20,8 @@ pub type Impacts = Task<BTreeMap<SourceId, Impact>>;
 
 #[derive(Default)]
 pub struct Background {
-    pub search: Ready<SearchKey, Found>,
-    pub sources: Ready<(u64, std::path::PathBuf), Inspected>,
+    pub search: Memo<SearchKey, Found>,
+    pub sources: Memo<(Stamp, std::path::PathBuf), Inspected>,
 }
 
 fn found(snapshot: &WorkspaceSnapshot, query: &ContentSearchQuery) -> Found {
@@ -149,7 +149,7 @@ impl Background {
         };
         let location = session.location().to_owned();
         self.sources
-            .want(ctx, (session.revision(), location.clone()), || {
+            .want(ctx, (session.stamp(), location.clone()), || {
                 let (manifest, text) = (manifest.clone(), text.to_owned());
                 move || {
                     let found = awp_remote::inspect_workspace(&location, manifest, text);
@@ -163,7 +163,7 @@ impl Background {
 
 pub fn search_key(session: &Session, state: &SearchState) -> SearchKey {
     (
-        session.revision(),
+        session.stamp().text,
         state.query.clone(),
         state.path.clone(),
         state.is_case_sensitive,

@@ -2,6 +2,7 @@ use crate::cursor::{Cursor, NavKey, PageOutput, flat};
 use crate::delivery_rows::part_name;
 use crate::facts::fact;
 use crate::icons::{IconKind, paint_icon};
+use crate::page_views::first_line;
 use crate::reasons_view::list_row;
 use crate::responsibility::{Topics, responsibility_matrix};
 use crate::surface_compare::{compare, is_about, is_rulable, settled};
@@ -10,7 +11,7 @@ use crate::tree_row::{TREE_ROW, TreeItem, tree_row};
 use crate::widgets::{elided, empty_state, meta, paint_left, section_header};
 use crate::{UiEvent, labels, tr_delivery, tr_relations};
 use awp_core::{
-    DiffLine, InstructionSurface, OverlapRuling, Responsibility, Span, SurfaceFinding,
+    DiffLine, InstructionSurface, OverlapRuling, Responsibility, SurfaceFinding,
     SurfaceFindingKind, SurfaceReport, WorkspaceSnapshot,
 };
 use egui::{
@@ -101,18 +102,7 @@ pub fn surface_source(
         .find(|item| item.id.as_str() == surface.id);
     let span = match skill {
         Some(skill) => skill.span.clone(),
-        None => {
-            let file = snapshot.file(surface.file.as_ref()?)?;
-            Span {
-                file: file.id.clone(),
-                start_byte: 0,
-                end_byte: 0,
-                start_line: 1,
-                start_col: 1,
-                end_line: 1,
-                end_col: 1,
-            }
-        }
+        None => first_line(&snapshot.file(surface.file.as_ref()?)?.id),
     };
     Some(UiEvent::OpenSource {
         id: surface.id.clone(),

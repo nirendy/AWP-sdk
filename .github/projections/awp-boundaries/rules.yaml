@@ -11,7 +11,8 @@ tables:
       - {key: awp-workspace, imports: [awp-core, awp-lang]}
       - {key: awp-remote, imports: [awp-core, awp-workspace]}
       - {key: awp-cli, imports: [awp-core, awp-lang, awp-workspace, awp-remote]}
-      - {key: awp-ui, imports: [awp-core]}
+      - {key: awp-spotlight, imports: []}
+      - {key: awp-ui, imports: [awp-core, awp-spotlight]}
       - {key: awp-app, imports: [awp-core, awp-lang, awp-workspace, awp-remote, awp-cli, awp-ui]}
 rules:
   - id: respect-crate-boundaries

@@ -204,9 +204,10 @@ fn clearing_a_filter_restores_hidden_items_and_their_problems() {
     let hidden = format!(tr_views!(filtered_count_fmt), filtered = 0, total = count);
     let warnings = |count| format!(tr_delivery!(warnings_fmt), count = count);
     assert!(stage.shows(&warnings(hidden)) && !stage.shows("bakery-Sheet"));
-    assert!(stage.shows(tr_delivery!(hidden_all)));
+    let locale = awp_ui::Locale::En;
+    assert!(stage.shows(&locale.hidden_all()));
     let rows = stage.painted(Vec::new());
-    let (_, tail) = tr_delivery!(hidden_fmt).split_once(' ').unwrap();
+    let tail = locale.show_all();
     let row = rows.iter().find(|(text, _)| text.ends_with(tail)).unwrap();
     stage.press_text(&row.0);
     assert!(stage.shows("bakery-Sheet"));
@@ -217,7 +218,8 @@ fn clearing_a_filter_restores_hidden_items_and_their_problems() {
 #[test]
 fn view_as_picks_a_project_by_its_title() {
     let (_scratch, mut stage) = shop();
-    let whole = format!(tr_delivery!(view_as_fmt), name = tr_delivery!(view_whole));
+    let l = awp_ui::Locale::En;
+    let whole = l.view_button(l.view_whole());
     stage.press_text(&whole);
     stage.frame(vec![Event::Text("bind".into())]);
     stage.press_text(&spaced("Paper·Bindery"));

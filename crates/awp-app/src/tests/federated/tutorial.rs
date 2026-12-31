@@ -1,9 +1,10 @@
 use super::journey::copied_example;
 use super::*;
+use crate::guidance::TOUR;
 use crate::layout::Showing;
 use crate::tabs::Page;
 use awp_ui::{
-    Anchor, Setting, SettingsAction, TutorialAction, TutorialStep, tr_relations, tr_tutorial,
+    Anchor, Locale, Setting, SettingsAction, TutorialAction, TutorialStep, tr_relations,
     tutorial_card_id,
 };
 use egui::StrokeKind;
@@ -45,7 +46,7 @@ impl Stage {
 
     pub(super) fn is_done(&self) -> bool {
         let tour = self.tour();
-        tour.done[tour.step as usize]
+        tour.done.contains(&tour.step)
     }
 
     pub(super) fn spotlights(&mut self) -> Vec<Rect> {
@@ -122,13 +123,13 @@ fn every_entry_point_opens_the_tour_and_none_opens_it_unasked() {
     assert!(!stage.tour().is_open);
 
     stage.click(more.unwrap().center());
-    stage.press_text(tr_tutorial!(menu));
+    stage.press_text(Locale::En.menu());
     assert!(stage.tour().is_open);
     stage.guide(TutorialAction::Go(TutorialStep::Tabs));
     stage.guide(TutorialAction::Close);
     for (name, step) in [
-        (tr_tutorial!(start), TutorialStep::Tabs),
-        (tr_tutorial!(restart), TutorialStep::Places),
+        (Locale::En.start(), TutorialStep::Tabs),
+        (Locale::En.restart(), TutorialStep::Places),
     ] {
         stage.chord(Modifiers::COMMAND, Key::P);
         stage.frame(vec![Event::Text(name.to_owned())]);
@@ -138,7 +139,7 @@ fn every_entry_point_opens_the_tour_and_none_opens_it_unasked() {
         stage.guide(TutorialAction::Close);
     }
     stage.chord(Modifiers::COMMAND, Key::Comma);
-    stage.press_text(tr_tutorial!(setting_start));
+    stage.press_text(Locale::En.setting_start());
     assert!(stage.tour().is_open);
 }
 
@@ -146,7 +147,7 @@ fn every_entry_point_opens_the_tour_and_none_opens_it_unasked() {
 fn the_card_never_covers_its_target_in_any_step_or_window() {
     for size in [FULL, Vec2::new(1000.0, 700.0), NARROW] {
         let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, size);
-        for step in TutorialStep::ALL {
+        for &step in TOUR {
             stage.guide(TutorialAction::Go(step));
             stage.check_card();
             stage.guide(TutorialAction::Show);
@@ -174,12 +175,12 @@ fn the_card_never_covers_its_target_in_any_step_or_window() {
 #[test]
 fn next_back_and_the_numbers_move_through_the_steps() {
     let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, FULL);
-    for step in &TutorialStep::ALL[1..] {
-        stage.press_text(tr_tutorial!(next));
+    for step in &TOUR[1..] {
+        stage.press_text(Locale::En.next());
         assert_eq!(stage.tour().step, *step);
-        assert!(stage.shows(step.title()));
+        assert!(stage.shows(&step.title(Locale::En)));
     }
-    stage.press_text(tr_tutorial!(back));
+    stage.press_text(Locale::En.back());
     assert_eq!(stage.tour().step, TutorialStep::Search);
     stage.press_text("4");
     assert_eq!(stage.tour().step, TutorialStep::ViewAs);
@@ -187,7 +188,7 @@ fn next_back_and_the_numbers_move_through_the_steps() {
 
 #[test]
 fn a_real_action_completes_each_step_and_a_demonstration_does_not() {
-    for step in TutorialStep::ALL {
+    for &step in TOUR {
         let (_scratch, mut stage) = Stage::at_step(step, FULL);
         stage.guide(TutorialAction::Show);
         stage.frame(Vec::new());
@@ -213,7 +214,7 @@ fn a_real_action_completes_each_step_and_a_demonstration_does_not() {
             TutorialStep::Tabs => stage.chord(Modifiers::CTRL, Key::Tab),
             TutorialStep::Search => {
                 stage.chord(Modifiers::COMMAND, Key::P);
-                assert!(!stage.shows(tr_tutorial!(try_now)));
+                assert!(!stage.shows(Locale::En.try_now()));
                 stage.keys(&[Key::Escape]);
                 assert!(stage.tour().is_open);
             }
@@ -221,7 +222,7 @@ fn a_real_action_completes_each_step_and_a_demonstration_does_not() {
         }
         stage.frame(Vec::new());
         assert!(stage.is_done(), "{step:?}");
-        assert!(stage.shows(tr_tutorial!(done)));
+        assert!(stage.shows(Locale::En.done()));
         assert_eq!(stage.tour().step, step);
     }
 }
@@ -231,10 +232,10 @@ fn show_me_clears_a_filter_only_when_it_hides_the_page() {
     for size in [FULL, NARROW] {
         let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, size);
         let first = stage.app.studio.section.place();
-        stage.press_text(tr_tutorial!(show));
+        stage.press_text(Locale::En.show());
         assert_ne!(stage.app.studio.section.place(), first);
         let mut cleared = Vec::new();
-        for step in &TutorialStep::ALL[1..] {
+        for step in &TOUR[1..] {
             let snapshot = session(&mut stage.app.studio).snapshot.clone();
             let archive = snapshot
                 .projects
@@ -244,7 +245,7 @@ fn show_me_clears_a_filter_only_when_it_hides_the_page() {
             let filter = Filter::new([archive], Default::default(), &snapshot);
             stage.act(Action::Filter(filter.clone()));
             stage.guide(TutorialAction::Go(*step));
-            stage.press_text(tr_tutorial!(show));
+            stage.press_text(Locale::En.show());
             stage.frame(Vec::new());
             let studio = &stage.app.studio;
             assert!(studio.tutorial.is_on_page(studio), "{step:?}");
@@ -282,7 +283,12 @@ fn show_me_clears_a_filter_only_when_it_hides_the_page() {
 #[test]
 fn controls_stay_live_inside_and_outside_the_spotlight() {
     let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, FULL);
-    stage.press_text(tr_delivery!(place_reasons));
+    let list = stage.app.studio.anchors.get(Anchor::PlacesList).unwrap();
+    let rows = stage.painted(Vec::new());
+    let row = rows
+        .iter()
+        .find(|(label, rect)| label == Place::Reasons.title() && list.contains(rect.center()));
+    stage.click(row.unwrap().1.center());
     assert_eq!(stage.app.studio.section.place(), Place::Reasons);
     assert!(stage.is_done());
     let button = stage.app.studio.anchors.get(Anchor::WorkspaceButton);
@@ -384,10 +390,10 @@ fn only_finish_records_completion_and_an_older_file_still_loads() {
     assert!(!is_completed());
     stage.guide(TutorialAction::Start);
     assert_eq!(stage.tour().step, TutorialStep::Workspace);
-    stage.press_text(tr_tutorial!(finish));
+    stage.press_text(Locale::En.finish());
     assert!(!stage.tour().is_open && is_completed());
     stage.act(Action::Section(Section::Settings));
-    assert!(stage.shows(tr_tutorial!(completed)));
+    assert!(stage.shows(Locale::En.completed()));
     stage.act(Action::Settings(SettingsAction::Reset(Setting::Tutorial)));
     assert!(!is_completed());
     stage.guide(TutorialAction::Start);

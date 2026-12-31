@@ -1,5 +1,5 @@
-use super::*;
-use crate::tutorial_place::{Site, around, place};
+use crate::placement::{Site, around, place};
+use egui::{Pos2, Rect};
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, bottom))
@@ -75,63 +75,5 @@ fn the_card_stays_in_the_window_and_off_every_spotlight() {
                 }
             }
         }
-    }
-}
-
-#[test]
-fn the_lessons_teach_how_to_edit_save_compile_and_import() {
-    use crate::{tr, tr_studio, tr_views};
-    use egui::Key;
-    let taught = |step: TutorialStep, wanted: &[&str], keys: &[(Modifiers, Key)]| {
-        let lesson = step.lesson();
-        let text = lesson.notes.join(" ");
-        for word in wanted {
-            assert!(text.contains(word), "{step:?}{word}");
-        }
-        let mut caps = lesson.keys.iter().flat_map(|group| group.caps);
-        for (modifiers, key) in keys {
-            let cap = egui::KeyboardShortcut::new(*modifiers, *key);
-            assert!(caps.any(|shown| *shown == cap), "{step:?}{key:?}");
-        }
-    };
-    let both = Modifiers::COMMAND | Modifiers::SHIFT;
-    taught(
-        TutorialStep::Tabs,
-        &[tr!(mode_source), tr!(mode_split), tr!(save), tr!(save_all)],
-        &[
-            (Modifiers::COMMAND, Key::E),
-            (Modifiers::COMMAND, Key::S),
-            (both, Key::S),
-        ],
-    );
-    let compile = [tr!(compile), tr_studio!(sources_page)];
-    taught(TutorialStep::Workspace, &compile, &[]);
-    taught(TutorialStep::Patches, &[tr_views!(import_skill)], &[]);
-}
-
-#[test]
-fn keys_are_named_for_the_system_that_runs_the_app() {
-    use egui::os::OperatingSystem;
-    for (os, wanted) in [
-        (OperatingSystem::Nix, "Ctrl+["),
-        (OperatingSystem::Mac, "Cmd+["),
-    ] {
-        let mut stage = Stage::new();
-        stage.ctx.set_os(os);
-        let page = TutorialPage {
-            step: TutorialStep::Tabs,
-            done: &Default::default(),
-            is_scarce: false,
-            site: site(
-                (
-                    rect(0.0, 0.0, 1000.0, 700.0),
-                    rect(0.0, 38.0, 1000.0, 674.0),
-                ),
-                &[],
-            ),
-            drawer: None,
-        };
-        let texts = stage.texts(|ui, theme| tutorial_view(ui.ctx(), &page, theme));
-        assert!(texts.iter().any(|text| text == wanted), "{texts:?}");
     }
 }

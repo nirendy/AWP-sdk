@@ -310,7 +310,7 @@ macro_rules! tr_views {
         "Import a skill from a Git repository to track it here."
     };
     (import_skill) => {
-        "Import external skill"
+        $crate::Locale::En.key_import()
     };
     (import_name) => {
         "Name"

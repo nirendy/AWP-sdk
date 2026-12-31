@@ -128,7 +128,19 @@ pub(crate) fn place(site: &Site<'_>, height: impl Fn(f32) -> f32) -> Placement {
             card.set_top(card.top().max(header.min(space.bottom() - SHORTEST)));
             (card, false)
         }
-        false => stacked(space, site.rows, height(space.width())),
+        false => {
+            let mut tall = height(space.width());
+            if site.rows.is_none() {
+                let last = holes
+                    .iter()
+                    .filter(|hole| is_inside(hole))
+                    .map(|hole| hole.top())
+                    .fold(space.top(), f32::max);
+                let free = space.bottom() - last - APART - HEADER;
+                tall = tall.min(free.max(SHORTEST));
+            }
+            stacked(space, site.rows, tall)
+        }
     };
     for hole in holes.iter_mut().filter(|hole| is_inside(hole)) {
         match (is_beside, is_above) {

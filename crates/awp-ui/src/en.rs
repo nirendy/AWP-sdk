@@ -12,15 +12,6 @@ macro_rules! tr {
     (open_workspace) => {
         "Open workspace"
     };
-    (compile) => {
-        "Compile"
-    };
-    (save) => {
-        "Save"
-    };
-    (save_all) => {
-        "Save all"
-    };
     (skills) => {
         "Skills"
     };

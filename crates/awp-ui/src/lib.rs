@@ -21,7 +21,6 @@ mod en_delivery;
 mod en_relations;
 mod en_remote;
 mod en_studio;
-mod en_tutorial;
 mod en_views;
 mod facts;
 mod glossary_map;
@@ -29,6 +28,9 @@ mod glossary_view;
 mod group_page;
 mod grouping;
 mod guard_view;
+mod guide_copy;
+mod guide_lookup;
+mod guide_terms;
 mod highlight;
 mod icons;
 mod import_modal;
@@ -69,7 +71,6 @@ mod tab_strip;
 mod theme;
 mod tiles;
 mod tree_row;
-mod tutorial_place;
 mod tutorial_steps;
 mod tutorial_view;
 mod view_filter;
@@ -80,6 +81,7 @@ mod workflow_rail;
 mod workflow_text;
 mod workflow_view;
 
+pub use awp_spotlight::Site;
 pub use base_view::{BaseMode, BaseState, UpstreamBases};
 pub use budget_view::{budget_card, budget_overview};
 pub use command_palette::{
@@ -97,6 +99,9 @@ pub use facts::{lazily, masonry};
 pub use glossary_view::{GlossaryFilter, GlossaryState, avoid_hits, glossary_view, term_view};
 pub use group_page::{GroupData, GroupPage, GroupRow, GroupState, group_page};
 pub use guard_view::{guard_overview, guard_view};
+pub use guide_copy::Locale;
+pub use guide_lookup::HelpEntry;
+pub use guide_terms::Concept;
 pub use highlight::{HighlightKind, highlight_kind_for_path};
 pub use icons::{IconKind, icon_button, paint_icon};
 pub use import_modal::{ImportAction, ImportDraft, ImportState, import_modal, import_targets};
@@ -144,9 +149,8 @@ pub use theme::{
 pub use tree_row::{
     TREE_ROW, TreeItem, TreeResponse, chrome_button, paint_focus, status_item, tree_row,
 };
-pub use tutorial_place::Site;
-pub use tutorial_steps::{Anchor, TutorialAnchors, TutorialStep};
-pub use tutorial_view::{TutorialAction, TutorialPage, tutorial_card_id, tutorial_view};
+pub use tutorial_steps::{Anchor, Keys, Lesson, TutorialAnchors, TutorialStep};
+pub use tutorial_view::{TutorialAction, TutorialPage, cap_text, tutorial_card_id, tutorial_view};
 pub use view_filter::ViewFilter;
 pub use widgets::{
     NavItem, badge, card, diagnostic_row, empty_state, pill_button, rating_card, search_field,

@@ -1,0 +1,11 @@
+{
+  "id": "awp-guidance",
+  "title": "Studio · Lessons, controls and glossary",
+  "extractor": {
+    "command": ["uv", "run", "--no-project", "--offline", "--with-requirements", "tools/analysis/requirements.txt", "python", "-B", "-m", "tools.projections.guidance"],
+    "sources": ["tools/projections/guidance.py", "tools/analysis/guidance.py", "tools/analysis/rust.py", "tools/analysis/requirements.txt"],
+    "access": "files"
+  },
+  "renderer": "architecture",
+  "execution": {"determinism": "pure", "environment": ["UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"], "scope": ["crates/awp-app/src", "crates/awp-ui/src"]}
+}

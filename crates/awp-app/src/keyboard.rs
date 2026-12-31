@@ -1,16 +1,9 @@
-use crate::place::{CenterTab, Pane, Place, Section};
+use crate::commands::Bindings;
+use crate::place::{CenterTab, Pane};
 use crate::state::{Action, Studio};
-use awp_ui::{NavKey, TabAction, TutorialAction};
-use egui::{Context, Event, FocusDirection, Key, Modifiers, Popup, os::OperatingSystem};
+use awp_ui::{NavKey, TabAction};
+use egui::{Context, Event, FocusDirection, Key, Modifiers, Popup};
 
-const PLACES: [Key; 6] = [
-    Key::Num1,
-    Key::Num2,
-    Key::Num3,
-    Key::Num4,
-    Key::Num5,
-    Key::Num6,
-];
 const ARROWS: [Key; 4] = [
     Key::ArrowUp,
     Key::ArrowDown,
@@ -20,7 +13,7 @@ const ARROWS: [Key; 4] = [
 
 pub const VIM: &str = "vim";
 
-const VIM_KEYS: [(Key, Key); 4] = [
+pub const VIM_KEYS: [(Key, Key); 4] = [
     (Key::H, Key::ArrowLeft),
     (Key::J, Key::ArrowDown),
     (Key::K, Key::ArrowUp),
@@ -91,60 +84,7 @@ impl Keyboard {
 }
 
 pub fn shortcuts(ctx: &Context, studio: &Studio) -> Vec<Action> {
-    let shift = Modifiers::SHIFT;
-    let command = Modifiers::COMMAND;
-    let edits_words = ctx.os() == OperatingSystem::Mac && ctx.text_edit_focused();
-    let tabs = Modifiers::CTRL;
-    let mut bound = vec![
-        (command | shift, Key::F, Action::Section(Section::Search)),
-        (command | shift, Key::T, Action::Tabs(TabAction::Reopen)),
-        (tabs | shift, Key::Tab, Action::Tabs(TabAction::Next(false))),
-        (tabs, Key::Tab, Action::Tabs(TabAction::Next(true))),
-        (command, Key::W, Action::Tabs(TabAction::CloseActive)),
-        (
-            command,
-            Key::Backslash,
-            Action::Tabs(TabAction::ToggleCompare),
-        ),
-        (command, Key::Comma, Action::Section(Section::Settings)),
-        (command | shift, Key::S, Action::SaveAll),
-        (command | shift, Key::L, Action::ChooseView),
-        (command | shift, Key::P, Action::Palette),
-        (command, Key::S, Action::Save),
-        (command, Key::P, Action::Palette),
-        (command, Key::K, Action::Palette),
-        (command, Key::B, Action::Toggle(Pane::Sidebar)),
-        (command, Key::I, Action::Toggle(Pane::Inspector)),
-        (command, Key::OpenBracket, Action::Back),
-        (command, Key::CloseBracket, Action::Forward),
-        (shift, Key::F6, Action::Cycle(false)),
-        (Modifiers::NONE, Key::F6, Action::Cycle(true)),
-        (shift, Key::F8, Action::Jump(false)),
-        (Modifiers::NONE, Key::F8, Action::Jump(true)),
-    ];
-    if !ctx.text_edit_focused() {
-        let tutorial = Action::Tutorial(TutorialAction::Toggle);
-        bound.push((Modifiers::NONE, Key::F1, tutorial));
-        bound.push((shift, Key::F12, Action::Usages));
-        bound.push((Modifiers::ALT, Key::F12, Action::PeekUsages));
-        bound.push((Modifiers::NONE, Key::F12, Action::Definition));
-    }
-    if !edits_words {
-        bound.push((Modifiers::ALT, Key::ArrowLeft, Action::Back));
-        bound.push((Modifiers::ALT, Key::ArrowRight, Action::Forward));
-    }
-    for (key, place) in PLACES.into_iter().zip(Place::ALL) {
-        bound.push((command, key, Action::Place(place)));
-    }
-    if let Some((next, previous)) = neighbours(studio) {
-        bound.push((command | shift, Key::E, Action::Tab(previous)));
-        bound.push((command, Key::E, Action::Tab(next)));
-    }
-    let pressed: Vec<_> = ctx.input_mut(|input| {
-        let pressed = bound.into_iter();
-        let pressed = pressed.filter(|(modifiers, key, _)| input.consume_key(*modifiers, *key));
-        pressed.map(|(_, _, action)| action).collect()
-    });
+    let pressed = Bindings::active(ctx, studio).pressed(ctx, studio);
     let switches = |action: &Action| matches!(action, Action::Tabs(TabAction::Next(_)));
     if pressed.iter().any(switches) {
         ctx.memory_mut(|memory| memory.move_focus(FocusDirection::None));
@@ -152,7 +92,7 @@ pub fn shortcuts(ctx: &Context, studio: &Studio) -> Vec<Action> {
     pressed
 }
 
-fn neighbours(studio: &Studio) -> Option<(CenterTab, CenterTab)> {
+pub fn neighbours(studio: &Studio) -> Option<(CenterTab, CenterTab)> {
     let tabs = studio.tabs();
     let place = tabs.iter().position(|tab| *tab == studio.shown_tab())?;
     let count = tabs.len();

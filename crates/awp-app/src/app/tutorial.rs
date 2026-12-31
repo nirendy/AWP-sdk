@@ -221,8 +221,19 @@ impl StudioApp {
                 tutorial.done = Default::default();
                 self.go(TutorialStep::default());
             }
+            TutorialAction::Lookup => {
+                tutorial.lookup = !tutorial.lookup;
+                tutorial.forget();
+            }
+            TutorialAction::Language(locale) => {
+                self.settings.preferences.guide_locale = locale;
+                self.save_settings();
+            }
             TutorialAction::Go(step) => self.go(step),
-            TutorialAction::Show => self.demonstrate(ctx),
+            TutorialAction::Show => {
+                tutorial.lookup = false;
+                self.demonstrate(ctx);
+            }
             TutorialAction::Finish => {
                 self.leave_tutorial();
                 self.studio.tutorial = Tutorial::default();
@@ -278,13 +289,16 @@ impl StudioApp {
         if !self.studio.tutorial.is_open {
             return;
         }
+        self.studio.tutorial.was_typing = ctx.text_edit_focused();
+        if self.studio.tutorial.lookup {
+            return;
+        }
         let is_scarce = is_scarce(self.studio.tutorial.step, &self.studio);
         let now = Seen::of(
             &self.studio,
             (self.palette.open, input.has_enter, is_scarce),
         );
         let tutorial = &mut self.studio.tutorial;
-        tutorial.was_typing = ctx.text_edit_focused();
         let was_scarce = std::mem::replace(&mut tutorial.is_scarce, is_scarce);
         if tutorial.watch(now, input.is_user) || was_scarce != is_scarce {
             ctx.request_repaint();

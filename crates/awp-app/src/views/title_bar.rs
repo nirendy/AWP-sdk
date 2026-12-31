@@ -1,10 +1,10 @@
 use super::menu::{Entry, menu};
 use super::view_as::view_as;
+use crate::commands::{Bindings, Command, workspace_commands};
 use crate::state::{Action, Notice, Pane, Section, Studio, Tone};
 use awp_ui::{
-    Anchor, IconKind, Theme, ThemeKind, TutorialAction, UiEvent, chrome_button, icon_button,
-    paint_icon, pill_button, remote_status_pill, tr, tr_delivery, tr_remote, tr_studio,
-    tr_tutorial, tr_views,
+    Anchor, IconKind, Theme, ThemeKind, TutorialAction, chrome_button, icon_button, paint_icon,
+    pill_button, remote_status_pill, tr, tr_delivery, tr_remote, tr_studio,
 };
 use egui::{Align, Key, Label, Layout, Popup, PopupCloseBehavior, RichText, Sense, TextEdit};
 use egui::{Id, Rect, Ui, Vec2};
@@ -53,8 +53,15 @@ pub fn title_bar(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut 
 fn help(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) {
     ui.add_enabled_ui(studio.session.is_some(), |ui| {
         let is_open = studio.tutorial.is_open;
-        let label = tr_tutorial!(help_hint);
-        if icon_button(ui, IconKind::Help, ICON_SIZE, is_open, label, theme).clicked() {
+        let locale = studio.shown.preferences.guide_locale;
+        let caps = Bindings::active(ui.ctx(), studio)
+            .keys(Command::Tour, locale)
+            .caps;
+        let mut label = locale.help_hint().to_owned();
+        if let Some(key) = caps.first() {
+            label.push_str(&format!(" ({})", ui.ctx().format_shortcut(key)));
+        }
+        if icon_button(ui, IconKind::Help, ICON_SIZE, is_open, &label, theme).clicked() {
             actions.push(Action::Tutorial(TutorialAction::Toggle));
         }
     });
@@ -65,18 +72,19 @@ fn search(ui: &mut Ui, width: f32, theme: &Theme, actions: &mut Vec<Action>) -> 
     let button = if width < ROOMY {
         icon_button(ui, IconKind::Search, ICON_SIZE, false, label, theme)
     } else {
-        chrome_button(ui, (Some(IconKind::Search), label), (false, 260.0), theme)
-            .on_hover_text(shortcut(ui, Key::P))
+        chrome_button(ui, (Some(IconKind::Search), label), (false, 260.0), theme).on_hover_text(
+            Command::Palette
+                .shortcuts()
+                .iter()
+                .map(|key| ui.ctx().format_shortcut(key))
+                .collect::<Vec<_>>()
+                .join(" / "),
+        )
     };
     if button.clicked() {
         actions.push(Action::Palette);
     }
     button.rect
-}
-
-fn shortcut(ui: &Ui, key: Key) -> String {
-    let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key);
-    ui.ctx().format_shortcut(&shortcut)
 }
 
 fn workspace_name(studio: &Studio) -> String {
@@ -173,17 +181,21 @@ fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) 
                 entries.push(Entry::Choice(icon, label.to_owned(), action));
             };
             if let Some(session) = &studio.session {
+                let locale = studio.shown.preferences.guide_locale;
                 let source = session.active_source();
                 if source.is_some_and(awp_workspace::is_editable) {
                     let is_remote = source.is_some_and(|file| !file.origin.is_local());
                     let save = match is_remote {
                         true => tr_remote!(publish),
-                        false => tr!(save),
+                        false => Command::Save.label(locale),
                     };
                     add(IconKind::Save, save, Action::Save);
                 }
-                add(IconKind::Save, tr!(save_all), Action::SaveAll);
-                add(IconKind::Compile, tr!(compile), Action::Compile);
+                for (icon, label, action) in
+                    workspace_commands(session.manifest().is_some(), locale)
+                {
+                    add(icon, label, action);
+                }
                 let output = session.output().map(|item| item.label.as_str());
                 if output.is_some() {
                     let label = format!(
@@ -192,11 +204,6 @@ fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) 
                     );
                     add(IconKind::Folder, &label, Action::Section(Section::Sources));
                 }
-                if session.manifest().is_some() {
-                    add(IconKind::Refresh, tr_delivery!(sync), Action::Refresh);
-                }
-                let import = Action::Ui(UiEvent::BeginImport);
-                add(IconKind::Import, tr_views!(import_skill), import);
                 let details = Action::Toggle(Pane::Inspector);
                 add(IconKind::Panel, tr_delivery!(toggle_inspector), details);
             }
@@ -209,7 +216,7 @@ fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) 
                 ));
             }
             if studio.session.is_some() {
-                let label = tr_tutorial!(menu).to_owned();
+                let label = studio.shown.preferences.guide_locale.menu().to_owned();
                 let start = Action::Tutorial(TutorialAction::Start);
                 entries.push(Entry::Choice(IconKind::Help, label, start));
             }

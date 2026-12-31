@@ -239,7 +239,8 @@ fn arrows_in_the_tree_move_without_opening_and_leave_open_popups_alone() {
     assert_ne!(stage.app.studio.sidebar.key(), start.key());
     assert_eq!(stage.app.studio.here().unwrap(), before);
     let place = stage.app.studio.sidebar.clone();
-    stage.chord(Modifiers::COMMAND | Modifiers::SHIFT, Key::L);
+    let view = crate::commands::Command::ChooseView.shortcuts()[0];
+    stage.chord(view.modifiers, view.logical_key);
     stage.frame(vec![Event::Text("everyday".into())]);
     stage.keys(&[Key::Enter]);
     assert_eq!(stage.app.studio.sidebar.key(), place.key());

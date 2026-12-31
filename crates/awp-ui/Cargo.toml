@@ -9,5 +9,6 @@ workspace = true
 
 [dependencies]
 awp-core.workspace = true
+awp-spotlight.workspace = true
 egui.workspace = true
 serde.workspace = true

@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
 mod app;
+mod commands;
+mod guidance;
 mod history;
 mod keyboard;
 mod layout;
@@ -24,6 +26,9 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
+    if args.get(1).is_some_and(|value| value == "guide") {
+        return guidance::reference(&args[2..]);
+    }
     if let Some(result) = awp_cli::try_run_cli_from_args(&args) {
         return result;
     }

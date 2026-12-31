@@ -10,9 +10,11 @@ from pathlib import Path
 import yaml
 
 from tools.analysis.cargo import dependencies
+from tools.analysis.guidance import extract
 from tools.analysis.rust import PARSER, nodes, public, tokens
 
 PROJECTION = Path('.github/projections/awp-boundaries')
+GUIDANCE = Path('.github/projections/awp-guidance')
 ROOT = {
     'AGENTS.md',
     'build.sh',
@@ -29,6 +31,9 @@ ROOT = {
     'tools/policy/check.py',
     'tools/policy/requirements.txt',
     'tools/projections/boundaries.py',
+    'tools/analysis/guidance.py',
+    'tools/projections/guidance.py',
+    *(str(GUIDANCE / name) for name in ('projection.json', 'rules.yaml', 'rules.test.yaml')),
     *(str(PROJECTION / name) for name in ('projection.json', 'rules.yaml', 'rules.test.yaml')),
 }
 CRATE_PATH = re.compile(
@@ -45,7 +50,7 @@ ID_FIELDS = {
         'module file source project adviser'
     ).split()
 }
-UI_COPY = {Path(f'crates/awp-ui/src/{name}.rs') for name in ('en', 'en_delivery', 'en_relations', 'en_remote', 'en_studio', 'en_tutorial', 'en_views')}
+UI_COPY = {Path(f'crates/awp-ui/src/{name}.rs') for name in ('en', 'en_delivery', 'en_relations', 'en_remote', 'en_studio', 'guide_copy', 'guide_terms', 'en_views')}
 DISPLAY_CALL = re.compile(
     rb'(?:\b(?:label|button|small_button|link|hint_text|on_hover_text|heading|checkbox|selectable_label|'
     rb'collapsing|menu_button|radio|radio_value|run_native)|(?:RichText|Label|Button|Window)::new)$'
@@ -78,7 +83,7 @@ def check_source(path, crate, bodies):
     root = PARSER.parse(path.read_bytes()).root_node
     if root.has_error:
         yield f'{path}: cannot parse Rust'
-    check_copy = crate in {'awp-ui', 'awp-app'} and path not in UI_COPY
+    check_copy = crate in {'awp-ui', 'awp-app', 'awp-spotlight'} and path not in UI_COPY
     for node in nodes(root):
         at = f'{path}:{node.start_point.row + 1}'
         if node.type in {'line_comment', 'block_comment'}:
@@ -103,7 +108,7 @@ def check_source(path, crate, bodies):
                     yield f'{at}: same implementation as {bodies[body]}'
                 bodies[body] = at
         if check_copy and node.type in {'string_literal', 'raw_string_literal'} and display_copy(node):
-            yield f'{at}: put display copy in awp-ui/src/en.rs or en_delivery.rs or en_relations.rs or en_remote.rs or en_studio.rs or en_tutorial.rs or en_views.rs and use tr!(key)'
+            yield f'{at}: use the matching awp-ui catalog for display text'
 
 
 def check_manifest(path, crate, workspace, allowed):
@@ -128,11 +133,12 @@ def check(paths):
         return
     if Path('.gitignore').read_text().splitlines() != ['/target/', '.DS_Store', '/out/']:
         yield 'Unexpected ignore rule'
-    definition = PROJECTION / 'projection.json'
-    extractor = json.loads(definition.read_text())['extractor']
-    for source in extractor['sources']:
-        if source not in ROOT or not source.startswith(('tools/analysis/', 'tools/projections/')):
-            yield f'{definition}: {source} must belong to analysis or projections'
+    for projection in (PROJECTION, GUIDANCE):
+        definition = projection / 'projection.json'
+        extractor = json.loads(definition.read_text())['extractor']
+        for source in extractor['sources']:
+            if source not in ROOT or not source.startswith(('tools/analysis/', 'tools/projections/')):
+                yield f'{definition}: {source} must belong to analysis or projections'
     rules = yaml.safe_load((PROJECTION / 'rules.yaml').read_text())
     allowed = {row['key']: row['imports'] for row in rules['tables']['crates']['rows']}
     workspace = tomllib.loads(Path('Cargo.toml').read_text())['workspace']
@@ -142,6 +148,14 @@ def check(paths):
         manifest = f'crates/{crate}/Cargo.toml'
         if manifest not in paths:
             yield f'{manifest}: missing crate manifest'
+    try:
+        entities, _ = extract(Path.cwd())
+        for item in entities.values():
+            if issue := item['data']['issue']:
+                evidence = item['evidence'][0]
+                yield f"{evidence['source']}:{evidence['location']['line']}: {item['label']}: {issue}"
+    except (ValueError, KeyError, OSError) as error:
+        yield f'Cannot extract Studio guidance: {error}'
     bodies = {}
     for name in sorted(paths - ROOT):
         path = Path(name)

@@ -541,10 +541,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "awp-spotlight"
+version = "0.1.0"
+dependencies = [
+ "egui",
+]
+
+[[package]]
 name = "awp-ui"
 version = "0.1.0"
 dependencies = [
  "awp-core",
+ "awp-spotlight",
  "egui",
  "serde",
 ]

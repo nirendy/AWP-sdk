@@ -2,7 +2,7 @@ use crate::icons::{IconKind, icon_button};
 use crate::studio_parts::hinted_badge;
 use crate::theme::{Theme, ThemeKind};
 use crate::widgets::{badge, card, meta, pill_button, section_header};
-use crate::{tr_studio, tr_tutorial};
+use crate::{Locale, tr_studio};
 use egui::{Align, Color32, Label, Layout, RichText, ScrollArea, Ui, Vec2};
 
 pub const TEXT_SIZES: std::ops::RangeInclusive<u16> = 50..=300;
@@ -50,7 +50,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    fn title(self) -> (&'static str, &'static str) {
+    fn title(self, locale: Locale) -> (&'static str, &'static str) {
         match self {
             Self::Theme => (tr_studio!(setting_theme), tr_studio!(setting_theme_hint)),
             Self::TextSize => (tr_studio!(setting_text), tr_studio!(setting_text_hint)),
@@ -60,7 +60,7 @@ impl Setting {
                 tr_studio!(setting_restore_hint),
             ),
             Self::OutputTarget => (tr_studio!(setting_output), tr_studio!(setting_output_hint)),
-            Self::Tutorial => (tr_tutorial!(setting), tr_tutorial!(setting_hint)),
+            Self::Tutorial => (locale.setting(), locale.setting_hint()),
         }
     }
 }
@@ -84,6 +84,7 @@ pub struct OutputChoice<'a> {
 }
 
 pub struct SettingsPage<'a> {
+    pub locale: Locale,
     pub theme: (ThemeKind, ValueSource),
     pub text_size: (u16, ValueSource),
     pub vim: (bool, ValueSource),
@@ -96,10 +97,11 @@ pub struct SettingsPage<'a> {
 fn setting(
     ui: &mut Ui,
     (setting, source): (Setting, ValueSource),
+    locale: Locale,
     theme: &Theme,
     control: impl FnOnce(&mut Ui) -> Option<SettingsAction>,
 ) -> Option<SettingsAction> {
-    let (title, hint) = setting.title();
+    let (title, hint) = setting.title(locale);
     let is_wide = ui.available_width() >= WIDE;
     let mut action = None;
     let name = |ui: &mut Ui, width: f32| {
@@ -212,18 +214,23 @@ pub fn settings_view(
 }
 
 fn rows(ui: &mut Ui, page: &SettingsPage<'_>, theme: &Theme) -> Option<SettingsAction> {
+    let locale = page.locale;
     let kinds = ThemeKind::ALL.map(|kind| (kind, kind.label()));
-    let mut action = setting(ui, (Setting::Theme, page.theme.1), theme, |ui| {
+    let mut action = setting(ui, (Setting::Theme, page.theme.1), locale, theme, |ui| {
         choice(ui, &kinds, page.theme.0, theme).map(SettingsAction::Theme)
     });
-    let size = setting(ui, (Setting::TextSize, page.text_size.1), theme, |ui| {
-        text_size(ui, page.text_size.0, theme)
-    });
+    let size = setting(
+        ui,
+        (Setting::TextSize, page.text_size.1),
+        locale,
+        theme,
+        |ui| text_size(ui, page.text_size.0, theme),
+    );
     let keymaps = [
         (false, tr_studio!(keys_default)),
         (true, tr_studio!(keys_vim)),
     ];
-    let keymap = setting(ui, (Setting::Keymap, page.vim.1), theme, |ui| {
+    let keymap = setting(ui, (Setting::Keymap, page.vim.1), locale, theme, |ui| {
         choice(ui, &keymaps, page.vim.0, theme).map(SettingsAction::Vim)
     });
     let switch = [
@@ -231,34 +238,46 @@ fn rows(ui: &mut Ui, page: &SettingsPage<'_>, theme: &Theme) -> Option<SettingsA
         (false, tr_studio!(switch_off)),
     ];
     let restore = (Setting::RestoreSession, page.restore.1);
-    let restore = setting(ui, restore, theme, |ui| {
+    let restore = setting(ui, restore, locale, theme, |ui| {
         choice(ui, &switch, page.restore.0, theme).map(SettingsAction::Restore)
     });
-    let tutorial = setting(ui, (Setting::Tutorial, page.tutorial.1), theme, |ui| {
-        let (status, color) = match page.tutorial.0 {
-            true => (tr_tutorial!(completed), theme.ok),
-            false => (tr_tutorial!(not_completed), theme.neutral),
-        };
-        badge(ui, status, color, theme);
-        let icon = Some(IconKind::Help);
-        let label = tr_tutorial!(setting_start);
-        let is_started = pill_button(ui, icon, label, false, theme).clicked();
-        is_started.then_some(SettingsAction::StartTutorial)
-    });
+    let tutorial = setting(
+        ui,
+        (Setting::Tutorial, page.tutorial.1),
+        locale,
+        theme,
+        |ui| {
+            let (status, color) = match page.tutorial.0 {
+                true => (page.locale.completed(), theme.ok),
+                false => (page.locale.not_completed(), theme.neutral),
+            };
+            badge(ui, status, color, theme);
+            let icon = Some(IconKind::Help);
+            let label = page.locale.setting_start();
+            let is_started = pill_button(ui, icon, label, false, theme).clicked();
+            is_started.then_some(SettingsAction::StartTutorial)
+        },
+    );
     action = action.or(size).or(keymap).or(restore).or(tutorial);
     let Some(output) = &page.output else {
         return action;
     };
-    let chosen = setting(ui, (Setting::OutputTarget, output.source), theme, |ui| {
-        let picked = choice(
-            ui,
-            &output.targets,
-            output.chosen.unwrap_or_default(),
-            theme,
-        );
-        ui.label(meta(&output.path, theme).monospace());
-        picked.map(|id| SettingsAction::Output(id.to_owned()))
-    });
+    let chosen = setting(
+        ui,
+        (Setting::OutputTarget, output.source),
+        locale,
+        theme,
+        |ui| {
+            let picked = choice(
+                ui,
+                &output.targets,
+                output.chosen.unwrap_or_default(),
+                theme,
+            );
+            ui.label(meta(&output.path, theme).monospace());
+            picked.map(|id| SettingsAction::Output(id.to_owned()))
+        },
+    );
     action.or(chosen)
 }
 

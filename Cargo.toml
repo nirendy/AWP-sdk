@@ -6,6 +6,7 @@ members = [
     "crates/awp-workspace",
     "crates/awp-remote",
     "crates/awp-cli",
+    "crates/awp-spotlight",
     "crates/awp-ui",
     "crates/awp-app",
 ]
@@ -21,6 +22,7 @@ awp-lang = { path = "crates/awp-lang" }
 awp-workspace = { path = "crates/awp-workspace" }
 awp-remote = { path = "crates/awp-remote" }
 awp-cli = { path = "crates/awp-cli" }
+awp-spotlight = { path = "crates/awp-spotlight" }
 awp-ui = { path = "crates/awp-ui" }
 
 anyhow = "1.0.105"

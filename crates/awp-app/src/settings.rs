@@ -1,5 +1,5 @@
 use anyhow::Result;
-use awp_ui::ThemeKind;
+use awp_ui::{Locale, ThemeKind};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -55,6 +55,7 @@ impl Settings {
                 restore_session: value("restore_session")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(true),
+                guide_locale: Locale::from_tag(value("guide_locale").unwrap_or_default()),
                 tutorial_completed: value("tutorial_completed")
                     .and_then(|v| v.parse().ok())
                     .unwrap_or_default(),
@@ -76,7 +77,9 @@ impl Settings {
             keymap_preset,
             restore_session,
             tutorial_completed,
+            guide_locale,
         } = &self.preferences;
+        let locale = guide_locale.code();
         let theme = theme_key(*theme);
         let keymap_preset = keymap_preset
             .lines()
@@ -84,7 +87,7 @@ impl Settings {
             .unwrap_or("default")
             .trim_end_matches('\r');
         let text = format!(
-            "theme={theme}\nworkspace={workspace}\ntext_scale_pct={text_scale_pct}\nkeymap_preset={keymap_preset}\nrestore_session={restore_session}\ntutorial_completed={tutorial_completed}\n"
+            "theme={theme}\nworkspace={workspace}\ntext_scale_pct={text_scale_pct}\nkeymap_preset={keymap_preset}\nrestore_session={restore_session}\ntutorial_completed={tutorial_completed}\nguide_locale={locale}\n"
         );
         crate::session_store::save_private(path, text.as_bytes())
     }
@@ -96,6 +99,7 @@ pub struct UserPreferences {
     pub text_scale_pct: u16,
     pub keymap_preset: String,
     pub restore_session: bool,
+    pub guide_locale: Locale,
     pub tutorial_completed: bool,
 }
 
@@ -106,6 +110,7 @@ impl Default for UserPreferences {
             text_scale_pct: 100,
             keymap_preset: "default".into(),
             restore_session: true,
+            guide_locale: Locale::default(),
             tutorial_completed: false,
         }
     }
@@ -183,7 +188,10 @@ impl UserPreferences {
             PreferenceKey::TextScale => self.text_scale_pct = defaults.text_scale_pct,
             PreferenceKey::Keymap => self.keymap_preset = defaults.keymap_preset,
             PreferenceKey::RestoreSession => self.restore_session = defaults.restore_session,
-            PreferenceKey::Tutorial => self.tutorial_completed = defaults.tutorial_completed,
+            PreferenceKey::Tutorial => {
+                self.tutorial_completed = defaults.tutorial_completed;
+                self.guide_locale = defaults.guide_locale;
+            }
         }
     }
 

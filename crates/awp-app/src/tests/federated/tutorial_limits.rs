@@ -1,8 +1,9 @@
 use super::journey::copied_example;
 use super::tutorial::{FULL, NARROW};
 use super::*;
+use crate::guidance::TOUR;
 use crate::layout::Showing;
-use awp_ui::{Anchor, TutorialAction, TutorialStep, tr_tutorial, tutorial_card_id};
+use awp_ui::{Anchor, Locale, TutorialAction, TutorialStep, tutorial_card_id};
 
 const BARE: &str = "module·bare\n";
 
@@ -41,8 +42,8 @@ impl Stage {
 }
 
 fn hint(ctx: &egui::Context) -> String {
-    let add = egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
-    format!(tr_delivery!(view_keys_fmt), add = ctx.format_shortcut(&add))
+    let add = crate::commands::Command::Add.shortcuts()[0];
+    Locale::En.view_keys(&ctx.format_shortcut(&add))
 }
 
 #[test]
@@ -51,7 +52,7 @@ fn the_card_and_its_controls_stay_on_the_screen_at_every_zoom() {
     for percent in [100.0, 125.0, 150.0, 200.0, 300.0] {
         stage.size = zoomed(percent);
         let screen = Rect::from_min_size(Pos2::ZERO, stage.size).expand(0.5);
-        for step in TutorialStep::ALL {
+        for (index, &step) in TOUR.iter().enumerate() {
             stage.guide(TutorialAction::Go(step));
             for is_shown in [false, true] {
                 if is_shown {
@@ -65,19 +66,19 @@ fn the_card_and_its_controls_stay_on_the_screen_at_every_zoom() {
                 let room = stage.app.studio.anchors.room;
                 assert!(screen.contains_rect(room), "{percent}{step:?}{room:?}");
                 assert!(room.contains_rect(card), "{percent}{step:?}{card:?}");
-                let last = match step.next() {
-                    Some(_) => tr_tutorial!(next),
-                    None => tr_tutorial!(finish),
+                let last = match TOUR.get(index + 1).copied() {
+                    Some(_) => Locale::En.next(),
+                    None => Locale::En.finish(),
                 };
                 let texts = stage.painted(Vec::new());
-                for label in [tr_tutorial!(back), tr_tutorial!(show), last] {
+                for label in [Locale::En.back(), Locale::En.show(), last] {
                     let found = texts.iter().rfind(|(text, _)| text == label);
                     let place = found.unwrap_or_else(|| panic!("{percent}{step:?}{label}"));
                     assert!(card.contains_rect(place.1), "{percent}{step:?}{label}");
                 }
             }
-            if let Some(next) = step.next() {
-                stage.press_text(tr_tutorial!(next));
+            if let Some(next) = TOUR.get(index + 1).copied() {
+                stage.press_text(Locale::En.next());
                 assert_eq!(stage.tour().step, next, "{percent}");
             }
         }
@@ -161,15 +162,15 @@ fn a_workspace_without_records_explains_the_gap_and_still_completes_every_step()
     let bare = bare();
     for (root, is_bare) in [(starter_path(), false), (bare.0.clone(), true)] {
         let mut stage = opened_at(root, TutorialStep::Places);
-        for step in TutorialStep::ALL {
+        for &step in TOUR {
             stage.guide(TutorialAction::Go(step));
             stage.guide(TutorialAction::Show);
             assert!(!stage.is_done(), "{is_bare}{step:?}");
             let note = match step {
-                TutorialStep::Delivery if is_bare => Some(tr_tutorial!(delivery_without)),
-                TutorialStep::Surfaces if is_bare => Some(tr_tutorial!(surfaces_without)),
-                TutorialStep::Policies => Some(tr_tutorial!(policies_without)),
-                TutorialStep::Projects => Some(tr_tutorial!(projects_without)),
+                TutorialStep::Delivery if is_bare => Some(Locale::En.delivery_without()),
+                TutorialStep::Surfaces if is_bare => Some(Locale::En.surfaces_without()),
+                TutorialStep::Policies => Some(Locale::En.policies_without()),
+                TutorialStep::Projects => Some(Locale::En.projects_without()),
                 _ => None,
             };
             assert_eq!(stage.tour().is_scarce, note.is_some(), "{is_bare}{step:?}");

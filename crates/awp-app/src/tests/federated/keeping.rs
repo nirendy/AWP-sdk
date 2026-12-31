@@ -100,6 +100,41 @@ fn a_session_file_damaged_while_the_window_is_open_stays_and_is_reported() {
 }
 
 #[test]
+fn a_saved_session_always_finds_its_section_by_the_same_name() {
+    use Section::*;
+    let saved = [
+        (Global, "global"),
+        (Projects, "projects"),
+        (Advisers, "advisers"),
+        (Skills, "skills"),
+        (Workflows, "workflows"),
+        (Tenets, "tenets"),
+        (Decisions, "decisions"),
+        (Glossary, "glossary"),
+        (Guards, "guards"),
+        (Loadouts, "loadouts"),
+        (Profiles, "profiles"),
+        (Harnesses, "harnesses"),
+        (Overlays, "overlays"),
+        (Surfaces, "surfaces"),
+        (SoftwarePatches, "software_patches"),
+        (Documents, "documents"),
+        (WhatIf, "what_if"),
+        (Findings, "findings"),
+        (Changes, "changes"),
+        (Policies, "policies"),
+        (Search, "search"),
+        (Sources, "sources"),
+        (Settings, "settings"),
+    ];
+    let tools = Place::Tools.sections().iter().copied();
+    assert_eq!(Section::all().chain(tools).count(), saved.len());
+    for (section, slug) in saved {
+        assert_eq!(section.slug(), slug);
+    }
+}
+
+#[test]
 fn section_tabs_and_the_preview_state_survive_a_restart() {
     assert!(Section::all().all(|section| Section::named(section.slug()) == Some(section)));
     let (_scratch, workspace, mut stage) = opened_with_settings();

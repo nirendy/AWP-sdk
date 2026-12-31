@@ -12,7 +12,7 @@ mod tutorial_limits;
 
 use super::*;
 use crate::state::Place;
-use awp_ui::{PublishAction, tr_delivery, tr_remote};
+use awp_ui::{PublishAction, first_line, tr_delivery, tr_remote};
 use std::{
     process::Command,
     time::{Duration, Instant},
@@ -215,15 +215,7 @@ impl Stage {
 
     fn show(&mut self, id: &str) {
         let file = FileId::new(id);
-        let start = Span {
-            file: file.clone(),
-            start_byte: 0,
-            end_byte: 0,
-            start_line: 1,
-            start_col: 1,
-            end_line: 1,
-            end_col: 1,
-        };
+        let start = first_line(&file);
         self.act(Action::Ui(UiEvent::OpenDocument(file)));
         self.act(Action::Ui(UiEvent::Reveal(start)));
         self.frame(Vec::new());

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 pub(crate) struct Lookup<'a> {
     pub snapshot: &'a WorkspaceSnapshot,
     pub index: Index<'a>,
-    scope: Scope,
+    pub scope: Scope,
     names: HashMap<&'a str, Vec<&'a SymbolInfo>>,
     documents: HashMap<&'a str, &'a FileId>,
 }

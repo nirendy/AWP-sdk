@@ -24,9 +24,8 @@ use awp_core::{
 };
 use egui::{Align, Label, RichText, ScrollArea, Ui};
 
-pub(crate) fn source_button(ui: &mut Ui, file: &FileId, theme: &Theme) -> Option<UiEvent> {
-    let label = tr_remote!(open_source);
-    let start = Span {
+pub fn first_line(file: &FileId) -> Span {
+    Span {
         file: file.clone(),
         start_byte: 0,
         end_byte: 0,
@@ -34,10 +33,14 @@ pub(crate) fn source_button(ui: &mut Ui, file: &FileId, theme: &Theme) -> Option
         start_col: 1,
         end_line: 1,
         end_col: 1,
-    };
+    }
+}
+
+pub(crate) fn source_button(ui: &mut Ui, file: &FileId, theme: &Theme) -> Option<UiEvent> {
+    let label = tr_remote!(open_source);
     pill_button(ui, Some(IconKind::Code), label, false, theme)
         .clicked()
-        .then_some(UiEvent::Reveal(start))
+        .then_some(UiEvent::Reveal(first_line(file)))
 }
 
 pub(crate) fn document_header(

@@ -2,6 +2,7 @@ use crate::delivery_why::status_color;
 use crate::facts::{Link, chips, fact, links, row};
 use crate::icons::IconKind;
 use crate::lookup::Lookup;
+use crate::page_views::first_line;
 use crate::remote::scope_badge;
 use crate::studio_parts::{columns_row, hinted_badge};
 use crate::theme::Theme;
@@ -10,7 +11,7 @@ use crate::widgets::{badge, card, empty_state, meta, pill_button, section_header
 use crate::{UiEvent, labels, tr_relations, tr_studio};
 use awp_core::{
     AnyEntityId, FileId, PolicyEnforcement, PolicyId, PolicyOutcome, PolicyProjection, PolicyRule,
-    SymbolKind, WorkspaceSnapshot, is_review_overdue,
+    Scope, SymbolKind, WorkspaceSnapshot, is_review_overdue,
 };
 use egui::{Color32, Label, RichText, Ui};
 
@@ -70,10 +71,13 @@ pub fn policy_overview(
     if policies.is_empty() {
         let (title, hint) = (tr_studio!(policy_none), tr_studio!(policy_none_hint));
         empty_state(ui, IconKind::Guard, title, hint, theme);
+        return None;
     }
     let mut event = None;
+    let mut lookup = Lookup::new(snapshot, Scope::Global);
     for policy in policies {
-        event = policy_card(ui, (snapshot, today), &policy.id, theme).or(event);
+        lookup.scope.clone_from(&policy.scope);
+        event = checked_card(ui, today, policy, &lookup, theme).or(event);
     }
     event
 }
@@ -85,8 +89,18 @@ pub fn policy_card(
     theme: &Theme,
 ) -> Option<UiEvent> {
     let policy = snapshot.policy(id)?;
-    let index = Index::new(snapshot);
     let lookup = Lookup::new(snapshot, policy.scope.clone());
+    checked_card(ui, today, policy, &lookup, theme)
+}
+
+fn checked_card(
+    ui: &mut Ui,
+    today: &str,
+    policy: &PolicyProjection,
+    lookup: &Lookup<'_>,
+    theme: &Theme,
+) -> Option<UiEvent> {
+    let snapshot = lookup.snapshot;
     card(ui, theme, |ui| {
         ui.set_width(ui.available_width());
         section_header(ui, IconKind::Guard, &policy.title, None, theme);
@@ -104,7 +118,7 @@ pub fn policy_card(
             theme,
         );
         let shared = policy.shared_in_loadouts.iter().cloned();
-        let shared = shared.map(|id| Link::symbol(&index, &AnyEntityId::from(id)));
+        let shared = shared.map(|id| Link::symbol(&lookup.index, &AnyEntityId::from(id)));
         let shared: Vec<_> = shared.collect();
         if shared.is_empty() {
             let text = tr_studio!(policy_not_shared);
@@ -115,7 +129,7 @@ pub fn policy_card(
         ui.add_space(6.0);
         let count = Some(policy.rules.len());
         section_header(ui, IconKind::Gate, tr_studio!(policy_rules), count, theme);
-        event = rules(ui, policy, &lookup, today, theme).or(event);
+        event = rules(ui, policy, lookup, today, theme).or(event);
         ui.add_space(6.0);
         let count = Some(policy.test_cases.len());
         section_header(
@@ -180,15 +194,7 @@ fn open_file(snapshot: &WorkspaceSnapshot, file: &FileId) -> Option<UiEvent> {
     snapshot.file(file)?;
     Some(UiEvent::OpenSource {
         id: String::new(),
-        span: awp_core::Span {
-            file: file.clone(),
-            start_byte: 0,
-            end_byte: 0,
-            start_line: 1,
-            start_col: 1,
-            end_line: 1,
-            end_col: 1,
-        },
+        span: first_line(file),
     })
 }
 

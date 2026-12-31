@@ -59,16 +59,16 @@ impl Group {
     }
 }
 
-pub enum Entry<'a> {
-    Problem(&'a Diagnostic),
-    Delivery(&'a Finding, Vec<&'a DeliveryReceiver>),
-    Surface(&'a SurfaceFinding, [Option<&'a InstructionSurface>; 2]),
-    Software(&'a SoftwarePatch, SoftwarePatchFinding),
-    Review(&'a SymbolInfo, ReviewReminder),
+pub enum Entry {
+    Problem(Diagnostic),
+    Delivery(Finding, Vec<DeliveryReceiver>),
+    Surface(SurfaceFinding),
+    Software(SoftwarePatch, SoftwarePatchFinding),
+    Review(SymbolInfo, ReviewReminder),
 }
 
-pub struct Findings<'a> {
-    pub groups: Vec<(Group, Vec<Entry<'a>>)>,
+pub struct Findings {
+    pub groups: Vec<(Group, Vec<Entry>)>,
     pub hidden: usize,
 }
 
@@ -115,12 +115,12 @@ impl<'a> SurfaceFilter<'a> {
     }
 }
 
-fn concerned<'a>(
+fn concerned(
     snapshot: &WorkspaceSnapshot,
     filter: &Filter,
-    finding: &'a Finding,
-) -> Vec<&'a DeliveryReceiver> {
-    let mut receivers: Vec<_> = finding.receivers.iter().collect();
+    finding: &Finding,
+) -> Vec<DeliveryReceiver> {
+    let mut receivers = finding.receivers.clone();
     if filter.is_open() {
         return receivers;
     }
@@ -139,8 +139,8 @@ fn concerned<'a>(
     receivers
 }
 
-impl<'a> Findings<'a> {
-    pub fn of(session: &'a Session, filter: &Filter, today: &str) -> Self {
+impl Findings {
+    pub fn of(session: &Session, filter: &Filter, today: &str) -> Self {
         let snapshot = &session.snapshot;
         let mut found = Self {
             groups: Vec::new(),
@@ -155,7 +155,8 @@ impl<'a> Findings<'a> {
         found.software_and_reviews(snapshot, filter, retiring);
         let is_visible = filter.visible_files(snapshot);
         let problems = snapshot.diagnostics.iter();
-        let problems = problems.map(|item| (Entry::Problem(item), is_visible(&item.span.file)));
+        let problems =
+            problems.map(|item| (Entry::Problem(item.clone()), is_visible(&item.span.file)));
         found.add(Group::Problems, problems.collect());
         let problems = found.groups.last_mut();
         if let Some((Group::Problems, problems)) = problems {
@@ -167,7 +168,7 @@ impl<'a> Findings<'a> {
         found
     }
 
-    fn add(&mut self, group: Group, entries: Vec<(Entry<'a>, bool)>) {
+    fn add(&mut self, group: Group, entries: Vec<(Entry, bool)>) {
         let total = entries.len();
         let kept = entries.into_iter().filter(|(_, is_kept)| *is_kept);
         let kept: Vec<_> = kept.map(|(entry, _)| entry).collect();
@@ -177,7 +178,7 @@ impl<'a> Findings<'a> {
         }
     }
 
-    fn deliveries(&mut self, session: &'a Session, filter: &Filter) {
+    fn deliveries(&mut self, session: &Session, filter: &Filter) {
         let (mut unresolved, mut omitted, mut differing) = (Vec::new(), Vec::new(), Vec::new());
         for finding in session.findings() {
             let receivers = concerned(&session.snapshot, filter, finding);
@@ -187,14 +188,14 @@ impl<'a> Findings<'a> {
                 FindingKind::LeftOut => &mut omitted,
                 _ => &mut differing,
             };
-            group.push((Entry::Delivery(finding, receivers), is_kept));
+            group.push((Entry::Delivery(finding.clone(), receivers), is_kept));
         }
         self.add(Group::Unresolved, unresolved);
         self.add(Group::Differences, differing);
         self.add(Group::LeftOut, omitted);
     }
 
-    fn surfaces(&mut self, session: &'a Session, filter: &Filter) {
+    fn surfaces(&mut self, session: &Session, filter: &Filter) {
         let report = session.surfaces();
         let shown = SurfaceFilter::new(&session.snapshot, filter);
         let surfaces = Surfaces::new(report, &|item| shown.holds(item));
@@ -202,14 +203,14 @@ impl<'a> Findings<'a> {
         findings.sort_by_key(|item| item.kind == SurfaceFindingKind::UnreachedSurface);
         let entries = findings.into_iter().map(|finding| {
             let is_kept = surfaces.shows(&finding.left, finding.right.as_deref());
-            (Entry::Surface(finding, surfaces.sides(finding)), is_kept)
+            (Entry::Surface(finding.clone()), is_kept)
         });
         self.add(Group::Surfaces, entries.collect());
     }
 
     fn software_and_reviews(
         &mut self,
-        snapshot: &'a WorkspaceSnapshot,
+        snapshot: &WorkspaceSnapshot,
         filter: &Filter,
         retiring: Retiring<'_>,
     ) {
@@ -217,7 +218,7 @@ impl<'a> Findings<'a> {
         let software = retired.iter().filter_map(|finding| {
             let patch = snapshot.software_patch(&finding.id)?;
             let is_kept = filter.holds(patch.id.as_str(), &snapshot.patch_owner(patch));
-            Some((Entry::Software(patch, finding.clone()), is_kept))
+            Some((Entry::Software(patch.clone(), finding.clone()), is_kept))
         });
         self.add(Group::Software, software.collect());
         let is_retired = |id: &AnyEntityId| match id {
@@ -229,7 +230,7 @@ impl<'a> Findings<'a> {
         let reviews = reminders.filter_map(|reminder| {
             let symbol = snapshot.symbol(&reminder.id)?;
             let is_kept = filter.holds_symbol(symbol);
-            Some((Entry::Review(symbol, reminder), is_kept))
+            Some((Entry::Review(symbol.clone(), reminder), is_kept))
         });
         self.add(Group::Reviews, reviews.collect());
     }
@@ -257,7 +258,7 @@ fn delivery_name(snapshot: &WorkspaceSnapshot, finding: &Finding) -> String {
 fn receivers(
     snapshot: &WorkspaceSnapshot,
     finding: &Finding,
-    found: &[&DeliveryReceiver],
+    found: &[DeliveryReceiver],
 ) -> String {
     let first = found.first();
     let mut name = first.map_or(String::new(), |item| receiver_name(snapshot, item));
@@ -274,7 +275,15 @@ fn receivers(
     }
 }
 
-impl Entry<'_> {
+fn sides<'a>(
+    session: &'a Session,
+    finding: &SurfaceFinding,
+) -> [Option<&'a InstructionSurface>; 2] {
+    let right = finding.right.as_deref();
+    [Some(finding.left.as_str()), right].map(|id| session.surface(id?))
+}
+
+impl Entry {
     pub fn key(&self) -> String {
         match self {
             Self::Problem(problem) => {
@@ -286,7 +295,7 @@ impl Entry<'_> {
                 let harness = finding.harness.as_deref().unwrap_or_default();
                 [word(finding.kind).0, &finding.item, harness].join("|")
             }
-            Self::Surface(finding, _) => {
+            Self::Surface(finding) => {
                 let right = finding.right.as_deref().unwrap_or_default();
                 let topic = finding.topic.as_deref().unwrap_or_default();
                 let kind = labels::surface_finding(finding.kind);
@@ -313,7 +322,7 @@ impl Entry<'_> {
                 };
                 (icon, label, receivers(snapshot, finding, found))
             }
-            Self::Surface(finding, sides) => {
+            Self::Surface(finding) => {
                 let icon = match finding.kind {
                     SurfaceFindingKind::MultiWriterCollision => IconKind::Error,
                     SurfaceFindingKind::UnreachedSurface => IconKind::Info,
@@ -322,7 +331,11 @@ impl Entry<'_> {
                 let kind = labels::surface_finding(finding.kind);
                 let trailing = [Some(kind), finding.topic.as_deref()];
                 let trailing: Vec<_> = trailing.into_iter().flatten().collect();
-                (icon, finding_name(finding, *sides), trailing.join(" · "))
+                (
+                    icon,
+                    finding_name(finding, sides(session, finding)),
+                    trailing.join(" · "),
+                )
             }
             Self::Software(patch, finding) => {
                 let found = (finding, session.falsified.as_ref());
@@ -351,11 +364,11 @@ impl Entry<'_> {
                 }
             }
             Self::Delivery(finding, found) => UiEvent::OpenDelivery {
-                receiver: (*found.first()?).clone(),
+                receiver: found.first()?.clone(),
                 harness: finding.harness.clone(),
                 item: finding.item.clone(),
             },
-            Self::Surface(finding, _) => UiEvent::OpenFinding((*finding).clone()),
+            Self::Surface(finding) => UiEvent::OpenFinding(finding.clone()),
             Self::Software(patch, _) => UiEvent::Select(patch.id.clone().into()),
             Self::Review(symbol, _) => UiEvent::Select(symbol.id.clone()),
         })
@@ -363,7 +376,9 @@ impl Entry<'_> {
 
     pub fn definition(&self, session: &Session) -> Option<UiEvent> {
         match self {
-            Self::Surface(_, [left, _]) => surface_source(&session.snapshot, (*left)?),
+            Self::Surface(finding) => {
+                surface_source(&session.snapshot, session.surface(&finding.left)?)
+            }
             _ => self.opened(),
         }
     }
@@ -385,8 +400,9 @@ impl Entry<'_> {
                 let name = delivery_name(snapshot, finding);
                 ([&name, word(finding.kind).0].join(" · "), lines)
             }
-            Self::Surface(finding, sides) => {
-                let name = finding_name(finding, *sides);
+            Self::Surface(finding) => {
+                let sides = sides(session, finding);
+                let name = finding_name(finding, sides);
                 let kind = labels::surface_finding(finding.kind).to_owned();
                 let sides = sides.iter().flatten().map(|surface| {
                     let owner = part_name(snapshot, &surface.owner);

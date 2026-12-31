@@ -1,20 +1,23 @@
 use super::finding_groups::{Entry, Findings, Group, show_everything};
 use super::peek::{Peeked, Subject};
+use crate::memo::{Memo, Stamp};
+use crate::scope::Filter;
 use crate::session::Session;
 use crate::state::{Action, Pane, Studio};
+use awp_core::PremiseId;
 use awp_ui::{
     IconKind, NavKey, Step, Stop, TREE_ROW, Theme, TreeItem, UiEvent, diagnostic_row, empty_state,
     paint_focus, tr_delivery, tree_row,
 };
 use egui::{Rect, ScrollArea, Ui, Vec2};
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 const DIAGNOSTIC: f32 = 30.0;
 const HIDDEN: &str = "findings/hidden";
 
 enum Line<'a> {
     Title(Group, usize, bool),
-    Entry(Entry<'a>),
+    Entry(&'a Entry),
     Hidden(String),
 }
 
@@ -23,11 +26,25 @@ struct Row<'a> {
     line: Line<'a>,
 }
 
-fn rows<'a>(session: &'a Session, studio: &Studio) -> Vec<Row<'a>> {
-    let found = Findings::of(session, &studio.filter, &studio.today());
+type Asked = (Stamp, Filter, String, Option<PremiseId>);
+
+#[derive(Default)]
+pub struct FindingsMemo(RefCell<Memo<Asked, Rc<Findings>>>);
+
+fn found(studio: &Studio) -> Option<Rc<Findings>> {
+    let session = studio.session.as_ref()?;
+    let (filter, today) = (&studio.filter, studio.today());
+    let falsified = session.falsified.clone();
+    let asked = (session.stamp(), filter.clone(), today.clone(), falsified);
+    let mut memo = studio.findings.0.borrow_mut();
+    let found = memo.get(asked, || Rc::new(Findings::of(session, filter, &today)));
+    Some(found.clone())
+}
+
+fn rows<'a>(session: &Session, found: &'a Findings) -> Vec<Row<'a>> {
     let mut rows = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
-    for (group, entries) in found.groups {
+    for (group, entries) in &found.groups {
         let is_open = group.is_open(session, entries.len());
         rows.push(Row {
             stop: Stop {
@@ -35,9 +52,9 @@ fn rows<'a>(session: &'a Session, studio: &Studio) -> Vec<Row<'a>> {
                 depth: 0,
                 is_open: Some(is_open),
             },
-            line: Line::Title(group, entries.len(), is_open),
+            line: Line::Title(*group, entries.len(), is_open),
         });
-        for entry in entries.into_iter().filter(|_| is_open) {
+        for entry in entries.iter().filter(|_| is_open) {
             let mut key = entry.key();
             let twins = seen.entry(key.clone()).or_default();
             if *twins > 0 {
@@ -68,22 +85,21 @@ fn rows<'a>(session: &'a Session, studio: &Studio) -> Vec<Row<'a>> {
 }
 
 pub fn finding_count(studio: &Studio) -> usize {
-    studio.session.as_ref().map_or(0, |session| {
-        Findings::of(session, &studio.filter, &studio.today()).count()
-    })
+    found(studio).map_or(0, |found| found.count())
 }
 
-fn with_entry<R>(studio: &Studio, read: impl FnOnce(&Session, &Entry<'_>) -> R) -> Option<R> {
+fn with_entry<R>(studio: &Studio, read: impl FnOnce(&Session, &Entry) -> R) -> Option<R> {
     let session = studio.session.as_ref()?;
     let key = studio.list.key()?;
-    let rows = rows(session, studio);
+    let found = found(studio)?;
+    let rows = rows(session, &found);
     match &rows.iter().find(|row| row.stop.key == key)?.line {
         Line::Entry(entry) => Some(read(session, entry)),
         Line::Title(..) | Line::Hidden(_) => None,
     }
 }
 
-fn detail(session: &Session, entry: &Entry<'_>) -> Subject {
+fn detail(session: &Session, entry: &Entry) -> Subject {
     let (title, lines) = entry.detail(session);
     Subject::Note(title, lines)
 }
@@ -104,7 +120,8 @@ pub fn findings(
     actions: &mut Vec<Action>,
 ) -> Option<Peeked> {
     let session = studio.session.as_ref()?;
-    let rows = rows(session, studio);
+    let found = found(studio)?;
+    let rows = rows(session, &found);
     if rows.is_empty() {
         let hint = tr_delivery!(no_findings_hint);
         let title = tr_delivery!(no_findings);

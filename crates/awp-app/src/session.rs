@@ -1,4 +1,5 @@
 use crate::loading::Loaded;
+use crate::memo::Stamp;
 use awp_core::{
     AnyEntityId, CompiledSkill, FileId, GroupTarget, LoadoutId, PremiseId, QuickFix, RemoteKind,
     RemoteSourceStatus, RuleDocument, Scope, SourceFile, Span, SymbolInfo, SymbolKind, SyncState,
@@ -86,7 +87,7 @@ pub struct Session {
     pub scroll_to_line: Option<usize>,
     pub follow_selection: bool,
     pub compiled_loadout: Option<LoadoutId>,
-    pub compared: Option<Compared>,
+    pub compared: Compared,
     location: PathBuf,
     manifest: Option<WorkspaceManifest>,
     manifest_text: Option<String>,
@@ -106,7 +107,7 @@ pub struct Session {
     insights: Insights,
     groups: Groups,
     output: Option<String>,
-    revision: u64,
+    stamp: Stamp,
 }
 
 impl Session {
@@ -118,7 +119,7 @@ impl Session {
             snapshot,
             insights,
         } = loaded;
-        let mut session = Self {
+        Self {
             location,
             manifest,
             manifest_text,
@@ -147,20 +148,22 @@ impl Session {
             live: Live::default(),
             replaced: BTreeMap::new(),
             deliveries: Deliveries::default(),
-            insights: Insights::default(),
-            compared: None,
+            insights,
+            compared: Compared::default(),
             groups: Groups::default(),
             output: None,
-            revision: 0,
+            stamp: Stamp::default(),
             snapshot,
-        };
-        session.keep_insights(insights);
-        session
+        }
     }
 
     pub fn resuming(loaded: Loaded, previous: Option<Self>) -> Self {
         let mut session = Self::new(loaded);
-        session.session_id = previous.as_ref().map_or(0, |old| old.session_id + 1);
+        if let Some(old) = &previous {
+            session.session_id = old.session_id + 1;
+            session.live.text = old.live.text + 1;
+            session.stamp = Stamp::whole(session.live.text);
+        }
         let Some(previous) = previous.filter(|old| old.location == session.location) else {
             return session;
         };
@@ -186,8 +189,6 @@ impl Session {
         session.delivery = previous.delivery;
         session.deliveries = previous.deliveries;
         session.output = previous.output;
-        session.revision = previous.revision + 1;
-        session.trust_insights();
         session
     }
 
@@ -306,8 +307,8 @@ impl Session {
         self.selected.is_none() && self.document.is_none() && self.opened_harness().is_none()
     }
 
-    pub fn revision(&self) -> u64 {
-        self.revision
+    pub fn stamp(&self) -> Stamp {
+        self.stamp
     }
 
     pub fn reveal(&mut self, span: &Span) {
@@ -339,16 +340,6 @@ impl Session {
             self.replace(next);
         }
         applied
-    }
-
-    pub(crate) fn replace(&mut self, next: WorkspaceSnapshot) {
-        if let Some(renamed) = self.renamed_selection(&next) {
-            self.selected = Some(renamed);
-        }
-        self.snapshot = next;
-        self.revision += 1;
-        self.live.is_current();
-        self.track_changes();
     }
 
     fn renamed_selection(&self, next: &WorkspaceSnapshot) -> Option<AnyEntityId> {

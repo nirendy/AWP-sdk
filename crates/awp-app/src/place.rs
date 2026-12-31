@@ -123,125 +123,89 @@ pub enum Section {
     Settings,
 }
 
+macro_rules! sections {
+    ($($name:ident $slug:literal $icon:ident $title:expr
+        $(, holds [$($kind:ident $label:expr),+])?
+        $(, groups $group:expr)?
+        $(, opens $tool:ident)?;)+) => {
+        impl Section {
+            pub fn slug(self) -> &'static str {
+                match self { $(Self::$name => $slug),+ }
+            }
+
+            pub fn title(self) -> &'static str {
+                match self { $(Self::$name => $title),+ }
+            }
+
+            pub fn icon(self) -> IconKind {
+                match self { $(Self::$name => IconKind::$icon),+ }
+            }
+
+            pub fn kinds(self) -> &'static [(SymbolKind, &'static str)] {
+                match self { $(Self::$name => &[$($((SymbolKind::$kind, $label)),+)?]),+ }
+            }
+
+            pub fn group(self) -> Option<GroupTarget> {
+                match self { $($(Self::$name => Some($group),)?)+ _ => None }
+            }
+
+            pub fn tool(self) -> Option<NavigationTarget> {
+                match self { $($(Self::$name => Some(NavigationTarget::$tool),)?)+ _ => None }
+            }
+        }
+    };
+}
+
+sections! {
+    Profiles "profiles" Profile tr!(profiles), holds [Profile tr!(profiles)];
+    Harnesses "harnesses" Bolt tr_delivery!(harnesses);
+    Advisers "advisers" Profile tr_remote!(scope_advisers), holds [Adviser tr_remote!(scope_advisers)], groups GroupTarget::AllAdvisers;
+    Loadouts "loadouts" Loadout tr!(loadouts), holds [Loadout tr!(loadouts)], groups GroupTarget::AllLoadouts;
+    Skills "skills" Skill tr!(skills), holds [Skill tr!(skills)], groups GroupTarget::AllSkills;
+    Surfaces "surfaces" Split tr_relations!(surfaces), groups GroupTarget::AllSurfaces;
+    Workflows "workflows" Workflow tr!(workflows), holds [Workflow tr!(workflows)];
+    Guards "guards" Guard tr!(guards), holds [Guard tr!(guards)];
+    Policies "policies" Guard tr_relations!(policies), holds [Policy tr_relations!(policies)], groups GroupTarget::AllPolicies;
+    Overlays "overlays" Overlay tr_delivery!(external_skills), holds [Overlay tr_delivery!(external_skills)];
+    SoftwarePatches "software_patches" Fix tr_relations!(software_patches), holds [SoftwarePatch tr_relations!(software_patches)], groups GroupTarget::AllSoftwarePatches;
+    Documents "documents" Document tr_delivery!(documents);
+    Global "global" Globe tr_remote!(global_items), groups GroupTarget::Scope(Scope::Global);
+    Tenets "tenets" Lineage tr!(tenets), holds [
+        Vision tr_views!(visions),
+        Premise tr!(premises),
+        Principle tr!(principles),
+        Outcome tr!(outcomes),
+        Bundle tr!(bundles)
+    ];
+    Decisions "decisions" Decision tr_views!(decisions), holds [Decision tr_views!(decisions)];
+    Glossary "glossary" Term tr!(glossary), holds [Term tr!(glossary)];
+    WhatIf "what_if" WhatIf tr!(dock_what_if);
+    Projects "projects" Folder tr_remote!(scope_projects), holds [Project tr_remote!(scope_projects)], groups GroupTarget::AllProjects;
+    Findings "findings" Warning tr_delivery!(place_findings);
+    Changes "changes" Refresh tr_delivery!(place_changes);
+    Sources "sources" Folder tr_studio!(sources_page), opens WorkspaceSources;
+    Search "search" Search tr_studio!(search_text), opens Search;
+    Settings "settings" Settings tr_studio!(settings), opens Settings;
+}
+
 impl Section {
     pub fn all() -> impl Iterator<Item = Self> {
         let places = Place::ALL.into_iter();
         places.flat_map(|place| place.sections().iter().copied())
     }
 
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Global => "global",
-            Self::Projects => "projects",
-            Self::Advisers => "advisers",
-            Self::Skills => "skills",
-            Self::Workflows => "workflows",
-            Self::Tenets => "tenets",
-            Self::Decisions => "decisions",
-            Self::Glossary => "glossary",
-            Self::Guards => "guards",
-            Self::Loadouts => "loadouts",
-            Self::Profiles => "profiles",
-            Self::Harnesses => "harnesses",
-            Self::Overlays => "overlays",
-            Self::Surfaces => "surfaces",
-            Self::SoftwarePatches => "software_patches",
-            Self::Documents => "documents",
-            Self::WhatIf => "what_if",
-            Self::Findings => "findings",
-            Self::Changes => "changes",
-            Self::Policies => "policies",
-            Self::Search => "search",
-            Self::Sources => "sources",
-            Self::Settings => "settings",
-        }
+    pub fn place(self) -> Place {
+        let mut places = Place::ALL.into_iter();
+        let place = places.find(|place| place.sections().contains(&self));
+        place.unwrap_or(Place::Tools)
     }
 
     pub fn named(slug: &str) -> Option<Self> {
         Self::all().find(|section| section.slug() == slug)
     }
 
-    pub fn place(self) -> Place {
-        match self {
-            Self::Profiles | Self::Harnesses | Self::Advisers | Self::Loadouts => Place::Delivery,
-            Self::Skills
-            | Self::Workflows
-            | Self::Guards
-            | Self::Policies
-            | Self::Overlays
-            | Self::Surfaces
-            | Self::SoftwarePatches
-            | Self::Documents
-            | Self::Global => Place::Instructions,
-            Self::Tenets | Self::Decisions | Self::Glossary | Self::WhatIf => Place::Reasons,
-            Self::Projects => Place::Projects,
-            Self::Findings => Place::Findings,
-            Self::Changes => Place::Changes,
-            Self::Search | Self::Sources | Self::Settings => Place::Tools,
-        }
-    }
-
-    pub fn group(self) -> Option<GroupTarget> {
-        Some(match self {
-            Self::Projects => GroupTarget::AllProjects,
-            Self::Advisers => GroupTarget::AllAdvisers,
-            Self::Loadouts => GroupTarget::AllLoadouts,
-            Self::Skills => GroupTarget::AllSkills,
-            Self::Surfaces => GroupTarget::AllSurfaces,
-            Self::SoftwarePatches => GroupTarget::AllSoftwarePatches,
-            Self::Policies => GroupTarget::AllPolicies,
-            Self::Global => GroupTarget::Scope(Scope::Global),
-            _ => return None,
-        })
-    }
-
     pub fn of_group(group: &GroupTarget) -> Option<Self> {
         Self::all().find(|section| section.group().as_ref() == Some(group))
-    }
-
-    pub fn tool(self) -> Option<NavigationTarget> {
-        Some(match self {
-            Self::Search => NavigationTarget::Search,
-            Self::Sources => NavigationTarget::WorkspaceSources,
-            Self::Settings => NavigationTarget::Settings,
-            _ => return None,
-        })
-    }
-
-    pub fn kinds(self) -> &'static [(SymbolKind, &'static str)] {
-        match self {
-            Self::Projects => &[(SymbolKind::Project, tr_remote!(scope_projects))],
-            Self::Advisers => &[(SymbolKind::Adviser, tr_remote!(scope_advisers))],
-            Self::Skills => &[(SymbolKind::Skill, tr!(skills))],
-            Self::Workflows => &[(SymbolKind::Workflow, tr!(workflows))],
-            Self::Tenets => &[
-                (SymbolKind::Vision, tr_views!(visions)),
-                (SymbolKind::Premise, tr!(premises)),
-                (SymbolKind::Principle, tr!(principles)),
-                (SymbolKind::Outcome, tr!(outcomes)),
-                (SymbolKind::Bundle, tr!(bundles)),
-            ],
-            Self::Decisions => &[(SymbolKind::Decision, tr_views!(decisions))],
-            Self::Glossary => &[(SymbolKind::Term, tr!(glossary))],
-            Self::Guards => &[(SymbolKind::Guard, tr!(guards))],
-            Self::Policies => &[(SymbolKind::Policy, tr_relations!(policies))],
-            Self::Loadouts => &[(SymbolKind::Loadout, tr!(loadouts))],
-            Self::Profiles => &[(SymbolKind::Profile, tr!(profiles))],
-            Self::Overlays => &[(SymbolKind::Overlay, tr_delivery!(external_skills))],
-            Self::SoftwarePatches => {
-                &[(SymbolKind::SoftwarePatch, tr_relations!(software_patches))]
-            }
-            Self::Global
-            | Self::Surfaces
-            | Self::Harnesses
-            | Self::Documents
-            | Self::WhatIf
-            | Self::Findings
-            | Self::Changes
-            | Self::Search
-            | Self::Sources
-            | Self::Settings => &[],
-        }
     }
 
     pub fn holding(kind: SymbolKind) -> Option<Self> {
@@ -281,38 +245,6 @@ impl Section {
                     | DocumentKind::RetiredSkills
             ),
             _ => false,
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Global => tr_remote!(global_items),
-            Self::Tenets => tr!(tenets),
-            Self::Harnesses => tr_delivery!(harnesses),
-            Self::Surfaces => tr_relations!(surfaces),
-            Self::Documents => tr_delivery!(documents),
-            Self::WhatIf => tr!(dock_what_if),
-            Self::Findings => tr_delivery!(place_findings),
-            Self::Changes => tr_delivery!(place_changes),
-            Self::Search => tr_studio!(search_text),
-            Self::Sources => tr_studio!(sources_page),
-            Self::Settings => tr_studio!(settings),
-            _ => self.kinds()[0].1,
-        }
-    }
-
-    pub fn icon(self) -> IconKind {
-        match self {
-            Self::Global => IconKind::Globe,
-            Self::Tenets => IconKind::Lineage,
-            Self::Harnesses => IconKind::Bolt,
-            Self::Surfaces => IconKind::Split,
-            Self::Documents => IconKind::Document,
-            Self::WhatIf => IconKind::WhatIf,
-            Self::Search => IconKind::Search,
-            Self::Settings => IconKind::Settings,
-            Self::Findings | Self::Changes | Self::Sources => self.place().icon(),
-            _ => IconKind::for_symbol(self.kinds()[0].0),
         }
     }
 }

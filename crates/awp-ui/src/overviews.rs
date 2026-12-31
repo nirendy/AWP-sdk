@@ -39,7 +39,7 @@ impl OverviewState {
     }
 }
 
-fn nothing(ui: &mut Ui, icon: IconKind, is_filtered: bool, theme: &Theme) {
+pub(crate) fn nothing(ui: &mut Ui, icon: IconKind, is_filtered: bool, theme: &Theme) {
     let (title, hint) = match is_filtered {
         true => (tr_views!(no_match), tr_views!(no_match_hint)),
         false => (tr!(no_items), tr!(no_items_hint)),

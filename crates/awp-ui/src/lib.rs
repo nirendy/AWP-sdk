@@ -110,7 +110,7 @@ pub use overviews::{
     OverviewState, adviser_overview, global_overview, loadout_overview, project_overview,
     skills_overview, workflows_in,
 };
-pub use page_views::{document_page, skill_page};
+pub use page_views::{document_page, first_line, skill_page};
 pub use policies_view::{policy_card, policy_links, policy_overview};
 pub use project_map::{LinkKind, ProjectLink};
 pub use projects_table::{Organize, Personal, ProjectRow, ProjectsPage, ProjectsState};

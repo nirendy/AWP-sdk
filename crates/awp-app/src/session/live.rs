@@ -1,35 +1,25 @@
 use super::{Insights, Session};
-use crate::task::Task;
+use crate::memo::Memo;
 use awp_core::{FileId, WorkspaceSnapshot};
 use std::time::{Duration, Instant};
 
 const PAUSE: Duration = Duration::from_millis(120);
 
-struct Analysis {
-    version: u64,
-    task: Task<(WorkspaceSnapshot, Insights)>,
-}
-
 #[derive(Default)]
 pub(super) struct Live {
-    version: u64,
-    is_behind: bool,
+    pub(super) text: u64,
     due: Option<Instant>,
-    running: Option<Analysis>,
-}
-
-impl Live {
-    pub(super) fn is_current(&mut self) {
-        self.version += 1;
-        self.is_behind = false;
-        self.due = None;
-    }
+    analysis: Memo<u64, (WorkspaceSnapshot, Insights)>,
+    learning: Memo<u64, Insights>,
 }
 
 impl Session {
-    #[cfg(test)]
     pub fn is_analyzed(&self) -> bool {
-        !self.live.is_behind
+        self.live.text == self.stamp.text
+    }
+
+    pub fn is_catching_up(&self) -> bool {
+        self.stamp.insights != self.stamp.text
     }
 
     pub fn type_text(&mut self, file: &FileId, content: String, ctx: &egui::Context) {
@@ -50,46 +40,72 @@ impl Session {
         } else {
             self.dirty.insert(file.clone());
         }
-        self.live.version += 1;
-        self.live.is_behind = true;
+        self.live.text += 1;
         self.live.due = Some(Instant::now() + PAUSE);
         ctx.request_repaint_after(PAUSE);
     }
 
     pub fn poll_analysis(&mut self, ctx: &egui::Context) {
-        let running = self.live.running.as_ref();
-        if let Some(result) = running.and_then(|analysis| analysis.task.poll()) {
-            let version = self.live.running.take().map(|analysis| analysis.version);
-            if let Ok((snapshot, insights)) = result
-                && version == Some(self.live.version)
-            {
-                self.replace(snapshot);
-                self.keep_insights(insights);
-            }
+        if !self.is_analyzed() {
+            self.analyze(ctx);
         }
-        self.poll_insights(ctx);
-        let Some(due) = self.live.due.filter(|_| self.live.running.is_none()) else {
-            return;
-        };
-        let wait = due.saturating_duration_since(Instant::now());
-        if !wait.is_zero() {
-            ctx.request_repaint_after(wait);
+        if self.is_catching_up() {
+            self.learn(ctx);
+        }
+    }
+
+    fn analyze(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        if let Some(due) = self.live.due.filter(|due| *due > now) {
+            ctx.request_repaint_after(due - now);
             return;
         }
-        self.live.due = None;
-        let snapshot = self.snapshot.clone();
-        self.live.running = Some(Analysis {
-            version: self.live.version,
-            task: Task::spawn(ctx, move || {
+        let (text, analysis) = (self.live.text, &mut self.live.analysis);
+        analysis.want(ctx, text, || {
+            let snapshot = self.snapshot.clone();
+            move || {
                 let next = awp_workspace::reanalyze(&snapshot);
                 let insights = Insights::of(&next);
                 (next, insights)
-            }),
+            }
         });
+        if let Some((snapshot, insights)) = analysis.take(&text) {
+            self.replace(snapshot);
+            self.keep_insights(insights);
+        }
+    }
+
+    fn learn(&mut self, ctx: &egui::Context) {
+        let (text, learning) = (self.stamp.text, &mut self.live.learning);
+        learning.want(ctx, text, || {
+            let snapshot = self.snapshot.clone();
+            move || Insights::of(&snapshot)
+        });
+        if learning.is_settled(&text) {
+            if let Some(insights) = learning.take(&text) {
+                self.insights = insights;
+            }
+            self.stamp.insights = text;
+        }
+    }
+
+    pub(crate) fn replace(&mut self, next: WorkspaceSnapshot) {
+        if let Some(renamed) = self.renamed_selection(&next) {
+            self.selected = Some(renamed);
+        }
+        self.snapshot = next;
+        self.live.text += 1;
+        self.stamp.text = self.live.text;
+        self.track_changes();
+    }
+
+    pub(super) fn keep_insights(&mut self, insights: Insights) {
+        self.insights = insights;
+        self.stamp.insights = self.stamp.text;
     }
 
     pub fn settle(&mut self) {
-        if self.live.is_behind {
+        if !self.is_analyzed() {
             self.replace(awp_workspace::reanalyze(&self.snapshot));
         }
     }

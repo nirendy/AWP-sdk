@@ -293,3 +293,49 @@ fn a_loadout_shows_only_the_skills_it_receives_from_a_shared_file() {
     let names: Vec<_> = skills.map(|item| item.name.as_str()).collect();
     assert_eq!(names, ["ReviewDraft"]);
 }
+
+#[test]
+fn a_skill_synced_beside_a_draft_stays_hidden_from_a_view_that_does_not_own_it() {
+    let (scratch, mut stage) = copied_example();
+    let harness = Subject::Harness("a".to_owned());
+    let snapshot = &session(&mut stage.app.studio).snapshot;
+    let owned = Filter::new([harness], Relation::Owns, snapshot);
+    stage.act(Action::Filter(owned));
+    stage.act(Action::Section(Section::Surfaces));
+    stage.append("global.md", "Draft");
+    stage.learn();
+    let hides = |studio: &Studio, count| {
+        let session = studio.session.as_ref().unwrap();
+        let group = session.group(&GroupTarget::AllSurfaces);
+        group.is_some_and(|group| group.hidden == count)
+    };
+    stage.wait("skills of others", |studio| hides(studio, 2));
+
+    let stray = "\nskill·Stray·:·prompt·{\n··trigger·\"Stray\"\n··body·\"Stray\"\n}\n";
+    let grown = scratch.read("delivery/writing.awp") + &spaced(stray);
+    write(&scratch.0.join("delivery/writing.awp"), &grown);
+    stage.act(Action::Refresh);
+    stage.wait("sync", |studio| !studio.is_syncing());
+    assert_eq!(stage.dirty(), ids(&["global.md"]));
+    stage.learn();
+    stage.wait("stray skill", |studio| hides(studio, 3));
+}
+
+#[test]
+fn a_search_is_asked_again_for_new_text_but_not_for_new_insights() {
+    let (_scratch, mut stage) = copied_example();
+    let asked = |stage: &mut Stage| {
+        let session = session(&mut stage.app.studio);
+        let key = crate::state::search_key(session, &session.panes.search);
+        (key, session.stamp())
+    };
+    stage.append("global.md", "Draft");
+    let (drafted, before) = asked(&mut stage);
+    stage.learn();
+    let (learned, after) = asked(&mut stage);
+    assert_eq!(before.text, after.text);
+    assert_ne!(before.insights, after.insights);
+    assert_eq!(drafted, learned);
+    stage.append("global.md", "Again");
+    assert_ne!(asked(&mut stage).0, learned);
+}

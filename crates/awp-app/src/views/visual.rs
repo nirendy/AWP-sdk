@@ -1,7 +1,7 @@
 use super::finding_groups::SurfaceFilter;
 use super::{facts, inspector::scrolled, tree::listed_count};
 use crate::scope::Filter;
-use crate::session::{Compared, Panes, Session};
+use crate::session::{Panes, Session};
 use crate::state::{Action, Section};
 use awp_core::{
     AnyEntityId, DecisionId, DocumentKind, FileId, GuardId, InstructionSurface, OverlayId, SkillId,
@@ -165,8 +165,7 @@ pub fn visual(
 pub fn surface_at_cursor(session: &Session) -> Option<&InstructionSurface> {
     let state = &session.panes.surfaces;
     let id = state.pointed(session.surfaces())?;
-    let mut surfaces = session.surfaces().surfaces.iter();
-    surfaces.find(|item| item.id == id)
+    session.surface(id)
 }
 
 fn surfaces(
@@ -177,16 +176,15 @@ fn surfaces(
     theme: &Theme,
 ) -> PageOutput {
     let mut state = std::mem::take(&mut session.panes.surfaces);
-    let known = session.compared.take();
+    let mut compared = std::mem::take(&mut session.compared);
     let shown = SurfaceFilter::new(&session.snapshot, filter);
     let report = session.surfaces();
     let surfaces = Surfaces::new(report, &|item| shown.holds(item));
-    let compared = session.compare(known, state.chosen(report, &surfaces));
     let page = SurfacesPage {
         snapshot: &session.snapshot,
         report,
         surfaces: &surfaces,
-        compared: compared.as_ref().map_or(&[], Compared::lines),
+        compared: session.compare(&mut compared, state.chosen(report, &surfaces)),
         problem: session.ruling_problem(),
         is_focused,
     };

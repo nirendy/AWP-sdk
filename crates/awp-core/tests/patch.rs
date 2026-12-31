@@ -121,3 +121,18 @@ fn a_comparison_over_the_limit_reports_itself_as_approximate() {
     let view = apply_patch_series("doc", "a\nb\nc\n", &[FIRST], 0);
     assert!(!view.cumulative_approximate);
 }
+
+#[test]
+fn editing_a_later_patch_keeps_earlier_changes_and_sibling_files_out_of_its_diff() {
+    let apply = |text: &str| apply_patch_series("doc", "a\nb\nc\n", &[FIRST, text], 1);
+    let edit = PatchEdit::new(SECOND, SECOND, apply(SECOND)).unwrap();
+    let edited = "A\nchanged\nC";
+    let patch = edit.derive(edited);
+    assert!(patch.ends_with(SECOND.split_at(SECOND.find("--- /dev/null").unwrap()).1));
+    assert_eq!(apply(&patch).failed_hunks, 0);
+    assert_eq!(apply(&patch).after_selected, edited);
+    let reverted = edit.derive(&edit.file.before_selected);
+    assert_eq!(patch_target_paths(&reverted), ["new"]);
+    let restored = PatchEdit::new(&reverted, SECOND, apply(&reverted)).unwrap();
+    assert_eq!(apply(&restored.derive(edited)).after_selected, edited);
+}

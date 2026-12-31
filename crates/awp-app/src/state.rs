@@ -441,6 +441,13 @@ impl Studio {
         let Some(session) = &self.session else {
             return;
         };
+        if let Some(file) = files.iter().find(|id| session.empty_patch(id)) {
+            self.notice = Some(Notice::SaveFailed(format!(
+                tr_views!(empty_patch_fmt),
+                file = file
+            )));
+            return;
+        }
         let is_remote = |id: &FileId| {
             let source = session.snapshot.file(id);
             source.is_some_and(|file| !file.origin.is_local())

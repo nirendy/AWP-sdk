@@ -41,6 +41,7 @@ mod overlay_records;
 mod overlay_view;
 mod overviews;
 mod page_views;
+mod patch_editor;
 mod patch_view;
 mod policies_view;
 mod project_map;
@@ -111,6 +112,7 @@ pub use overviews::{
     skills_overview, workflows_in,
 };
 pub use page_views::{document_page, skill_page};
+pub use patch_editor::patch_editor;
 pub use policies_view::{policy_card, policy_links, policy_overview};
 pub use project_map::{LinkKind, ProjectLink};
 pub use projects_table::{Organize, Personal, ProjectRow, ProjectsPage, ProjectsState};

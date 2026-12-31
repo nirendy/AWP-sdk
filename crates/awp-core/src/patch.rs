@@ -97,7 +97,11 @@ pub fn upstream_repo_label(url: &str) -> String {
     }
 }
 
+mod edit;
+pub use edit::PatchEdit;
+
 struct Hunk<'a> {
+    bytes: std::ops::Range<usize>,
     start: usize,
     old: usize,
     new: usize,
@@ -115,6 +119,7 @@ fn header(line: &str) -> Option<Hunk<'_>> {
     let (start, old) = range(fields.next()?, '-')?;
     let (_, new) = range(fields.next()?, '+')?;
     (fields.next()? == "@@").then(|| Hunk {
+        bytes: 0..0,
         start: start.saturating_sub(usize::from(old != 0)),
         old,
         new,
@@ -133,8 +138,15 @@ fn target(raw: &str) -> Option<&str> {
 
 fn parse(text: &str) -> Vec<(&str, Vec<Hunk<'_>>)> {
     let mut files: Vec<(&str, Vec<Hunk<'_>>)> = vec![];
-    let mut lines = text.split_inclusive('\n').peekable();
-    while let Some(line) = lines.next() {
+    let mut lines = text
+        .split_inclusive('\n')
+        .scan(0, |at, line| {
+            let start = *at;
+            *at += line.len();
+            Some((start, line))
+        })
+        .peekable();
+    while let Some((start, line)) = lines.next() {
         if let Some(raw) = line.strip_prefix("diff --git ") {
             let split = raw.find(" b/").or_else(|| raw.find(' '));
             if let Some(at) = split
@@ -145,7 +157,7 @@ fn parse(text: &str) -> Vec<(&str, Vec<Hunk<'_>>)> {
             continue;
         }
         if let Some(left) = line.strip_prefix("--- ")
-            && let Some(right) = lines.peek().and_then(|s| s.strip_prefix("+++ "))
+            && let Some(right) = lines.peek().and_then(|(_, s)| s.strip_prefix("+++ "))
         {
             lines.next();
             if let Some(path) = target(right).or_else(|| target(left)) {
@@ -160,7 +172,7 @@ fn parse(text: &str) -> Vec<(&str, Vec<Hunk<'_>>)> {
             continue;
         };
         let (mut old, mut new) = (0, 0);
-        while let Some(&raw) = lines.peek() {
+        while let Some(&(_, raw)) = lines.peek() {
             if raw.starts_with("\\ No newline at end of file") {
                 if let Some((_, last)) = hunk.lines.last_mut() {
                     *last = last.strip_suffix('\n').unwrap_or(last);
@@ -182,6 +194,7 @@ fn parse(text: &str) -> Vec<(&str, Vec<Hunk<'_>>)> {
             hunk.lines.push((kind, &raw[1..]));
             lines.next();
         }
+        hunk.bytes = start..lines.peek().map_or(text.len(), |(at, _)| *at);
         hunks.push(hunk);
     }
     files

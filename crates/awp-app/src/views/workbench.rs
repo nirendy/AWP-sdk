@@ -11,8 +11,8 @@ use awp_core::{AnyEntityId, NavigationTarget, Scope};
 use awp_ui::{
     Anchor, DeliveryOutput, DeliveryPage, EditorOptions, IconKind, NavKey, TabAction, TabLabel,
     Theme, TutorialAnchors, UiEvent, awp_editor_for, badge, claim_pane, delivery_view,
-    highlight_kind_for_path, icon_button, labels, lock_badge, part_name, pill_button, scope_badge,
-    skill_preview, tab_strip, tr, tr_delivery, tr_remote, tr_studio,
+    highlight_kind_for_path, icon_button, labels, lock_badge, part_name, patch_editor, pill_button,
+    scope_badge, skill_preview, tab_strip, tr, tr_delivery, tr_remote, tr_studio,
 };
 use egui::{Align, CursorIcon, Label, Layout, Rect, RichText, ScrollArea, Sense, Ui, Vec2};
 
@@ -536,15 +536,8 @@ fn source(
         return;
     };
     let id = file.id.clone();
-    let kind = highlight_kind_for_path(id.as_str());
-    let read_only = !awp_workspace::is_editable(file);
-    let salt = session.editor_salt(&id);
-    let mut text = file.content.clone();
-    let diagnostics: Vec<_> = session
-        .snapshot
-        .diagnostics_for_file(&id)
-        .cloned()
-        .collect();
+    let is_patch = session.is_patch(&id);
+    let mut salt = session.editor_salt(&id);
     ui.horizontal(|ui| {
         let path = RichText::new(id.as_str()).monospace().color(theme.text_dim);
         if session.dirty().contains(&id) {
@@ -576,6 +569,36 @@ fn source(
         file_proposals(ui, session, &id, theme, actions);
         ui.add(Label::new(path).truncate());
     });
+    let saved = is_patch.then(|| session.saved_text(&id).to_owned());
+    let Some(file) = session.snapshot.file(&id) else {
+        return;
+    };
+    let patch = saved.as_deref().and_then(|saved| {
+        patch_editor(
+            ui,
+            &session.snapshot,
+            file,
+            saved,
+            &mut session.panes.upstream,
+            theme,
+        )
+    });
+    let read_only = !awp_workspace::is_editable(file) || (is_patch && patch.is_none());
+    let (kind, mut text) = if let Some(edit) = &patch {
+        salt.push_str(&format!("/{}", edit.file.path));
+        (
+            highlight_kind_for_path(&edit.file.path),
+            edit.file.after_selected.clone(),
+        )
+    } else {
+        (highlight_kind_for_path(id.as_str()), file.content.clone())
+    };
+    let diagnostics: Vec<_> = session
+        .snapshot
+        .diagnostics_for_file(&id)
+        .filter(|_| !is_patch)
+        .cloned()
+        .collect();
     let layer = ui.layer_id();
     let focusable = ui.memory(|memory| memory.allows_interaction(layer))
         && !ui.input(|input| input.pointer.any_click());
@@ -598,7 +621,11 @@ fn source(
         })
         .inner;
     if output.changed {
-        session.type_text(&id, text, ui.ctx());
+        let content = match patch {
+            Some(edit) => edit.derive(&text),
+            None => text,
+        };
+        session.type_text(&id, content, ui.ctx());
         actions.push(Action::Keep);
     }
     actions.extend(output.event.map(Action::Ui));

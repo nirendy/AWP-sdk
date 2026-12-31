@@ -57,17 +57,17 @@ pub struct UpstreamBases {
 }
 
 impl UpstreamBases {
-    fn is_known(&self, (url, pin): &Pinned, path: &str) -> bool {
+    pub(crate) fn is_known(&self, (url, pin): &Pinned, path: &str) -> bool {
         let key = (url.clone(), pin.clone(), path.to_owned());
         self.upstream_bases.contains_key(&key) || self.absent.contains(&key)
     }
 
-    fn text(&self, (url, pin): &Pinned, path: &str) -> Option<&str> {
+    pub(crate) fn text(&self, (url, pin): &Pinned, path: &str) -> Option<&str> {
         let key = (url.clone(), pin.clone(), path.to_owned());
         self.upstream_bases.get(&key).map(String::as_str)
     }
 
-    fn want<'a>(&mut self, pinned: &Pinned, paths: impl Iterator<Item = &'a String>) {
+    pub(crate) fn want<'a>(&mut self, pinned: &Pinned, paths: impl Iterator<Item = &'a String>) {
         if self.upstream_errors.contains_key(pinned) {
             return;
         }
@@ -112,7 +112,7 @@ pub(crate) fn is_under(path: &str, folder: &str) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-fn is_created(patches: &[&str], path: &str) -> bool {
+pub(crate) fn is_created(patches: &[&str], path: &str) -> bool {
     patches.iter().any(|patch| {
         let mut before = "";
         patch.lines().any(|line| {
@@ -144,7 +144,7 @@ fn origin(ui: &mut Ui, (url, pin): &Pinned, theme: &Theme) {
         .on_hover_text(pin);
 }
 
-fn progress(ui: &mut Ui, pinned: &Pinned, bases: &mut UpstreamBases, theme: &Theme) {
+pub(crate) fn progress(ui: &mut Ui, pinned: &Pinned, bases: &mut UpstreamBases, theme: &Theme) {
     let Some(error) = bases.upstream_errors.get(pinned) else {
         ui.horizontal(|ui| {
             ui.spinner();

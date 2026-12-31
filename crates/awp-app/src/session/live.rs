@@ -27,6 +27,22 @@ impl Live {
 }
 
 impl Session {
+    pub fn is_patch(&self, id: &FileId) -> bool {
+        self.snapshot
+            .document(id)
+            .is_some_and(|doc| doc.kind == awp_core::DocumentKind::PatchDiff)
+            || id.as_str().ends_with(".patch")
+            || id.as_str().ends_with(".diff")
+    }
+
+    pub fn empty_patch(&self, id: &FileId) -> bool {
+        self.is_patch(id)
+            && self
+                .snapshot
+                .file(id)
+                .is_some_and(|file| awp_core::patch_target_paths(&file.content).is_empty())
+    }
+
     #[cfg(test)]
     pub fn is_analyzed(&self) -> bool {
         !self.live.is_behind

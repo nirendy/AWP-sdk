@@ -534,6 +534,12 @@ macro_rules! tr_views {
     (upstream_file) => {
         "Upstream skill"
     };
+    (empty_patch_fmt) => {
+        "{file} has no changes. Edit the file or undo the last change before saving."
+    };
+    (patch_read_only) => {
+        "Studio cannot safely apply this patch. The diff is read-only."
+    };
     (no_upstream) => {
         "No upstream repository pinned — showing unified diff"
     };

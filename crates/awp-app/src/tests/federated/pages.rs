@@ -403,3 +403,23 @@ fn a_runtime_patch_is_listed_as_a_software_patch_and_not_with_the_skill_patches(
     let after = titles(snapshot);
     assert!(after.contains(&software) && !after.contains(&skills));
 }
+
+#[test]
+fn typing_in_patch_source_edits_the_target_and_leaves_a_git_applicable_diff() {
+    let (scratch, mut stage) = press();
+    let patch = [PATCHES, "crease/change.patch"].join("/");
+    stage.app.studio.tab = CenterTab::Source;
+    stage.show(&patch);
+    await_text(&mut stage, "description: fold pages.");
+    stage.click(Pos2::new(600.0, 220.0));
+    stage.frame(vec![Event::Text("zebra".into())]);
+    let origin = scratch.0.join("origin");
+    write(&origin.join("change.patch"), stage.content(&patch));
+    git(&origin, &["apply", "change.patch"]);
+    let edited = fs::read_to_string(origin.join("fold/SKILL.md")).unwrap();
+    assert!(edited.contains("zebra"));
+    assert_eq!(
+        edited.replace("zebra", ""),
+        skill("fold").replace("Headings", "Creases")
+    );
+}

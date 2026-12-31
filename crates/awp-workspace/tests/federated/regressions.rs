@@ -159,7 +159,7 @@ fn a_receipt_for_older_text_loses_its_word_on_the_new_text() {
     let harness = HarnessRecord {
         id: "a".into(),
         name: "First".into(),
-        instruction_files: vec![file.to_string(), "absent.md".into()],
+        instruction_files: Some(vec![file.to_string(), "absent.md".into()]),
         ..HarnessRecord::default()
     };
     snapshot.harnesses.push(harness);

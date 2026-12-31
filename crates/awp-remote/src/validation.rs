@@ -224,10 +224,11 @@ pub(crate) fn manifest(manifest: &WorkspaceManifest) -> Result<()> {
             "Duplicate harness ID {}",
             harness.id
         );
-        for file in &harness.instruction_files {
+        for file in harness.instruction_files.iter().flatten() {
             relative(file)?;
         }
     }
+    awp_workspace::inherited_harnesses(&manifest.harnesses)?;
     for observation in &manifest.delivery_observations {
         if let Some(id) = &observation.harness {
             ensure!(harnesses.contains(id), "Unknown harness {id}");

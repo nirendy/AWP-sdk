@@ -414,6 +414,8 @@ fn a_file_saves_into_its_own_local_source() {
     assert!(save_files(&edited, &[file]).is_err());
 }
 
+#[path = "federated/composition.rs"]
+mod composition;
 #[path = "federated/hierarchy.rs"]
 mod hierarchy;
 #[path = "federated/loadouts.rs"]

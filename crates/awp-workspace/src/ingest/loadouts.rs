@@ -1,7 +1,7 @@
 use super::{
     catalog::Catalog,
     read,
-    shelf::{Shelf, members, members_of},
+    shelf::{Shelf, extend, members, members_of},
 };
 use crate::{layout::is_loadout_manifest, position::span, safe_path::SKILL};
 use awp_core::*;
@@ -26,6 +26,8 @@ struct Parts {
     policies: Vec<PolicyId>,
     add_ons: Vec<String>,
     skills: Vec<SkillId>,
+    extends: Option<LoadoutId>,
+    exclude: Vec<String>,
 }
 
 pub(super) fn manifest<'a>(files: &[&'a SourceFile]) -> Option<&'a SourceFile> {
@@ -53,13 +55,17 @@ impl<'a> Composer<'a> {
             loadout.nested_loadouts = parts.nested;
             loadout.add_ons = parts.add_ons;
             loadout.policies = parts.policies;
+            loadout.extends = parts.extends;
+            loadout.exclude = parts.exclude;
             for id in parts.skills {
                 if !loadout.skills.contains(&id) {
                     loadout.skills.push(id);
                 }
             }
         }
-        composed.diagnostics.extend(self.cycles(loadouts));
+        let mut effective = loadouts.to_vec();
+        compose_loadouts(&mut effective);
+        composed.diagnostics.extend(self.cycles(&effective));
         composed
     }
 
@@ -92,8 +98,15 @@ impl<'a> Composer<'a> {
                 Err(code) => shelf.diagnostics.push(read::warning(source, range, code)),
             }
         }
+        let mut exclude = Vec::new();
+        for name in read::strings(about, "exclude") {
+            let excluded = self.excluded(loadout, source, &name, shelf);
+            extend(&mut exclude, excluded);
+        }
         Some(Parts {
             policies,
+            extends: shelf.base(source, &loadout.module, about),
+            exclude,
             nested: shelf.bind(source, &loadout.module, from, &members(about)),
             skills: add_ons
                 .iter()
@@ -101,6 +114,25 @@ impl<'a> Composer<'a> {
                 .collect(),
             add_ons,
         })
+    }
+
+    fn excluded(
+        &self,
+        loadout: &Loadout,
+        source: &SourceFile,
+        name: &str,
+        shelf: &mut Shelf<'_>,
+    ) -> Vec<String> {
+        if let Some(skill) = name.strip_prefix("skill:") {
+            let found = self.find(loadout, name, skill);
+            let found = found.iter().map(|skill| skill.id.to_string());
+            return found.chain([name.to_owned()]).collect();
+        }
+        let policy = name.strip_prefix("policy:").unwrap_or(name);
+        if let Ok(id) = resolve_policy(self.policies, &loadout.module, policy) {
+            return vec![id.to_string()];
+        }
+        shelf.excluded(source, &loadout.module, name)
     }
 
     fn mount(
@@ -219,7 +251,8 @@ impl<'a> Composer<'a> {
             return None;
         };
         let source = self.manifests.get(&last.id)?;
-        let range = read::quoted(&source.content, members_start(source), &first.symbol);
+        let range = read::quoted(&source.content, members_start(source), &first.symbol)
+            .or_else(|| read::quoted(&source.content, 0, "extends"));
         let symbols = path.iter().map(|loadout| loadout.symbol.clone()).collect();
         let code = DiagnosticCode::CycleDetected { symbols };
         Some(read::warning(source, range.unwrap_or_default(), code))

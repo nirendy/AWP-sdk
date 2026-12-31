@@ -20,14 +20,28 @@ pub(crate) fn loadouts(
     s: &WorkspaceSnapshot,
     roots: impl IntoIterator<Item = LoadoutId>,
 ) -> BTreeSet<LoadoutId> {
-    let mut pending: Vec<_> = roots.into_iter().collect();
+    reached(s, roots, &[])
+}
+
+fn reached(
+    s: &WorkspaceSnapshot,
+    roots: impl IntoIterator<Item = LoadoutId>,
+    exclude: &[String],
+) -> BTreeSet<LoadoutId> {
+    let outer: BTreeSet<_> = exclude.iter().cloned().collect();
+    let mut pending: Vec<_> = roots.into_iter().map(|id| (id, outer.clone())).collect();
+    let mut visited = BTreeSet::new();
     let mut found = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if found.insert(id.clone())
-            && let Some(l) = s.loadout(&id)
-        {
-            pending.extend(l.nested_loadouts.iter().cloned());
+    while let Some((id, mut excluded)) = pending.pop() {
+        if excluded.contains(id.as_str()) || !visited.insert((id.clone(), excluded.clone())) {
+            continue;
         }
+        if let Some(l) = s.loadout(&id) {
+            excluded.extend(l.exclude.iter().cloned());
+            let nested = l.nested_loadouts.iter().cloned();
+            pending.extend(nested.map(|id| (id, excluded.clone())));
+        }
+        found.insert(id);
     }
     found
 }
@@ -37,13 +51,15 @@ pub(crate) fn project_loadouts(s: &WorkspaceSnapshot, p: &Project) -> BTreeSet<L
         .bound_profiles
         .iter()
         .filter_map(|name| crate::delivery::bound_profile(s, &p.id, name).ok());
-    loadouts(
-        s,
-        p.bound_loadouts
-            .iter()
-            .chain(profiles.flat_map(|p| &p.loadouts))
-            .cloned(),
-    )
+    let mut found = loadouts(s, p.bound_loadouts.iter().cloned());
+    for profile in profiles {
+        found.extend(reached(
+            s,
+            profile.loadouts.iter().cloned(),
+            &profile.exclude,
+        ));
+    }
+    found
 }
 
 pub(crate) fn declared(s: &WorkspaceSnapshot, p: &Project) -> ProjectLinks {

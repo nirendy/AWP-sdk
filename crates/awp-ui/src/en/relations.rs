@@ -89,6 +89,9 @@ macro_rules! tr_relations {
     (relation_term) => {
         "Uses the term"
     };
+    (relation_extends) => {
+        "Extends"
+    };
     (relation_belongs) => {
         "Belongs to"
     };

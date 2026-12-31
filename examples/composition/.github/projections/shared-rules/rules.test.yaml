@@ -1,0 +1,72 @@
+format: projections.rule-tests
+version: 0
+cases:
+  - name: The model must not use the app
+    extraction:
+      protocolVersion: 0
+      schema: architecture/v0
+      entities:
+        - {id: model, kind: crate, label: press-model, data: {name: press-model}}
+        - {id: app, kind: crate, label: press-app, data: {name: press-app}}
+      relationships:
+        - {id: display, kind: depends-on, from: model, to: app}
+    expect:
+      respect-crate-boundaries:
+        outcome: violation
+        violations: [{from: model, to: app}]
+  - name: The app can use the model
+    files:
+      Cargo.toml: |
+        [workspace]
+        members = ["crates/*"]
+        [workspace.dependencies]
+        press-model = { path = "crates/press-model" }
+      crates/press-model/Cargo.toml: |
+        [package]
+        name = "press-model"
+      crates/press-app/Cargo.toml: |
+        [package]
+        name = "press-app"
+        [dependencies]
+        press-model.workspace = true
+    expect:
+      respect-crate-boundaries: {outcome: pass}
+  - name: The draft term has one public type
+    files:
+      Cargo.toml: |
+        [workspace]
+        members = ["crates/*"]
+      crates/press-model/Cargo.toml: |
+        [package]
+        name = "press-model"
+      crates/press-model/src/lib.rs: |
+        pub struct Draft;
+    expect:
+      name-terms-in-code: {outcome: pass}
+  - name: The draft type is missing
+    files:
+      Cargo.toml: |
+        [workspace]
+        members = ["crates/*"]
+      crates/press-model/Cargo.toml: |
+        [package]
+        name = "press-model"
+      crates/press-model/src/lib.rs: |
+        pub struct Sketch;
+    expect:
+      name-terms-in-code: {outcome: violation}
+  - name: A comment explains a value
+    files:
+      crates/press-model/src/lib.rs: |
+        pub const LIMIT: usize = 3;
+        // The limit comes from the printer.
+    expect:
+      write-plain-rust:
+        outcome: violation
+        violations: [{file: crates/press-model/src/lib.rs, line: 2}]
+  - name: A web address is not a comment
+    files:
+      crates/press-model/src/lib.rs: |
+        pub const HOME: &str = "https://example.invalid";
+    expect:
+      write-plain-rust: {outcome: pass}

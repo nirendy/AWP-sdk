@@ -1,3 +1,4 @@
+mod add_ons;
 mod budgets;
 mod catalog;
 mod decisions;
@@ -89,6 +90,11 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Cit
         loadout.nested_loadouts.clear();
         loadout.add_ons.clear();
         loadout.policies.clear();
+        loadout.use_principles.clear();
+        loadout.use_bundles.clear();
+        loadout.exclude.clear();
+        loadout.inherited.clear();
+        loadout.extends = None;
         let files = scopes.get(&scope).map_or(&[][..], Vec::as_slice);
         let manifest = loadouts::manifest(files);
         if let Some(first) = manifest.or(files.first().copied()) {
@@ -110,7 +116,7 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Cit
     seed.catalog_add_ons = catalog.assets(&seed.loadouts, &mut diagnostics);
     seed.overlays
         .extend(seed.catalog_add_ons.iter().filter_map(|asset| {
-            catalog::overlay(asset, module(files[&asset.span.file]), &seed.skills)
+            add_ons::overlay(asset, module(files[&asset.span.file]), &seed.skills)
         }));
     for doc in &seed.documents {
         let source = files[&doc.id];
@@ -199,6 +205,14 @@ pub(crate) fn source_module(sources: &[RemoteSourceStatus], file: &FileId) -> Mo
 }
 
 pub(crate) fn settle(snapshot: &mut WorkspaceSnapshot) {
+    for asset in &mut snapshot.catalog_add_ons {
+        let source = &asset.span.file;
+        let module = source_module(&snapshot.remote_sources, source);
+        let holds =
+            |loadout: &&Loadout| loadout.module == module && loadout.add_ons.contains(&asset.id);
+        let loadouts = snapshot.loadouts.iter().filter(holds);
+        asset.loadouts = loadouts.map(|loadout| loadout.id.clone()).collect();
+    }
     for policy in &mut snapshot.policies {
         policy.shared_in_loadouts = snapshot
             .loadouts

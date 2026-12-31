@@ -184,7 +184,8 @@ fn declared(subject: &Subject, snapshot: &WorkspaceSnapshot) -> Vec<String> {
         }),
         Subject::Harness(id) => snapshot
             .harness(id)
-            .map_or_else(Vec::new, |harness| harness.instruction_files.clone()),
+            .and_then(|harness| harness.instruction_files.clone())
+            .unwrap_or_default(),
         Subject::Scope(_) => Vec::new(),
     }
 }

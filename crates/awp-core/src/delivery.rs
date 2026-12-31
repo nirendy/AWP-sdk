@@ -7,17 +7,21 @@ use std::collections::BTreeMap;
 pub struct HarnessRecord {
     pub id: String,
     pub name: String,
-    #[serde(default)]
-    pub instruction_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inherited: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_files: Option<Vec<String>>,
     pub file_char_limit: Option<u64>,
     pub owned_token_budget: Option<u64>,
     pub trust_rule: Option<String>,
-    #[serde(default)]
-    pub hook_events: Vec<String>,
-    #[serde(default)]
-    pub supported_kinds: Vec<String>,
-    #[serde(default)]
-    pub independent_roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_events: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supported_kinds: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub independent_roles: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +163,14 @@ pub struct DeliveryOmission {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliveryExclusion {
+    pub id: String,
+    pub excluded_by: String,
+    pub span: Option<Span>,
+    pub paths: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveryReport {
     pub receiver: DeliveryReceiver,
     pub harness: Option<String>,
@@ -169,6 +181,8 @@ pub struct DeliveryReport {
     pub has_unknown_sizes: bool,
     pub items: Vec<DeliveryItem>,
     pub left_out_not_approved: Vec<DeliveryOmission>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<DeliveryExclusion>,
 }
 
 impl DeliveryReport {

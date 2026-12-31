@@ -66,6 +66,30 @@ impl<'a> Shelf<'a> {
         bound
     }
 
+    pub fn base(
+        &mut self,
+        source: &SourceFile,
+        module: &ModuleId,
+        value: &Value,
+    ) -> Option<LoadoutId> {
+        let name = read::text(value, &["extends"])?;
+        let from = read::quoted(&source.content, 0, "extends").map_or(0, |range| range.start);
+        let bound = self.bind(source, module, from, &[name]);
+        bound.into_iter().find(|id| self.holds(id))
+    }
+
+    pub fn excluded(&mut self, source: &SourceFile, module: &ModuleId, name: &str) -> Vec<String> {
+        let is_loadout = name.starts_with("loadout:")
+            || (!name.contains(':') && !self.find(module, name).is_empty());
+        if !is_loadout {
+            return vec![name.to_owned()];
+        }
+        let from = read::quoted(&source.content, 0, "exclude").map_or(0, |range| range.start);
+        let bound = self.bind(source, module, from, &[name]);
+        let known = bound.iter().filter(|id| self.holds(id));
+        known.map(ToString::to_string).collect()
+    }
+
     fn find(&self, module: &ModuleId, slug: &str) -> Vec<&'a Loadout> {
         let loadouts = self.loadouts.iter();
         if let Some(exact) = loadouts.clone().find(|item| item.id.as_str() == slug) {

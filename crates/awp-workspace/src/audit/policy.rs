@@ -5,9 +5,7 @@ pub(super) fn rule_subject(
     policy: &PolicyProjection,
     rule: &PolicyRule,
 ) -> Subject {
-    let span = s
-        .file(&policy.rules_file)
-        .map(|f| crate::position::policy_rule_span(f, &rule.id));
+    let span = crate::position::policy_rule_span(s, policy, rule);
     Subject {
         rule_id: Some(rule.id.clone()),
         id: Some(policy.id.clone().into()),
@@ -102,9 +100,11 @@ impl Audit<'_> {
     pub(super) fn policies(&mut self) {
         let s = self.snapshot;
         for diag in &s.diagnostics {
-            if let DiagnosticCode::SyntaxError { detail } = &diag.code
-                && crate::ingest::is_policy(diag.span.file.as_str())
-            {
+            if crate::policy_run::is_pack_problem(s, diag) {
+                let detail = match &diag.code {
+                    DiagnosticCode::SyntaxError { detail } => detail.clone(),
+                    code => awp_lang::diagnostic_message(code),
+                };
                 let category = if detail == crate::ingest::INVALID_RULE_ID {
                     Conflict
                 } else {
@@ -149,9 +149,10 @@ impl Audit<'_> {
                         "Link the rule to the approved tenets it enforces.",
                     ));
                 }
+                let owner = crate::position::declaring_policy(s, policy, rule);
                 let mut resolved = Vec::new();
                 for citation in &rule.tenets {
-                    match tenet(s, policy, citation) {
+                    match tenet(s, owner, citation) {
                         Ok(id) => {
                             self.citation(&subject, Policy, name, &id);
                             self.policy_uses.insert(id.clone());
@@ -167,9 +168,13 @@ impl Audit<'_> {
                     }
                 }
                 if rule.enforcement == PolicyEnforcement::Required {
-                    let mut cases = policy
-                        .test_cases
+                    let changed = rule.overrides.iter().map(|change| &change.by);
+                    let sources: BTreeSet<_> = changed.chain([&policy.id, &owner.id]).collect();
+                    let mut cases = s
+                        .policies
                         .iter()
+                        .filter(|known| sources.contains(&known.id))
+                        .flat_map(|known| &known.test_cases)
                         .filter(|case| case.rule_id == *name)
                         .peekable();
                     let missing = if cases.peek().is_none() {

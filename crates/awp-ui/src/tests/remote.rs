@@ -345,6 +345,9 @@ fn a_loadout_opens_its_nested_loadouts_and_lists_its_add_ons() {
     let nested = snapshot.symbols[0].id.clone();
     let base = LoadoutId::canonical(&module(), "Base");
     snapshot.loadouts = vec![Loadout {
+        extends: None,
+        exclude: Vec::new(),
+        inherited: Vec::new(),
         policies: Vec::new(),
         id: base.clone(),
         symbol: "Base".into(),

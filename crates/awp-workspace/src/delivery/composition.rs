@@ -24,8 +24,15 @@ pub(crate) fn bound_profile<'a>(
 
 impl Resolver<'_> {
     pub(super) fn profile(&mut self, profile: &Profile, path: &[String]) {
-        self.add_ons(&profile.add_ons, path);
-        self.loadouts(&profile.loadouts, path);
+        for id in &profile.add_ons {
+            let path = self.member_path(profile.id.clone(), id, path);
+            self.add_ons(std::slice::from_ref(id), None, &path);
+        }
+        for id in &profile.loadouts {
+            let path = self.member_path(profile.id.clone(), id.as_str(), path);
+            self.loadouts(std::slice::from_ref(id), &path);
+        }
+        self.left_behind(profile.id.clone(), path);
     }
 
     pub(super) fn loadouts(&mut self, roots: &[LoadoutId], parent: &[String]) {
@@ -37,49 +44,81 @@ impl Resolver<'_> {
             let Some(loadout) = self.snapshot.loadout(id) else {
                 continue;
             };
+            if self.withhold(id.as_str(), Some(&loadout.span), &path) {
+                continue;
+            }
             path.push(id.to_string());
-            self.guards(&Scope::Loadout(id.clone()), &path);
-            self.add_ons(&loadout.add_ons, &path);
+            let lineage = self.lineage(loadout, &path);
+            for (base, path) in &lineage {
+                self.guards(&Scope::Loadout(base.clone()), path);
+            }
+            for add_on in &loadout.add_ons {
+                let path = self.member_path(id.clone(), add_on, &path);
+                self.add_ons(std::slice::from_ref(add_on), Some(id), &path);
+            }
             for policy in loadout
                 .policies
                 .iter()
                 .filter_map(|id| self.snapshot.policy(id))
             {
+                let path = self.member_path(id.clone(), policy.id.as_str(), &path);
                 self.policy(policy, &path);
             }
             for skill in &loadout.skills {
+                let path = self.member_path(id.clone(), skill.as_str(), &path);
                 self.skill(skill, Some(id), &path);
             }
-            for series in &self.snapshot.patch_series {
-                if series.loadout.as_ref() == Some(id) {
-                    self.patches(series, &path);
+            for (base, path) in &lineage {
+                for series in &self.snapshot.patch_series {
+                    if series.loadout.as_ref() == Some(base) {
+                        self.patches(series, path);
+                    }
                 }
             }
-            pending.extend(
-                loadout
-                    .nested_loadouts
-                    .iter()
-                    .rev()
-                    .map(|id| (id, path.clone())),
-            );
+            self.left_behind(id.clone(), &path);
+            for nested in loadout.nested_loadouts.iter().rev() {
+                let path = self.member_path(id.clone(), nested.as_str(), &path);
+                pending.push((nested, path));
+            }
         }
     }
 
     fn policy(&mut self, projection: &PolicyProjection, parent: &[String]) {
-        let path = branch(parent, projection.id.as_str());
-        let file = self.snapshot.file(&projection.rules_file);
+        if self.withhold(projection.id.as_str(), None, parent) {
+            return;
+        }
+        let own = branch(parent, projection.id.as_str());
+        for item in projection.excluded_rules() {
+            let id = format!("{}/{item}", projection.id);
+            for path in self.member_paths(projection.id.clone(), item, &own) {
+                let excluder = path.iter().rev().find(|part| {
+                    let mut policies = self.snapshot.policies.iter();
+                    policies.any(|policy| {
+                        policy.id.as_str() == part.as_str()
+                            && policy.exclude_rules.iter().any(|known| known == item)
+                    })
+                });
+                let by = excluder.unwrap_or(&own[own.len() - 1]);
+                self.exclude(&id, by, None, &path);
+            }
+        }
         for rule in &projection.rules {
             let id = format!("{}/{}", projection.id, rule.id);
-            let location = file.map(|f| crate::position::policy_rule_span(f, &rule.id));
+            let paths = self.member_paths(projection.id.clone(), &rule.id, &own);
+            let location = crate::position::policy_rule_span(self.snapshot, projection, rule);
             if rule.status.approval_group() != ApprovalGroup::InForce {
-                self.omit(&id, "Policy rule is not approved", location.as_ref(), &path);
+                for path in &paths {
+                    self.omit(&id, "Policy rule is not approved", location.as_ref(), path);
+                }
                 continue;
             }
-            let mut item = Item::new(&id, DeliveryKind::Policy, location.as_ref());
-            item.name = &rule.description;
-            item.text(&rule.description);
-            item.owned = Some(awp_lang::estimate_tokens(&rule.description) as u64);
-            self.add(item, &path);
+            for path in &paths {
+                let mut item = Item::new(&id, DeliveryKind::Policy, location.as_ref());
+                item.name = &rule.description;
+                item.text(&rule.description);
+                item.owned = Some(awp_lang::estimate_tokens(&rule.description) as u64);
+                self.add(item, path);
+            }
         }
     }
 
@@ -107,6 +146,9 @@ impl Resolver<'_> {
     pub(super) fn skill(&mut self, id: &SkillId, loadout: Option<&LoadoutId>, path: &[String]) {
         let s = self.snapshot;
         let Some(skill) = s.skill(id) else { return };
+        if self.withhold(id.as_str(), Some(&skill.span), path) {
+            return;
+        }
         let mut item = Item::new(id.as_str(), DeliveryKind::Skill, Some(&skill.span));
         item.name = &skill.symbol;
         let next = branch(path, id.as_str());
@@ -121,11 +163,12 @@ impl Resolver<'_> {
                 .filter(|f| f.id.as_str().ends_with("SKILL.md"));
             item.text(raw.map_or(&compiled.markdown, |f| &f.content));
             for rule in &compiled.omitted_not_approved {
+                let path = self.member_path(id.clone(), rule.as_str(), &next);
                 self.omit(
                     rule.as_str(),
                     "Rule or its support is not approved",
                     s.principle(rule).map(|p| &p.span),
-                    &next,
+                    &path,
                 );
             }
         }
@@ -148,7 +191,21 @@ impl Resolver<'_> {
         self.add(item, path);
     }
 
-    pub(super) fn add_ons(&mut self, ids: &[String], path: &[String]) {
+    fn lineage(&self, loadout: &Loadout, path: &[String]) -> Vec<(LoadoutId, Vec<String>)> {
+        let mut chain = vec![(loadout.id.clone(), path.to_vec())];
+        let mut current = loadout;
+        while let Some(base) = &current.extends
+            && let Some(base) = self.snapshot.loadout(base)
+            && chain.iter().all(|(known, _)| *known != base.id)
+        {
+            let path = branch(&chain[chain.len() - 1].1, base.id.as_str());
+            chain.push((base.id.clone(), path));
+            current = base;
+        }
+        chain
+    }
+
+    pub(super) fn add_ons(&mut self, ids: &[String], owner: Option<&LoadoutId>, path: &[String]) {
         let s = self.snapshot;
         let mut pending: Vec<_> = ids.iter().rev().map(|id| (id, path.to_vec())).collect();
         while let Some((id, path)) = pending.pop() {
@@ -157,6 +214,16 @@ impl Resolver<'_> {
             }
             let asset = s.catalog_add_on(id);
             let next = branch(&path, id);
+            let loadout = path
+                .last()
+                .and_then(|key| s.loadouts.iter().find(|l| l.id.as_str() == key));
+            let mounted = mounted_skill(s, id, asset, loadout);
+            if self.withhold(id, asset.map(|a| &a.span), &path)
+                || mounted
+                    .is_some_and(|skill| self.withhold(skill.id.as_str(), Some(&skill.span), &path))
+            {
+                continue;
+            }
             if let Some(asset) = asset {
                 pending.extend(asset.requires.iter().rev().map(|id| (id, next.clone())));
                 if let Some(series) = asset
@@ -167,11 +234,8 @@ impl Resolver<'_> {
                     self.patches(series, &next);
                 }
             }
-            let loadout = path
-                .last()
-                .and_then(|key| s.loadouts.iter().find(|l| l.id.as_str() == key));
-            if let Some(skill) = mounted_skill(s, id, asset, loadout) {
-                self.skill(&skill.id, loadout.map(|l| &l.id), &path);
+            if let Some(skill) = mounted {
+                self.skill(&skill.id, owner.or(loadout.map(|l| &l.id)), &path);
                 continue;
             }
             let kind = match asset.map(|a| a.kind) {

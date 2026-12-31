@@ -1,3 +1,6 @@
+#[path = "audit/composition.rs"]
+mod composition;
+
 use awp_core::*;
 use awp_workspace::{LoadOptions, audit_workspace, load_workspace};
 use std::fs;
@@ -326,16 +329,16 @@ guard Gate { status accepted mode warn prevents "Loss" runs_at "before_save" che
     ]);
     let a = HarnessRecord {
         id: "a".into(),
-        hook_events: vec!["before_save".into()],
-        supported_kinds: vec!["skill".into(), "hook".into()],
+        hook_events: Some(vec!["before_save".into()]),
+        supported_kinds: Some(vec!["skill".into(), "hook".into()]),
         ..Default::default()
     };
     let mut b = a.clone();
     b.id = "b".into();
     s.harnesses = vec![a, b];
     assert!(!has(&audit(&s), AuditCategory::Harness, ""));
-    s.harnesses[1].hook_events.clear();
-    s.harnesses[1].supported_kinds.remove(0);
+    s.harnesses[1].hook_events = None;
+    s.harnesses[1].supported_kinds = Some(vec!["hook".into()]);
     s.harnesses[1].file_char_limit = Some(1);
     s.harnesses[1].owned_token_budget = Some(0);
     s.delivery_observations.push(DeliveryObservation {
@@ -518,18 +521,18 @@ fn harness_local_files_roles_and_unknown_capabilities_do_not_create_gaps() {
     s.harnesses = vec![
         HarnessRecord {
             id: "a".into(),
-            instruction_files: vec!["first.md".into()],
-            supported_kinds: vec!["skill".into()],
+            instruction_files: Some(vec!["first.md".into()]),
+            supported_kinds: Some(vec!["skill".into()]),
             ..Default::default()
         },
         HarnessRecord {
             id: "b".into(),
-            independent_roles: vec!["editor".into()],
+            independent_roles: Some(vec!["editor".into()]),
             ..Default::default()
         },
     ];
     assert!(!has(&audit(&s), AuditCategory::Harness, ""));
-    s.harnesses[1].supported_kinds.push("hook".into());
+    s.harnesses[1].supported_kinds = Some(vec!["hook".into()]);
     let report = audit(&s);
     let gaps: Vec<_> = report
         .findings

@@ -155,6 +155,8 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
             out.add("native_checker", &policy.native_checker);
             out.add("rules", policy.rules.len());
             out.list("shared_in_loadouts", &policy.shared_in_loadouts);
+            out.list("extends", &policy.extends);
+            out.list("exclude_rules", &policy.exclude_rules);
         }
         AnyEntityId::SoftwarePatch(id) => {
             let patch = snapshot.software_patch(id)?;
@@ -238,6 +240,7 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
         AnyEntityId::Skill(id) => {
             let skill = snapshot.skill(id)?;
             out.tag("kind", skill.kind);
+            out.maybe("extends", skill.extends.as_ref());
             out.maybe("goal", skill.goal.as_ref());
             let compiled = snapshot.compiled_skill(id)?;
             out.add("trigger_tokens", compiled.budget.trigger_tokens);
@@ -251,6 +254,8 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
         }
         AnyEntityId::Loadout(id) => {
             let loadout = snapshot.loadout(id)?;
+            out.maybe("extends", loadout.extends.as_ref());
+            out.list("exclude", &loadout.exclude);
             out.list("use", &loadout.use_principles);
             out.list("use", &loadout.use_bundles);
             out.list("include", &loadout.skills);
@@ -258,6 +263,8 @@ fn describe(snapshot: &WorkspaceSnapshot, id: &AnyEntityId, out: &mut Details) -
         }
         AnyEntityId::Profile(id) => {
             let profile = snapshot.profile(id)?;
+            out.maybe("extends", profile.extends.as_ref());
+            out.list("exclude", &profile.exclude);
             out.list("harness", &profile.harnesses);
             out.maybe("always_on_budget", profile.always_on_budget);
             out.list("include", &profile.loadouts);

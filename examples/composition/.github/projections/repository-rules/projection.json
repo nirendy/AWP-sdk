@@ -1,0 +1,15 @@
+{
+  "id": "repository-rules",
+  "title": "Rules for this repository",
+  "native_checker": "awp",
+  "extends": ["shared-rules"],
+  "exclude_rules": ["keep-a-changelog"],
+  "override_rules": [
+    {
+      "id": "write-plain-rust",
+      "enforcement": "advisory",
+      "scope_paths": ["crates/press-model"],
+      "review_by": "2027-06-01"
+    }
+  ]
+}

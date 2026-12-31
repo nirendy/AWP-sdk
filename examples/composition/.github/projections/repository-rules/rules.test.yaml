@@ -1,0 +1,20 @@
+format: projections.rule-tests
+version: 0
+cases:
+  - name: The guide is present
+    files: {guide.md: "Ask first."}
+    expect:
+      keep-the-guide: {outcome: pass}
+  - name: The guide is missing
+    files: {notes.md: "Ask first."}
+    expect:
+      keep-the-guide: {outcome: violation}
+  - name: This repository permits comments outside the model
+    files:
+      crates/press-model/src/lib.rs: |
+        pub struct Draft;
+      crates/press-app/src/lib.rs: |
+        // The model owns the draft.
+        pub struct Window;
+    expect:
+      write-plain-rust: {outcome: pass}

@@ -80,7 +80,7 @@ fn variant<'a>(
     }) {
         return None;
     }
-    let (prefix, principles, defaults) = if let Some(id) = loadout {
+    let (prefix, principles, defaults, exclude) = if let Some(id) = loadout {
         let selection = snapshot
             .loadout(id)
             .filter(|l| l.skills.contains(&skill.id))?;
@@ -88,17 +88,19 @@ fn variant<'a>(
             format!("{}/", kebab_slug(&selection.symbol)),
             snapshot.effective_principles_in_loadout(&skill.id, id),
             selection.use_bundles.as_slice(),
+            selection.exclude.as_slice(),
         )
     } else {
         (
             String::new(),
             snapshot.effective_principles_for_skill(&skill.id),
             &[][..],
+            &[][..],
         )
     };
     let mut omitted_not_approved = Vec::new();
     let mut included = Vec::new();
-    let outcomes = outcomes(snapshot, skill, defaults);
+    let outcomes = outcomes(snapshot, skill, defaults, exclude);
     let name = kebab_slug(&skill.symbol);
     let description = match skill.description.as_deref() {
         Some(extra) if !extra.trim().is_empty() && extra != skill.trigger => {
@@ -168,16 +170,20 @@ fn outcomes<'a>(
     snapshot: &'a WorkspaceSnapshot,
     skill: &'a Skill,
     defaults: &'a [BundleId],
+    exclude: &[String],
 ) -> Vec<&'a Outcome> {
-    let mut pending: Vec<_> = defaults.iter().chain(&skill.use_bundles).collect();
-    let mut visited = BTreeSet::new();
     let mut ids: BTreeSet<_> = skill.outcomes.iter().collect();
-    while let Some(id) = pending.pop() {
-        if visited.insert(id)
-            && let Some(bundle) = snapshot.bundle(id)
-        {
-            ids.extend(&bundle.outcomes);
-            pending.extend(&bundle.bundles);
+    for (roots, exclude) in [(defaults, exclude), (skill.use_bundles.as_slice(), &[])] {
+        let mut pending: Vec<_> = roots.iter().collect();
+        let mut visited = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !exclude.iter().any(|excluded| excluded == id.as_str())
+                && visited.insert(id)
+                && let Some(bundle) = snapshot.bundle(id)
+            {
+                ids.extend(&bundle.outcomes);
+                pending.extend(&bundle.bundles);
+            }
         }
     }
     ids.into_iter()

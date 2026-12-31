@@ -2,7 +2,7 @@ use crate::{
     layout::{Owner, PROFILE, Place, Places},
     load::{build, directory, posix, utf8, visited},
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use awp_core::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -34,12 +34,19 @@ pub fn load_configured(
         surfaces: surfaces.to_vec(),
         overlap_rulings: rulings.to_vec(),
         software_patches: patches.to_vec(),
-        harnesses: harnesses.to_vec(),
+        harnesses: inherited_harnesses(harnesses)?,
         delivery_observations: observations.to_vec(),
         ..WorkspaceSnapshot::default()
     };
     read_sources(sources, &mut seed, &mut |_, _, _| {})?;
     Ok(build(seed))
+}
+
+pub fn inherited_harnesses(harnesses: &[HarnessRecord]) -> Result<Vec<HarnessRecord>> {
+    resolve_harnesses(harnesses).map_err(|code| {
+        let detail = awp_lang::diagnostic_message(&code);
+        anyhow!("Cannot resolve the base harness. {detail}")
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -65,7 +72,7 @@ pub fn inspect_sources(
     surfaces: &[InstructionSurface],
 ) -> Result<Vec<SkippedPath>> {
     let mut seed = WorkspaceSnapshot {
-        harnesses: harnesses.to_vec(),
+        harnesses: inherited_harnesses(harnesses)?,
         surfaces: surfaces.to_vec(),
         ..Default::default()
     };
@@ -165,7 +172,7 @@ impl Intake<'_> {
                 let declared = seed
                     .harnesses
                     .iter()
-                    .any(|h| h.instruction_files.contains(&id))
+                    .any(|h| h.instruction_files.iter().flatten().any(|file| *file == id))
                     || seed.surfaces.iter().any(|s| {
                         s.file.as_ref().is_some_and(|f| f.as_str() == id)
                             || s.source_path.as_deref() == Some(&id)
@@ -278,6 +285,9 @@ impl Intake<'_> {
                 })
             }
             (Owner::Loadout(slug), Some(Scope::Loadout(id))) => seed.loadouts.push(Loadout {
+                extends: None,
+                exclude: Vec::new(),
+                inherited: Vec::new(),
                 policies: Vec::new(),
                 id,
                 symbol: slug.to_owned(),

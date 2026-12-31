@@ -127,6 +127,14 @@ macro_rules! entities {
                 }
             }
 
+            fn from_canonical(value: &str) -> Result<Self, InvalidId> {
+                let tag = value.split_once('#').and_then(|(_, local)| local.split_once(':'));
+                match tag.map(|(tag, _)| tag) {
+                    $(Some($tag) => value.parse().map(Self::$kind),)+
+                    _ => Err(InvalidId::Module),
+                }
+            }
+
             pub const fn kind(&self) -> SymbolKind {
                 match self {
                     Self::Module(_) => SymbolKind::Module,
@@ -183,6 +191,14 @@ entities! {
     Project(ProjectId) => "project",
     Adviser(AdviserId) => "adviser",
     SoftwarePatch(SoftwarePatchId) => "software_patch",
+}
+
+impl FromStr for AnyEntityId {
+    type Err = InvalidId;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::from_canonical(value)
+    }
 }
 
 impl From<ModuleId> for AnyEntityId {
@@ -260,8 +276,8 @@ pub(crate) fn resolve_named<'a, T: 'a>(
         .rsplit_once('.')
         .map_or((None, name), |(m, n)| (Some(m), n));
     let slug = kebab_slug(symbol);
-    let mut found = None;
-    let mut ambiguous = false;
+    let mut local: Vec<&T> = Vec::new();
+    let mut distant: Vec<&T> = Vec::new();
     for item in candidates {
         let id = canonical(item);
         if exact {
@@ -274,19 +290,19 @@ pub(crate) fn resolve_named<'a, T: 'a>(
         if qualified.is_some_and(|m| m != owner) || kind_slug.split_once(':').unwrap().1 != slug {
             continue;
         }
-        if owner == module || qualified.is_some() {
-            return Ok(item);
+        let is_local = owner == module || qualified.is_some();
+        let found = if is_local { &mut local } else { &mut distant };
+        if !found.iter().any(|known| canonical(known) == id) {
+            found.push(item);
         }
-        ambiguous |= found.replace(item).is_some();
     }
-    if ambiguous {
-        return Err(crate::DiagnosticCode::DuplicateSymbol {
-            symbol: name.into(),
-        });
+    let found = if local.is_empty() { distant } else { local };
+    let symbol = name.to_owned();
+    match found[..] {
+        [item] => Ok(item),
+        [] => Err(crate::DiagnosticCode::UnresolvedSymbol { symbol }),
+        _ => Err(crate::DiagnosticCode::DuplicateSymbol { symbol }),
     }
-    found.ok_or_else(|| crate::DiagnosticCode::UnresolvedSymbol {
-        symbol: name.into(),
-    })
 }
 
 impl ProjectId {

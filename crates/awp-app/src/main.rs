@@ -27,7 +27,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     if args.get(1).is_some_and(|value| value == "guide") {
-        return guidance::reference(&args[2..]);
+        return guidance::reference(&args[2..]).map(|()| std::process::ExitCode::SUCCESS);
     }
     if let Some(result) = awp_cli::try_run_cli_from_args(&args) {
         if let Err(error) = &result

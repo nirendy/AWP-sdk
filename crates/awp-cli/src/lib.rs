@@ -4,6 +4,7 @@ mod delivery;
 mod import;
 mod input;
 mod lsp;
+mod policies;
 mod reports;
 mod scope;
 

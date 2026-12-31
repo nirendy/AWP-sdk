@@ -107,6 +107,7 @@ pub(super) fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'
         Skill => (
             &[],
             &[
+                "extends",
                 "trigger",
                 "terms",
                 "title",
@@ -124,8 +125,11 @@ pub(super) fn schema(kind: SymbolKind) -> (&'static [&'static str], &'static [&'
             ],
         ),
         Workflow => (&["step"], &["title", "goal", "use", "from", "terms"]),
-        Loadout => (&[], &["include", "use", "policies"]),
-        Profile => (&["harness", "include"], &["always_on_budget"]),
+        Loadout => (&[], &["extends", "include", "exclude", "use", "policies"]),
+        Profile => (
+            &["harness", "include"],
+            &["extends", "exclude", "always_on_budget"],
+        ),
         Overlay => (
             &["upstream", "pin", "path", "mode", "compiles_to"],
             &["drops"],
@@ -140,6 +144,23 @@ impl Parser {
             names.push(self.symbol(true)?);
         }
         Ok(names)
+    }
+
+    fn identifiers(&mut self, stops: &[&str]) -> Parse<Vec<Token>> {
+        let mut found = Vec::new();
+        while self.at(Kind::Text)
+            || (self.at(Kind::Word) && !stops.contains(&self.current().text.as_str()))
+        {
+            found.push(if self.at(Kind::Text) {
+                self.literal()?
+            } else {
+                self.symbol(true)?
+            });
+        }
+        if found.is_empty() {
+            return self.fail("Expected a symbol or a quoted ID");
+        }
+        Ok(found)
     }
 
     fn literals(&mut self) -> Parse<Vec<Token>> {
@@ -171,6 +192,7 @@ impl Parser {
                         | "serves"
                         | "tensions"
                         | "include"
+                        | "exclude"
                         | "avoid"
                         | "harness"
                         | "escalate"
@@ -211,7 +233,8 @@ impl Parser {
                         values = self.names(&stops)?;
                     }
                 }
-                "compiles_to" | "bug_premise" => values.push(self.symbol(true)?),
+                "exclude" => values = self.identifiers(&stops)?,
+                "compiles_to" | "bug_premise" | "extends" => values.push(self.symbol(true)?),
                 "related" | "imports" | "terms" => values = self.names(&stops)?,
                 "upstream" if kind == SymbolKind::Decision => values = self.names(&stops)?,
                 "review_by" => {
@@ -330,6 +353,9 @@ impl Parser {
             && let Some(over) = fields.list("over").first()
         {
             fields.prose.push(over.span.clone());
+        }
+        if fields.values.contains_key("extends") {
+            return Ok(());
         }
         if kind == SymbolKind::Loadout
             && fields.list("include").is_empty()

@@ -27,6 +27,7 @@ pub enum RelationKind {
     Imports,
     Glossary,
     BelongsTo,
+    Extends,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

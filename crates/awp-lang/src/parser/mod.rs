@@ -119,6 +119,8 @@ pub fn keywords() -> &'static [&'static str] {
         "next",
         "loadout",
         "include",
+        "extends",
+        "exclude",
         "profile",
         "harness",
         "always_on_budget",
@@ -386,7 +388,9 @@ impl Parser {
         self.fields(kind, &mut fields)?;
         self.take(Kind::Close, "'}'")?;
         let span = through(&start.span, &self.previous);
-        if let Some(kind) = fields.skill_kind {
+        if let Some(kind) = fields.skill_kind
+            && !fields.values.contains_key("extends")
+        {
             crate::check::skill_fields(
                 kind,
                 &span,

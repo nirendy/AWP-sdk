@@ -19,6 +19,37 @@ fn canonical_ids_preserve_word_boundaries_and_reject_other_kinds() {
 }
 
 #[test]
+fn a_tenet_name_with_two_kinds_in_one_module_needs_its_kind() {
+    let module = ModuleId::new("base");
+    let premise = AnyEntityId::from(PremiseId::canonical(&module, "Check"));
+    let principle = AnyEntityId::from(PrincipleId::canonical(&module, "Check"));
+    let distant = AnyEntityId::from(VisionId::canonical(&ModuleId::new("other"), "Check"));
+    let all = [&premise, &principle, &distant];
+    for name in ["Check", "base.Check"] {
+        let symbol = name.to_owned();
+        assert_eq!(
+            resolve_tenet(all.into_iter(), &module, name),
+            Err(DiagnosticCode::DuplicateSymbol { symbol })
+        );
+    }
+    for (name, expected) in [
+        ("principle:Check", &principle),
+        ("premise:base.Check", &premise),
+        ("vision:Check", &distant),
+        (principle.as_str(), &principle),
+    ] {
+        assert_eq!(
+            resolve_tenet(all.into_iter(), &module, name).as_ref(),
+            Ok(expected)
+        );
+    }
+    assert_eq!(
+        resolve_tenet([&premise, &distant].into_iter(), &module, "Check"),
+        Ok(premise.clone())
+    );
+}
+
+#[test]
 fn multiline_spans_do_not_claim_the_start_of_the_next_token() {
     let span = source_span();
     assert!(!span.contains_line_col(1, 3));
@@ -69,6 +100,9 @@ fn nested_bundle_defaults_respect_skill_drops_and_stay_in_their_loadout() {
         ],
         skills: vec![skill],
         loadouts: vec![Loadout {
+            extends: None,
+            exclude: Vec::new(),
+            inherited: Vec::new(),
             policies: Vec::new(),
             id: loadout_id.clone(),
             symbol: "Review".into(),
@@ -145,6 +179,8 @@ fn principle(module: &ModuleId, symbol: &str) -> Principle {
 
 fn rule(module: &ModuleId, symbol: &str) -> Skill {
     Skill {
+        extends: None,
+        inherited: Vec::new(),
         id: SkillId::canonical(module, symbol),
         symbol: symbol.into(),
         module: module.clone(),

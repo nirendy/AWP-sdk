@@ -1,6 +1,7 @@
 mod analyze;
 mod check;
 mod compile;
+mod compose;
 mod diagnostics;
 mod glossary;
 mod graph;
@@ -9,6 +10,7 @@ mod parser;
 mod project;
 mod rating;
 mod resolve;
+mod tenet_span;
 
 use awp_core::*;
 

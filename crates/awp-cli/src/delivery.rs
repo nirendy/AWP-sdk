@@ -107,6 +107,15 @@ pub(crate) fn print(
     for item in report.left_out_not_approved {
         writeln!(out, "  {}  {}", item.id, item.reason)?;
     }
+    if !report.excluded.is_empty() {
+        writeln!(out, "Excluded ({})", report.excluded.len())?;
+    }
+    for item in report.excluded {
+        writeln!(out, "  {}  by {}", item.id, item.excluded_by)?;
+        for path in &item.paths {
+            writeln!(out, "    {}", path.join(" / "))?;
+        }
+    }
     Ok(())
 }
 

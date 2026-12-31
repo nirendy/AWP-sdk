@@ -69,6 +69,8 @@ pub(super) fn read(source: &SourceFile, diagnostics: &mut Vec<Diagnostic>) -> Op
         ));
     }
     Some(Skill {
+        extends: None,
+        inherited: Vec::new(),
         id,
         symbol: symbol.to_owned(),
         module,

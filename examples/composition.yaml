@@ -1,0 +1,23 @@
+version: 1
+name: Composition example
+cache_dir: ~/.cache/awp-studio/composition-example
+sources:
+  - kind: local
+    id: press
+    label: Press
+    path: composition
+    layout:
+      awp_roots: ["."]
+harnesses:
+  - id: desktop
+    name: Desktop editor
+    instruction_files: [guide.md]
+    file_char_limit: 800
+    owned_token_budget: 200
+    hook_events: [before_save]
+    supported_kinds: [instruction, skill, hook]
+  - id: phone
+    name: Phone editor
+    extends: desktop
+    file_char_limit: 200
+    owned_token_budget: 80

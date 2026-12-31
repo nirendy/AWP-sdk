@@ -1,0 +1,11 @@
+format: projections.rules
+version: 0
+rules:
+  - id: keep-the-guide
+    description: Keep the publication guide next to the sources.
+    enforcement: required
+    status: accepted
+    tenets: [CiteSources]
+    check:
+      kind: allowed_files
+      required: ["guide.md"]

@@ -1,0 +1,62 @@
+module writing
+
+premise SourcesFade {
+  statement "Links to sources stop working."
+  when_false "All links in the archive still work after five years."
+  status accepted
+}
+
+principle CiteSources from SourcesFade {
+  status accepted
+  rule "Cite a source for each claim."
+}
+
+principle KeepShort from SourcesFade {
+  status accepted
+  rule "Keep each review below one page."
+}
+
+term Draft {
+  label "draft"
+  definition "A text that still needs approval."
+}
+
+skill ReviewDraft : rule {
+  trigger "Review a draft."
+  use CiteSources, KeepShort
+  note "Scope" { "Read the full draft first." }
+}
+
+skill ReviewReport : rule {
+  extends ReviewDraft
+  trigger "Review a long report."
+  drop KeepShort
+}
+
+skill WriteNote : prompt {
+  trigger "Write a short note."
+  body "Start with the decision. Give the reason."
+}
+
+loadout Editing {
+  policies: [shared-rules]
+  include ReviewDraft, WriteNote
+}
+
+loadout ReportEditing {
+  extends Editing
+  exclude WriteNote, shared-rules
+  policies: [repository-rules]
+  include ReviewReport
+}
+
+profile Everyday {
+  harness "desktop"
+  include Editing
+}
+
+profile Reports {
+  extends Everyday
+  exclude Editing
+  include ReportEditing
+}

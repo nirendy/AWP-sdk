@@ -1,3 +1,4 @@
+mod audit;
 mod complete;
 mod confined;
 mod delivery;
@@ -22,6 +23,7 @@ mod session;
 mod surfaces;
 mod vault;
 
+pub use audit::audit_workspace;
 pub use awp_core::{collect_review_reminders, is_review_overdue, software_patch_findings};
 pub use complete::completions;
 pub use delivery::{delivery_receiver, resolve_delivery};

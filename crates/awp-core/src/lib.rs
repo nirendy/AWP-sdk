@@ -1,4 +1,5 @@
 mod analysis;
+mod audit;
 mod catalog;
 mod coverage;
 mod delivery;
@@ -18,6 +19,7 @@ mod span;
 mod surfaces;
 
 pub use analysis::*;
+pub use audit::*;
 pub use catalog::*;
 pub use delivery::*;
 pub use diagnostics::*;

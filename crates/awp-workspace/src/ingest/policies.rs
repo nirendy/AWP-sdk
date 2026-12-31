@@ -3,6 +3,8 @@ use awp_core::*;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) const INVALID_RULE_ID: &str = "Missing or duplicate policy rule ID";
+
 pub(crate) fn is_policy(path: &str) -> bool {
     let mut parts = path.rsplit('/');
     let Some(name) = parts.next() else {
@@ -114,11 +116,7 @@ pub(super) fn import(seed: &mut WorkspaceSnapshot) {
             .iter()
             .any(|r| r.id.trim().is_empty() || !seen.insert(&r.id))
         {
-            invalid(
-                rules_file,
-                diagnostics,
-                "Missing or duplicate policy rule ID".into(),
-            );
+            invalid(rules_file, diagnostics, INVALID_RULE_ID.into());
             continue;
         }
         let fallback = if projection {

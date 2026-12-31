@@ -22,7 +22,7 @@ mod views;
 #[cfg(test)]
 mod tests;
 
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<std::process::ExitCode> {
     let args: Vec<_> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
@@ -30,7 +30,13 @@ fn main() -> anyhow::Result<()> {
         return guidance::reference(&args[2..]);
     }
     if let Some(result) = awp_cli::try_run_cli_from_args(&args) {
-        return result;
+        if let Err(error) = &result
+            && awp_cli::usage_error(error)
+        {
+            eprintln!("{error}");
+            return Ok(std::process::ExitCode::from(2));
+        }
+        return result.map(|_| std::process::ExitCode::SUCCESS);
     }
     let settings_path = settings::default_path();
     let settings = settings_path
@@ -58,7 +64,7 @@ fn main() -> anyhow::Result<()> {
             )))
         }),
     )?;
-    Ok(())
+    Ok(std::process::ExitCode::SUCCESS)
 }
 
 fn initial_root(argument: Option<&String>, recent: Option<PathBuf>) -> PathBuf {

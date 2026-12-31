@@ -21,7 +21,7 @@ use awp_core::*;
 use catalog::Catalog;
 use loadouts::Composer;
 pub(crate) use markdown_skill::Markdown;
-pub(crate) use policies::is_policy;
+pub(crate) use policies::{INVALID_RULE_ID, is_policy};
 pub(crate) use read::{confidence, yaml};
 use seats::Folder;
 use shelf::Shelf;
@@ -187,7 +187,7 @@ pub(crate) fn import(seed: &mut WorkspaceSnapshot, citations: &crate::vault::Cit
     seed.diagnostics.extend(diagnostics);
 }
 
-fn source_module(sources: &[RemoteSourceStatus], file: &FileId) -> ModuleId {
+pub(crate) fn source_module(sources: &[RemoteSourceStatus], file: &FileId) -> ModuleId {
     let owner = sources
         .iter()
         .find(|source| {

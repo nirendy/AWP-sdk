@@ -317,3 +317,84 @@ fn a_repository_patch_belongs_to_one_owner_in_every_place() {
     assert_eq!(owner("press"), (true, true));
     assert_eq!(owner("other"), (false, false));
 }
+
+#[test]
+fn pinned_catalog_overlay_is_available_only_when_mounted() {
+    let mut s = load(&[
+        (
+            "catalog/catalog.json",
+            r#"{"assets":[{"id":"skill:sort","kind":"skill","name":"Arrange","source":{"type":"repository","url":"https://example.org/tools","path":".","revision":"v1"}}]}"#,
+        ),
+        (
+            "catalog/loadouts/desk/.awp/loadout.json",
+            r#"{"loadout":{"members":[{"kind":"addOn","ref":"skill:sort"}]}}"#,
+        ),
+    ]);
+    assert_eq!(s.overlays.len(), 1);
+    assert!(s.skills.is_empty());
+    let check = |s: &WorkspaceSnapshot| {
+        audit_workspace(s, "2027-01-01")
+            .findings
+            .into_iter()
+            .find(|f| f.category == AuditCategory::Orphan)
+    };
+    assert_eq!(check(&s), None);
+    s.loadouts[0].add_ons.clear();
+    assert!(check(&s).unwrap().message.contains("unmounted"));
+}
+
+#[test]
+fn policy_short_names_prefer_the_owner_source_and_list_remaining_candidates() {
+    let make = |id, files: &[(&str, &str)]| {
+        source(
+            id,
+            RemoteKind::Local,
+            files,
+            SourceLayout {
+                awp_roots: vec![".".into()],
+                ..Default::default()
+            },
+            |_, _| SourceOrigin::Local,
+        )
+    };
+    let (_a, a) = make(
+        "alpha",
+        &[
+            (
+                "a.awp",
+                "module left\npremise Fact \"One.\" { status accepted }",
+            ),
+            (
+                "policies/sample.yaml",
+                "rules:\n  - {id: use, description: Check, tenets: [Fact]}",
+            ),
+        ],
+    );
+    let (_b, b) = make(
+        "beta",
+        &[(
+            "b.awp",
+            "module right\npremise Fact \"Two.\" { status falsified }",
+        )],
+    );
+    let mut s = load_federated(&[a, b]).unwrap();
+    assert_eq!(s.policies.len(), 1);
+    assert_eq!(s.premises.len(), 2);
+    let report = audit_workspace(&s, "2027-01-01");
+    assert!(!report.fails(false), "{report:?}");
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| f.category == AuditCategory::Orphan)
+    );
+    s.remote_sources.clear();
+    let report = audit_workspace(&s, "2027-01-01");
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.why.contains("left#premise:fact") && f.why.contains("right#premise:fact")),
+        "{report:?}"
+    );
+}

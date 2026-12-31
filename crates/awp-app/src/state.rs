@@ -339,6 +339,7 @@ impl Studio {
                     self.tabs = Tabs::default();
                     self.background = Background::default();
                     self.personal = Personal::default();
+                    self.tutorial.search.reset();
                     self.land();
                 }
                 Some(location)

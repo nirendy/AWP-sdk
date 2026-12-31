@@ -57,8 +57,11 @@ macro_rules! tr_delivery {
     (view_overview) => {
         "Overview"
     };
+    (view_as) => {
+        "View as"
+    };
     (view_as_fmt) => {
-        "View as: {name}"
+        "{view}: {name}"
     };
     (view_whole) => {
         "Whole workspace"
@@ -76,7 +79,7 @@ macro_rules! tr_delivery {
         "Remove from the view"
     };
     (view_keys_fmt) => {
-        "Enter chooses · {add} adds · Esc closes"
+        "Use {add} to add or remove a name."
     };
     (receives) => {
         "Receives"
@@ -90,11 +93,14 @@ macro_rules! tr_delivery {
     (owns_hint) => {
         "Show only what this owner defines"
     };
-    (hidden_fmt) => {
-        "{count} hidden by View as · Show"
+    (hidden_one_fmt) => {
+        "{count} item hidden by {view} · {show}"
     };
-    (hidden_all) => {
-        "Everything here is hidden by View as"
+    (hidden_many_fmt) => {
+        "{count} items hidden by {view} · {show}"
+    };
+    (hidden_all_fmt) => {
+        "Everything here is hidden by {view}"
     };
     (hidden_all_hint) => {
         "Show the whole workspace to see these items."
@@ -171,20 +177,20 @@ macro_rules! tr_delivery {
     (warnings_fmt) => {
         "{count} warnings"
     };
-    (hint_tree) => {
-        "Arrows move and fold · Space peek · Enter open"
+    (hint_tree_fmt) => {
+        "Arrows move and fold · {peek} peek · {open} open"
     };
-    (hint_source) => {
-        "Esc leaves the editor · F6 next pane"
+    (hint_source_fmt) => {
+        "Esc leaves the editor · {pane} next pane"
     };
-    (hint_list) => {
-        "Arrows move · Space peek · Enter open"
+    (hint_list_fmt) => {
+        "Arrows move · {peek} peek · {open} open"
     };
-    (hint_rows) => {
-        "Arrows move · Space peek · Enter source · F8 next difference"
+    (hint_rows_fmt) => {
+        "Arrows move · {peek} peek · {open} source · {difference} next difference"
     };
-    (hint_page) => {
-        "Arrows scroll · F6 next pane · Tab next link"
+    (hint_page_fmt) => {
+        "Arrows scroll · {pane} next pane · Tab next link"
     };
     (item) => {
         "Item"
@@ -324,8 +330,8 @@ macro_rules! tr_delivery {
     (no_source) => {
         "No source available"
     };
-    (peek_keys) => {
-        "Arrows update this · Enter opens · Esc closes"
+    (peek_keys_fmt) => {
+        "Arrows update this · {open} opens · Esc closes"
     };
     (kind_instruction) => {
         "Instruction file"

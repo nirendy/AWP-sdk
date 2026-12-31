@@ -27,15 +27,6 @@ macro_rules! tr_remote {
     (source_revision_fmt) => {
         "Revision {revision}"
     };
-    (refresh) => {
-        "Refresh"
-    };
-    (refresh_hint) => {
-        "Fetch the newest files from every source"
-    };
-    (scope_all) => {
-        "All"
-    };
     (scope_global) => {
         "Global"
     };
@@ -44,9 +35,6 @@ macro_rules! tr_remote {
     };
     (scope_advisers) => {
         "Advisers"
-    };
-    (scope_loadouts) => {
-        "Loadouts"
     };
     (scope_workspace) => {
         "Workspace"
@@ -248,9 +236,6 @@ macro_rules! tr_remote {
     };
     (in_review_other_hint) => {
         "A pull request contains another version of this file."
-    };
-    (in_review_count_fmt) => {
-        "Pull requests: {count}"
     };
     (dismiss_proposal) => {
         "Stop tracking"

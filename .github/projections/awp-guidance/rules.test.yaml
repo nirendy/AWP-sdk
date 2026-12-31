@@ -1,0 +1,24 @@
+format: projections.rule-tests
+version: 0
+cases:
+  - name: View as lost its lesson link
+    extraction:
+      protocolVersion: 0
+      schema: architecture/v0
+      entities:
+        - {id: 'command:ChooseView', kind: command, label: ChooseView, data: {name: ChooseView, issue: 'add ChooseView to the ViewAs lesson in tour!'}}
+      relationships: []
+    expect:
+      reachable-guidance:
+        outcome: violation
+        selected: 1
+        violations: [{entity: 'command:ChooseView'}]
+  - name: View as is linked
+    extraction:
+      protocolVersion: 0
+      schema: architecture/v0
+      entities:
+        - {id: 'command:ChooseView', kind: command, label: ChooseView, data: {name: ChooseView, issue: ''}}
+      relationships: []
+    expect:
+      reachable-guidance: {outcome: pass, selected: 1}

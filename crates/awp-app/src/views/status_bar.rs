@@ -1,4 +1,5 @@
 use super::finding_count;
+use crate::commands::{Bindings, Command};
 use crate::state::{Action, Pane, Place, Studio};
 use awp_core::SyncState;
 use awp_ui::{Theme, status_item, tr_delivery, tr_views};
@@ -52,25 +53,44 @@ pub fn status_bar(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             sources(ui, studio, theme, actions);
             changes(ui, studio, theme, actions);
-            if !studio.layout.is_narrow() {
-                let hint = match studio.pane {
-                    Pane::Sidebar => tr_delivery!(hint_tree),
-                    Pane::Workbench if studio.shows_delivery() => tr_delivery!(hint_rows),
-                    Pane::Workbench if studio.is_page() => tr_delivery!(hint_list),
-                    Pane::Workbench if studio.lists_rows() || studio.shows_group() => {
-                        tr_delivery!(hint_list)
-                    }
-                    Pane::Workbench if studio.shown_tab().shows_source() => {
-                        tr_delivery!(hint_source)
-                    }
-                    _ => tr_delivery!(hint_page),
-                };
+            if !studio.layout.is_narrow()
+                && let Some(hint) = shortcut_hint(ui, studio)
+            {
                 let hint = RichText::new(hint).size(11.0).color(theme.text_faint);
                 ui.add_space(10.0);
                 ui.add(Label::new(hint).truncate());
             }
         });
     });
+}
+
+fn shortcut_hint(ui: &Ui, studio: &Studio) -> Option<String> {
+    let bindings = Bindings::active(ui.ctx(), studio);
+    let key = |cmd| bindings.hint(ui.ctx(), cmd);
+    Some(match studio.pane {
+        Pane::Sidebar => format!(
+            tr_delivery!(hint_tree_fmt),
+            peek = key(Command::Peek)?,
+            open = key(Command::Open)?
+        ),
+        Pane::Workbench if studio.shows_delivery() => format!(
+            tr_delivery!(hint_rows_fmt),
+            peek = key(Command::Peek)?,
+            open = key(Command::Open)?,
+            difference = key(Command::Difference)?,
+        ),
+        Pane::Workbench if studio.is_page() || studio.lists_rows() || studio.shows_group() => {
+            format!(
+                tr_delivery!(hint_list_fmt),
+                peek = key(Command::Peek)?,
+                open = key(Command::Open)?
+            )
+        }
+        Pane::Workbench if studio.shown_tab().shows_source() => {
+            format!(tr_delivery!(hint_source_fmt), pane = key(Command::Pane)?)
+        }
+        _ => format!(tr_delivery!(hint_page_fmt), pane = key(Command::Pane)?),
+    })
 }
 
 fn sources(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) {

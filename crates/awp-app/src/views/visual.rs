@@ -109,8 +109,13 @@ pub fn visual(
     };
     let is_overview = session.is_empty_handed();
     if is_overview && matches!(listed_count(session, section, filter), (0, 1..)) {
-        let (title, hint) = (tr_delivery!(hidden_all), tr_delivery!(hidden_all_hint));
-        empty_state(ui, IconKind::Filter, title, hint, theme);
+        empty_state(
+            ui,
+            IconKind::Filter,
+            &format!(tr_delivery!(hidden_all_fmt), view = tr_delivery!(view_as)),
+            tr_delivery!(hidden_all_hint),
+            theme,
+        );
         ui.vertical_centered(|ui| {
             let icon = Some(IconKind::Vision);
             if pill_button(ui, icon, tr_delivery!(show_all), false, theme).clicked() {

@@ -1,10 +1,12 @@
 use super::journey::copied_example;
 use super::*;
+use crate::commands::Command;
+use crate::guidance::{HelpAction, TOUR};
 use crate::layout::Showing;
 use crate::tabs::Page;
 use awp_ui::{
-    Anchor, Setting, SettingsAction, TutorialAction, TutorialStep, tr_relations, tr_tutorial,
-    tutorial_card_id,
+    Anchor, Setting, SettingsAction, TutorialAction, TutorialStep, tr_delivery, tr_relations,
+    tr_tutorial, tutorial_card_id,
 };
 use egui::StrokeKind;
 
@@ -45,7 +47,7 @@ impl Stage {
 
     pub(super) fn is_done(&self) -> bool {
         let tour = self.tour();
-        tour.done[tour.step as usize]
+        tour.done.contains(&tour.step)
     }
 
     pub(super) fn spotlights(&mut self) -> Vec<Rect> {
@@ -146,7 +148,7 @@ fn every_entry_point_opens_the_tour_and_none_opens_it_unasked() {
 fn the_card_never_covers_its_target_in_any_step_or_window() {
     for size in [FULL, Vec2::new(1000.0, 700.0), NARROW] {
         let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, size);
-        for step in TutorialStep::ALL {
+        for &step in TOUR {
             stage.guide(TutorialAction::Go(step));
             stage.check_card();
             stage.guide(TutorialAction::Show);
@@ -174,10 +176,10 @@ fn the_card_never_covers_its_target_in_any_step_or_window() {
 #[test]
 fn next_back_and_the_numbers_move_through_the_steps() {
     let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, FULL);
-    for step in &TutorialStep::ALL[1..] {
+    for step in &TOUR[1..] {
         stage.press_text(tr_tutorial!(next));
         assert_eq!(stage.tour().step, *step);
-        assert!(stage.shows(step.title()));
+        assert!(stage.shows(&step.title()));
     }
     stage.press_text(tr_tutorial!(back));
     assert_eq!(stage.tour().step, TutorialStep::Search);
@@ -187,7 +189,7 @@ fn next_back_and_the_numbers_move_through_the_steps() {
 
 #[test]
 fn a_real_action_completes_each_step_and_a_demonstration_does_not() {
-    for step in TutorialStep::ALL {
+    for &step in TOUR {
         let (_scratch, mut stage) = Stage::at_step(step, FULL);
         stage.guide(TutorialAction::Show);
         stage.frame(Vec::new());
@@ -234,7 +236,7 @@ fn show_me_clears_a_filter_only_when_it_hides_the_page() {
         stage.press_text(tr_tutorial!(show));
         assert_ne!(stage.app.studio.section.place(), first);
         let mut cleared = Vec::new();
-        for step in &TutorialStep::ALL[1..] {
+        for step in &TOUR[1..] {
             let snapshot = session(&mut stage.app.studio).snapshot.clone();
             let archive = snapshot
                 .projects
@@ -282,7 +284,12 @@ fn show_me_clears_a_filter_only_when_it_hides_the_page() {
 #[test]
 fn controls_stay_live_inside_and_outside_the_spotlight() {
     let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, FULL);
-    stage.press_text(tr_delivery!(place_reasons));
+    let list = stage.app.studio.anchors.get(Anchor::PlacesList).unwrap();
+    let rows = stage.painted(Vec::new());
+    let row = rows
+        .iter()
+        .find(|(label, rect)| label == Place::Reasons.title() && list.contains(rect.center()));
+    stage.click(row.unwrap().1.center());
     assert_eq!(stage.app.studio.section.place(), Place::Reasons);
     assert!(stage.is_done());
     let button = stage.app.studio.anchors.get(Anchor::WorkspaceButton);
@@ -392,4 +399,107 @@ fn only_finish_records_completion_and_an_older_file_still_loads() {
     assert!(!is_completed());
     stage.guide(TutorialAction::Start);
     assert_eq!(stage.tour().step, TutorialStep::Places);
+}
+
+#[test]
+fn tab_reaches_a_glossary_word_and_escape_returns_focus_to_it() {
+    let (step, line, term) = TOUR
+        .iter()
+        .find_map(|&step| {
+            let lesson = step.lesson();
+            let (_, term) = awp_ui::Concept::mentions(&lesson.what).next()?;
+            Some((step, lesson.what, term))
+        })
+        .unwrap();
+    let (_scratch, mut stage) = Stage::at_step(step, FULL);
+    let paragraph = stage
+        .painted(Vec::new())
+        .into_iter()
+        .find(|(text, _)| *text == line)
+        .unwrap()
+        .1;
+    let mut seen = std::collections::HashSet::new();
+    let word = loop {
+        stage.keys(&[Key::Tab]);
+        let id = stage.ctx.memory(|memory| memory.focused()).unwrap();
+        assert!(seen.insert(id), "Tab cycled before reaching {term:?}");
+        let widget = stage.ctx.read_response(id).unwrap();
+        if widget.layer_id.id == tutorial_card_id() && paragraph.contains(widget.rect.center()) {
+            break id;
+        }
+    };
+    stage.keys(&[Key::Enter]);
+    assert!(stage.shows(term.text().1));
+    stage.keys(&[Key::Escape]);
+    assert!(!stage.shows(term.text().1));
+    assert_eq!(stage.ctx.memory(|memory| memory.focused()), Some(word));
+}
+
+impl Stage {
+    fn turn_page(&mut self, modifiers: Modifiers) -> TutorialStep {
+        let key = |pressed| Event::Key {
+            key: Key::F7,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        self.frame(vec![key(true)]);
+        self.frame(vec![key(false)]);
+        self.tour().step
+    }
+}
+
+#[test]
+fn page_keys_follow_history_with_a_drawer_open_and_return_from_a_lookup_jump() {
+    const BACK: Modifiers = Modifiers::SHIFT;
+    const NEXT: Modifiers = Modifiers::NONE;
+    let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, NARROW);
+    let sidebar = stage.app.studio.layout.showing(Pane::Sidebar);
+    assert_eq!(sidebar, Showing::Drawer);
+    assert_eq!(stage.turn_page(NEXT), TutorialStep::Delivery);
+    assert_eq!(stage.turn_page(BACK), TutorialStep::Places);
+
+    stage.guide(TutorialAction::Go(TutorialStep::Tabs));
+    stage.guide(TutorialAction::Find);
+    let movement = HelpAction::Command(Command::Move);
+    stage.guide(TutorialAction::ChooseHelp(movement.key()));
+    assert_eq!(stage.tour().step, TutorialStep::Delivery);
+    assert_eq!(stage.turn_page(BACK), TutorialStep::Tabs);
+    assert_eq!(stage.turn_page(NEXT), TutorialStep::Delivery);
+}
+
+#[test]
+fn escape_closes_a_definition_before_the_drawer_and_the_drawer_before_the_tour() {
+    let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, NARROW);
+    let sidebar = |stage: &Stage| stage.app.studio.layout.showing(Pane::Sidebar);
+    let lesson = TutorialStep::Places.lesson();
+    let definition = lesson.concepts()[0].text().1;
+    let texts = stage.painted(Vec::new());
+    let line = texts.iter().find(|(text, _)| *text == lesson.what);
+    let paragraph = line.unwrap().1;
+    let is_on_word = |stage: &Stage| {
+        let id = stage.ctx.memory(|memory| memory.focused());
+        let widget = id.and_then(|id| stage.ctx.read_response(id));
+        widget.is_some_and(|widget| paragraph.contains(widget.rect.center()))
+    };
+    for _ in 0..100 {
+        if is_on_word(&stage) {
+            break;
+        }
+        stage.keys(&[Key::Tab]);
+    }
+    stage.keys(&[Key::Enter]);
+    assert!(stage.shows(definition));
+    stage.keys(&[Key::Escape]);
+    assert!(!stage.shows(definition) && is_on_word(&stage));
+    assert_eq!(sidebar(&stage), Showing::Drawer);
+    for _ in 0..2 {
+        assert!(stage.tour().is_open);
+        stage.keys(&[Key::Escape]);
+    }
+    assert_eq!(sidebar(&stage), Showing::Hidden);
+    assert!(stage.tour().is_open);
+    stage.keys(&[Key::Escape]);
+    assert!(!stage.tour().is_open);
 }

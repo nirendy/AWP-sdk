@@ -1,4 +1,5 @@
 use super::menu::arrows;
+use crate::commands::Command;
 use crate::scope::{Filter, Relation, Subject};
 use crate::state::{Action, Picker, Section, Studio};
 use awp_core::{AnyEntityId, Scope, WorkspaceSnapshot};
@@ -6,13 +7,15 @@ use awp_ui::{
     Anchor, IconKind, NavKey, Stop, TREE_ROW, Theme, TreeItem, chrome_button, empty_state,
     icon_button, pill_button, search_field, tr_delivery, tr_remote, tr_views, tree_row,
 };
-use egui::{
-    Align, Id, Key, KeyboardShortcut, Layout, Modifiers, Popup, PopupCloseBehavior, RichText,
-    ScrollArea, Ui, Vec2,
-};
+use egui::{Align, Id, Layout, Popup, PopupCloseBehavior, RichText, ScrollArea, Ui, Vec2};
 
 const WIDTH: f32 = 340.0;
 const HEIGHT: f32 = 380.0;
+const SHORTEST: f32 = 80.0;
+const REST: f32 = 270.0;
+const CRAMPED: f32 = 251.0;
+const CRAMPED_REST: f32 = 151.0;
+const FRAME: f32 = 14.0;
 
 struct Choice {
     key: String,
@@ -24,6 +27,13 @@ struct Choice {
 
 pub fn view_popup() -> Id {
     Id::unique("awp-view-as")
+}
+
+pub fn list_height(screen: f32) -> f32 {
+    match screen < CRAMPED {
+        true => (screen - CRAMPED_REST).clamp(TREE_ROW, SHORTEST),
+        false => (screen - REST).clamp(SHORTEST, HEIGHT),
+    }
 }
 
 fn choice(icon: IconKind, label: &str, note: &str, subject: Option<Subject>) -> Choice {
@@ -103,8 +113,16 @@ pub fn view_as(
     };
     let snapshot = &session.snapshot;
     let filter = &studio.filter;
-    let label = format!(tr_delivery!(view_as_fmt), name = name(snapshot, filter));
+    let label = format!(
+        tr_delivery!(view_as_fmt),
+        view = tr_delivery!(view_as),
+        name = name(snapshot, filter)
+    );
     let button = chrome_button(ui, (Some(IconKind::Vision), &label), (true, width), theme);
+    let button = match Command::ChooseView.shortcuts().first() {
+        Some(key) => button.on_hover_text(ui.ctx().format_shortcut(key)),
+        None => button,
+    };
     if button.clicked() {
         studio.picker = Picker::default();
     }
@@ -144,10 +162,12 @@ fn picker_rows(
     theme: &Theme,
     actions: &mut Vec<Action>,
 ) {
-    ui.set_width(WIDTH);
+    let screen = ui.ctx().content_rect().size();
+    let width = WIDTH.min(screen.x - FRAME);
+    ui.set_width(width);
     let (step, enter, adds) = arrows(ui);
     let hint = tr_delivery!(view_search);
-    let field = search_field(ui, &mut picker.search, hint, WIDTH - 16.0, theme);
+    let field = search_field(ui, &mut picker.search, hint, width - 16.0, theme);
     if !field.has_focus() {
         field.request_focus();
     }
@@ -181,8 +201,10 @@ fn picker_rows(
         empty_state(ui, IconKind::Search, title, hint, theme);
     }
     let mut next = None;
+    let height = list_height(screen.y);
     ScrollArea::vertical()
-        .max_height(HEIGHT)
+        .max_height(height)
+        .min_scrolled_height(height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
@@ -212,10 +234,14 @@ fn picker_rows(
                 }
             }
         });
-    let add = KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
-    let add = ui.ctx().format_shortcut(&add);
-    let hint = RichText::new(format!(tr_delivery!(view_keys_fmt), add = add));
-    ui.label(hint.size(11.0).color(theme.text_faint));
+    let add = Command::Add.shortcuts().first();
+    if let Some(add) = add.filter(|_| screen.y >= CRAMPED) {
+        let hint = format!(
+            tr_delivery!(view_keys_fmt),
+            add = ui.ctx().format_shortcut(add)
+        );
+        ui.label(RichText::new(hint).size(11.0).color(theme.text_faint));
+    }
     if let Some((filter, is_done)) = next {
         actions.push(Action::Filter(filter));
         if is_done {

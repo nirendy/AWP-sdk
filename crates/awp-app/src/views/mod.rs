@@ -31,6 +31,6 @@ pub use tree::listed_count;
 #[cfg(test)]
 pub use tree::{Expansion, Folder, Item, groups};
 pub use tutorial::tutorial;
-pub use view_as::view_popup;
+pub use view_as::{list_height, view_popup};
 pub use visual::surface_at_cursor;
 pub use workbench::workbench;

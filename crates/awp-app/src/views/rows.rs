@@ -6,7 +6,7 @@ use crate::state::{Place, Section, Studio};
 use awp_core::{
     AnyEntityId, FileId, Scope, SymbolInfo, TermId, WorkspaceSnapshot, software_patch_findings,
 };
-use awp_ui::{IconKind, Retiring, Standing, Stop, labels, tr_delivery, tr_relations};
+use awp_ui::{IconKind, Retiring, Standing, Stop, labels, tr_relations};
 use std::collections::{HashMap, HashSet};
 
 const LONG_SECTION: usize = 60;
@@ -179,7 +179,7 @@ pub fn tree_lines(studio: &Studio, session: &Session, hits: &Hits) -> Vec<Line> 
                 is_open: None,
             },
             icon: IconKind::Filter,
-            label: format!(tr_delivery!(hidden_fmt), count = hidden),
+            label: labels::hidden(hidden),
             trailing: None,
             hint: String::new(),
             is_active: false,

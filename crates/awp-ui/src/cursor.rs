@@ -27,6 +27,14 @@ impl NavKey {
         (Key::Escape, Self::Escape),
     ];
 
+    pub fn key(self) -> Key {
+        Self::BOUND
+            .iter()
+            .find(|(_, nav)| *nav == self)
+            .expect("NavKey")
+            .0
+    }
+
     pub fn take(ctx: &Context) -> Vec<Self> {
         let mut taken = Vec::new();
         ctx.input_mut(|input| {

@@ -17,6 +17,7 @@ use std::{
     name = "awp",
     version,
     about = "Check, compile and trace AWP workspaces",
+    after_help = "Studio: awp guide --help    Generate the interactive tutorial reference",
     disable_help_subcommand = true
 )]
 struct Cli {

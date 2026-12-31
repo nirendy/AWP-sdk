@@ -1,10 +1,11 @@
+use crate::guidance::TOUR;
 use crate::layout::Showing;
 use crate::place::{CenterTab, Pane, Place, Section};
 use crate::scope::Filter;
 use crate::state::{Action, Studio};
 use crate::tabs::Page;
 use awp_core::{GroupTarget, NavigationTarget};
-use awp_ui::{ReasonSort, TutorialStep, UiEvent};
+use awp_ui::{LookupState, ReasonSort, TutorialStep, UiEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Spot {
@@ -96,7 +97,9 @@ impl Seen {
                         _ => false,
                     }
             }
-            TutorialStep::ViewAs => self.filter != before.filter && !self.filter.is_open(),
+            TutorialStep::ViewAs => {
+                self.filter.subjects() != before.filter.subjects() && !self.filter.is_open()
+            }
             TutorialStep::Surfaces => {
                 let is_table = now.tab == CenterTab::Visual;
                 let has_changed = is_table && differs(&before.surface, &self.surface);
@@ -139,13 +142,18 @@ impl Seen {
 #[derive(Default)]
 pub struct Tutorial {
     pub is_open: bool,
+    pub lookup: bool,
+    pub search: LookupState,
     pub step: TutorialStep,
-    pub done: [bool; TutorialStep::ALL.len()],
+    pub done: std::collections::HashSet<TutorialStep>,
     pub was_typing: bool,
     pub is_scarce: bool,
     pub opened: Option<(Pane, Showing)>,
+    back: Vec<TutorialStep>,
+    forward: Vec<TutorialStep>,
     before: Option<Seen>,
     has_answer: bool,
+    chose_filter: bool,
 }
 
 impl Tutorial {
@@ -167,7 +175,59 @@ impl Tutorial {
         }
     }
 
+    pub fn neighbours(&self) -> [Option<TutorialStep>; 2] {
+        let index = TOUR.iter().position(|step| *step == self.step).unwrap_or(0);
+        let previous = self
+            .back
+            .last()
+            .copied()
+            .or_else(|| index.checked_sub(1).map(|i| TOUR[i]));
+        let next = self.forward.last().or_else(|| TOUR.get(index + 1)).copied();
+        [previous, next]
+    }
+
+    pub fn back(&mut self) -> Option<TutorialStep> {
+        let step = self.neighbours()[0]?;
+        self.back.pop();
+        self.forward.push(self.step);
+        Some(step)
+    }
+
+    pub fn next(&mut self) -> Option<TutorialStep> {
+        let step = self.neighbours()[1]?;
+        self.forward.pop();
+        self.back.push(self.step);
+        Some(step)
+    }
+
+    pub fn jump(&mut self, step: TutorialStep) {
+        if step != self.step {
+            self.forward.clear();
+            if self.lookup {
+                self.back.push(self.step);
+            } else {
+                self.back.clear();
+            }
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.search.reset();
+        *self = Self {
+            search: std::mem::take(&mut self.search),
+            ..Self::default()
+        };
+    }
+
+    pub fn find(&mut self) {
+        self.is_open = true;
+        self.lookup = true;
+        self.search.focus = true;
+        self.forget();
+    }
+
     pub fn go(&mut self, step: TutorialStep) {
+        self.lookup = false;
         self.is_open = true;
         self.step = step;
         self.forget();
@@ -176,9 +236,11 @@ impl Tutorial {
     pub fn forget(&mut self) {
         self.before = None;
         self.has_answer = false;
+        self.chose_filter = false;
     }
 
     pub fn hear(&mut self, action: &Action, here: Section) {
+        self.chose_filter |= matches!(action, Action::Filter(_));
         self.has_answer |= match (self.step, action) {
             (TutorialStep::Policies, Action::Section(Section::Policies)) => true,
             (TutorialStep::Surfaces, Action::Section(Section::Surfaces))
@@ -196,11 +258,14 @@ impl Tutorial {
     pub fn watch(&mut self, now: Option<Seen>, is_user: bool) -> bool {
         let before = std::mem::replace(&mut self.before, now);
         let pair = self.before.as_ref().zip(before.as_ref());
-        let done = &mut self.done[self.step as usize];
+
         let has_answer = std::mem::take(&mut self.has_answer);
         let has_changed = pair.is_some_and(|(now, before)| now.completes(self.step, before));
-        let is_new = !*done && is_user && (has_answer || has_changed);
-        *done |= is_new;
-        is_new
+        let chose_filter = std::mem::take(&mut self.chose_filter);
+        let answered = match self.step {
+            TutorialStep::ViewAs => chose_filter && has_changed,
+            _ => has_answer || has_changed,
+        };
+        is_user && answered && self.done.insert(self.step)
     }
 }

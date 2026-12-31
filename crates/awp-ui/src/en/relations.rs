@@ -41,8 +41,8 @@ macro_rules! tr_relations {
     (relations_wait) => {
         "Relations are still being worked out"
     };
-    (peek_uses_keys) => {
-        "Arrows update this · F12 opens the source · Shift+F12 opens Details"
+    (peek_uses_keys_fmt) => {
+        "Arrows update this · {source} opens the source · {uses} opens Details"
     };
     (relation_compiles) => {
         "Compiles to"

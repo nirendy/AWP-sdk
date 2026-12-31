@@ -1,4 +1,7 @@
 #!/bin/sh
 set -eu
 git diff --cached --check
-exec uv run --no-project --with-requirements tools/policy/requirements.txt python -B -m tools.policy.check --staged
+snapshot=$(mktemp -d)
+trap 'rm -rf "$snapshot"' EXIT
+git ls-files -z -- tools | git checkout-index -z --stdin --prefix="$snapshot/"
+PYTHONPATH="$snapshot" uv run --no-project --with-requirements "$snapshot/tools/policy/requirements.txt" python -P -B -m tools.policy.check --staged

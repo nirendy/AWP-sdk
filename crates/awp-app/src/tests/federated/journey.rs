@@ -129,7 +129,7 @@ fn the_keyboard_alone_finds_a_drifted_skill_explains_it_and_returns_to_it() {
     assert_eq!(slug(&stage.row()), DRIFTED);
     stage.keys(&[Key::Space]);
     assert!(stage.app.studio.peek);
-    assert!(stage.shows(tr_delivery!(peek_keys)));
+    assert!(stage.shows(&stage.peek_hint()));
     let texts = stage.painted(Vec::new());
     for loadout in ["Review", "Notes"] {
         assert!(texts.iter().any(|(text, _)| text.ends_with(loadout)));
@@ -239,8 +239,13 @@ fn arrows_in_the_tree_move_without_opening_and_leave_open_popups_alone() {
     assert_ne!(stage.app.studio.sidebar.key(), start.key());
     assert_eq!(stage.app.studio.here().unwrap(), before);
     let place = stage.app.studio.sidebar.clone();
-    stage.chord(Modifiers::COMMAND | Modifiers::SHIFT, Key::L);
+    let view = crate::commands::Command::ChooseView.shortcuts()[0];
+    stage.chord(view.modifiers, view.logical_key);
     stage.frame(vec![Event::Text("everyday".into())]);
+    let add = crate::commands::Command::Add.shortcuts()[0];
+    let before = stage.app.studio.filter.clone();
+    stage.chord(add.modifiers | Modifiers::ALT, add.logical_key);
+    assert_eq!(stage.app.studio.filter, before);
     stage.keys(&[Key::Enter]);
     assert_eq!(stage.app.studio.sidebar.key(), place.key());
     let filter = &stage.app.studio.filter;

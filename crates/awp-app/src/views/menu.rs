@@ -1,3 +1,4 @@
+use crate::commands::{Command, matches_key};
 use awp_ui::{IconKind, Theme, TreeItem, tree_row};
 use egui::{Event, Id, Key, Modifiers, RichText, Ui};
 
@@ -25,7 +26,14 @@ pub fn arrows(ui: &Ui) -> (isize, bool, bool) {
                 (Key::ArrowDown, Modifiers::NONE) => step += 1,
                 (Key::ArrowUp, Modifiers::NONE) => step -= 1,
                 (Key::Enter, Modifiers::NONE) => enter = true,
-                (Key::Enter, held) if held.command => adds = true,
+                (key, held)
+                    if Command::Add
+                        .shortcuts()
+                        .iter()
+                        .any(|cap| matches_key(*cap, *key, held)) =>
+                {
+                    adds = true
+                }
                 _ => return true,
             }
             false

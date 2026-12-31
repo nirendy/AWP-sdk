@@ -7,7 +7,7 @@ use awp_ui::{
     Anchor, IconKind, NavKey, PaletteEntry, PaletteState, SettingsAction, Theme, ThemeKind,
     TutorialAction, TutorialAnchors, UiEvent, apply_theme, command_palette_modal, configure_fonts,
     document_entries, empty_state, import_modal, import_targets, paint_backdrop, publish_modal,
-    symbol_entries, tr, tr_delivery, tr_studio, tr_tutorial, tr_views, with_alpha,
+    symbol_entries, tr, tr_delivery, tr_studio, tr_tutorial, with_alpha,
 };
 use egui::{
     Area, Color32, Frame, Id, LayerId, Margin, Order, Panel, Popup, Pos2, Rect, Sense, Stroke, Ui,
@@ -88,10 +88,16 @@ impl StudioApp {
         if !has_form {
             actions.extend(shortcuts(&ctx, &self.studio));
         }
-        if self.leaves_tutorial(&ctx) {
-            actions.push(Action::Tutorial(TutorialAction::Close));
+        actions.extend(self.tutorial_key(&ctx));
+        let is_ready = self.studio.session.is_some() && self.studio.opening().is_none();
+        let shows_tutorial =
+            self.studio.tutorial.is_open && is_ready && !has_form && !self.palette.open;
+        let is_searching = self.studio.tutorial.is_open && self.studio.tutorial.lookup;
+        if shows_tutorial && is_searching && !Popup::is_any_open(&ctx) {
+            self.studio.tutorial.search.read(&ctx);
         }
-        let is_blocked = has_form || self.palette.open || self.studio.session.is_none();
+        let is_blocked =
+            has_form || self.palette.open || self.studio.session.is_none() || is_searching;
         let mut keys = self.keyboard.read(&ctx, self.studio.pane, is_blocked);
         if self.studio.peeks_uses {
             let closes = |key: &NavKey| matches!(key, NavKey::Escape | NavKey::Peek);
@@ -104,9 +110,9 @@ impl StudioApp {
             &self.theme,
         );
         self.panels(root, &keys, &mut actions);
-        let is_ready = self.studio.session.is_some() && self.studio.opening().is_none();
-        if self.studio.tutorial.is_open && is_ready && !has_form && !self.palette.open {
-            let action = views::tutorial(&ctx, &self.studio, &self.theme);
+        if shows_tutorial {
+            let page_keys = self.tutorial_keys(&ctx);
+            let action = views::tutorial(&ctx, &mut self.studio, &self.theme, page_keys);
             actions.extend(action.map(Action::Tutorial));
         }
         if self.palette.open {
@@ -504,21 +510,13 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
             icon: entry.icon,
         });
     let is_remote = session.manifest().is_some();
-    let refresh = (Action::Refresh, tr_delivery!(sync), IconKind::Refresh);
-    let import = Action::Ui(UiEvent::BeginImport);
-    let commands = [
-        (import, tr_views!(import_skill), IconKind::Import),
-        (Action::Compile, tr!(compile), IconKind::Compile),
-        (Action::SaveAll, tr!(save_all), IconKind::Save),
-    ]
-    .into_iter()
-    .chain(is_remote.then_some(refresh))
-    .map(|(value, title, icon)| PaletteEntry {
-        value,
-        title: title.to_owned(),
-        detail: String::new(),
-        icon,
-    });
+    let commands =
+        crate::commands::workspace_commands(is_remote).map(|(icon, title, value)| PaletteEntry {
+            value,
+            title: title.to_owned(),
+            detail: String::new(),
+            icon,
+        });
     let places = Place::ALL.map(|place| PaletteEntry {
         value: Action::Place(place),
         title: place.title().to_owned(),
@@ -549,6 +547,11 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
             TutorialAction::Restart,
             tr_tutorial!(restart),
             tr_tutorial!(restart_hint),
+        ),
+        (
+            TutorialAction::Find,
+            tr_tutorial!(lookup),
+            tr_tutorial!(search_hint),
         ),
     ];
     let tutorial = tutorial.map(|(action, title, detail)| PaletteEntry {

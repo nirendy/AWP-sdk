@@ -15,7 +15,7 @@ const HIDDEN: &str = "findings/hidden";
 enum Line<'a> {
     Title(Group, usize, bool),
     Entry(Entry<'a>),
-    Hidden(usize),
+    Hidden(String),
 }
 
 struct Row<'a> {
@@ -61,7 +61,7 @@ fn rows<'a>(session: &'a Session, studio: &Studio) -> Vec<Row<'a>> {
                 depth: 0,
                 is_open: None,
             },
-            line: Line::Hidden(found.hidden),
+            line: Line::Hidden(awp_ui::labels::hidden(found.hidden)),
         });
     }
     rows
@@ -205,10 +205,7 @@ fn draw(
             return is_clicked;
         }
         Line::Entry(entry) => entry.label(session),
-        Line::Hidden(count) => {
-            let label = format!(tr_delivery!(hidden_fmt), count = count);
-            (IconKind::Filter, label, String::new())
-        }
+        Line::Hidden(label) => (IconKind::Filter, label.clone(), String::new()),
     };
     let item = TreeItem {
         icon,

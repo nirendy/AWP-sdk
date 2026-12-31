@@ -11,6 +11,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - run: .githooks/pre-commit
+      - run: uv run --no-project --with-requirements tools/policy/requirements.txt python -B -m unittest discover -s tools/analysis -p 'test_*.py'
       - run: PATH="$HOME/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin:$PATH" cargo fmt --all -- --check
       - run: PATH="$HOME/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin:$PATH" cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: PATH="$HOME/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin:$PATH" cargo test --locked --workspace
@@ -22,7 +23,7 @@ jobs:
           trust: true
           enforce: true
           fail-on-error: true
-          snapshots: awp-boundaries
+          snapshots: awp-boundaries awp-guidance
       - name: Verify projection definitions and rule cases
         env:
           PROJECTIONS: ${{ steps.projections.outputs.cli-path }}

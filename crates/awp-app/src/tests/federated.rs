@@ -3,6 +3,7 @@ mod hierarchy;
 mod journey;
 mod keeping;
 mod lifecycle;
+mod lookup;
 mod pages;
 mod surfaces;
 mod tabs;

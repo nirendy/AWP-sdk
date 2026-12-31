@@ -81,10 +81,84 @@ def binding_details(commands, cursor, keyboard):
 
     def effective(name, group):
         chords = [text(t) for t in group.named_children]
-        bound = [f'{modifiers[mods]}+{key}' for mods, key in zip(chords[::2], chords[1::2], strict=True)]
+        bound = []
+        for mods, key in zip(chords[::2], chords[1::2], strict=True):
+            prefix = modifiers[mods]
+            bound.append(key if prefix == 'NONE' else f'{prefix}+{key}')
         nav = navigation.get(name, [])
-        return {'default': bound + nav, 'vim': bound + [aliases.get(k, k) for k in nav]}
-    return effective, set(keys.values()) | set(aliases.values()) | set(aliases)
+        return {'default': bound + nav, 'vim': bound + nav + [aliases[k] for k in nav if k in aliases]}
+
+    claimed = {key for held in navigation.values() for key in held}
+    free = [key for key in keys.values() if key not in claimed]
+    reserved = {'default': free, 'vim': free + [aliases[k] for k in free if k in aliases]}
+    return effective, reserved, set(keys.values()) | set(aliases) | set(aliases.values())
+
+
+def menu_commands(declarations):
+    menu = named(declarations, 'function_item', 'workspace_commands')
+    array, = (n for n in nodes(menu) if n.type == 'array_expression')
+    result = set()
+    for entry in array.named_children:
+        command, _ = entry.named_children
+        if entry.type != 'tuple_expression' or not re.fullmatch(r'Command::\w+', text(command)):
+            raise ValueError(f'{COMMANDS}: expected a command and icon in workspace_commands')
+        result.add(text(command).removeprefix('Command::'))
+    return result
+
+
+def dispatch_paths(declarations, menu):
+    resolve = named(declarations, 'function_item', 'resolve')
+    modes = set()
+    for arm in nodes(resolve):
+        if arm.type != 'match_arm' or 'Action::Tab(' not in text(arm.child_by_field_name('value')):
+            continue
+        modes.update(re.findall(r'Command::(PreviousMode|Mode)\b', text(arm.child_by_field_name('pattern'))))
+    arrows = named(menu, 'function_item', 'arrows')
+    local = any(n.type == 'scoped_identifier' and text(n) == 'Command::Add' for n in nodes(arrows))
+
+    def classify(name, action, binding, in_menu):
+        if re.fullmatch(r'Some\(Action::\w+(?:\(.*\))?\)', action, re.S):
+            return 'menu' if in_menu and not binding else 'global'
+        if action == 'None' and not in_menu:
+            if name in modes:
+                return 'mode-cycle'
+            if name in {'Move', 'Peek', 'Open'} and binding:
+                return 'navigation'
+            if name == 'Add' and local:
+                return 'local'
+        return None
+    return classify
+
+
+def check_chords(entities, reserved):
+    used = {(preset, frozenset(), key): {'name': f'{key} navigation'}
+            for preset, keys in reserved.items() for key in keys}
+    for item in entities.values():
+        if item['kind'] != 'command':
+            continue
+        data = item['data']
+        for preset, chords in data['binding'].items():
+            for chord in chords:
+                *mods, key = chord.split('+')
+                physical = frozenset('CTRL' if m == 'COMMAND' else m for m in mods)
+                identity = preset, physical, key
+                previous = used.get(identity)
+                if previous is None:
+                    used[identity] = data
+                elif previous is data:
+                    data['issue'] = f'duplicate binding {chord} in {preset}'
+                else:
+                    for owner, other in [(previous, data), (data, previous)]:
+                        owner['issue'] = f"binding collision with {other['name']} on {chord} in {preset}"
+
+
+def completes(arm):
+    value = arm.child_by_field_name('value')
+    while value.type in {'block', 'parenthesized_expression', 'expression_statement', 'return_expression'}:
+        if not value.named_children:
+            return False
+        value = value.named_children[-1]
+    return value.text != b'false'
 
 
 def extract(root, paths):
@@ -128,10 +202,10 @@ def extract(root, paths):
     terms = rows(parse(TERMS), 'concepts')
     declarations = parse(COMMANDS)
     commands = rows(declarations, 'commands')
-    bindings, navigation = binding_details(declarations, parse(UI + 'cursor.rs'), parse(APP + 'keyboard.rs'))
+    bindings, reserved, navigation = binding_details(declarations, parse(UI + 'cursor.rs'), parse(APP + 'keyboard.rs'))
     completed = named(parse(APP + 'tutorial.rs'), 'function_item', 'completes')
     outcomes = {text(n.child_by_field_name('pattern')).removeprefix('TutorialStep::')
-                for n in nodes(completed) if n.type == 'match_arm'}
+                for n in nodes(completed) if n.type == 'match_arm' and completes(n)}
     taught = {kind: {} for kind in ('control', 'command')}
     for order, (step, row) in enumerate(tour.items(), 1):
         if len(row) != 3 or step not in steps:
@@ -141,13 +215,15 @@ def extract(root, paths):
         for kind, group in zip(taught, row[1:], strict=True):
             for value in group.named_children:
                 key = text(value)
+                if step in taught[kind].get(key, set()):
+                    entities[source]['data']['issue'] = f'duplicate {kind} {key} in tour!'
                 link(source, 'teaches', f'{kind}:{key}')
                 taught[kind].setdefault(key, set()).add(step)
     for step in steps.keys() - tour.keys():
         add('lesson', step, STEPS, steps[step], 'restore the lesson to tour!')
 
-    menu = named(declarations, 'function_item', 'workspace_commands')
-    visible = set(re.findall(r'Command::(\w+)', text(menu)))
+    visible = menu_commands(declarations)
+    dispatch = dispatch_paths(declarations, parse(APP + 'views/menu.rs'))
     if not visible or visible - commands.keys():
         raise ValueError(f'{COMMANDS}: workspace menu entries must be declared commands: {sorted(visible - commands.keys())}')
     for name, row in commands.items():
@@ -163,24 +239,33 @@ def extract(root, paths):
         issue = ''
         if required and required not in taught['command'].get(name, set()):
             issue = f'add {name} to the {required} lesson in tour!'
+        binding = bindings(name, keys)
+        action = ''.join(map(text, row[offset + 3:]))
+        path = dispatch(name, action, binding['default'], name in visible)
+        if not path:
+            issue = 'define a command dispatch path'
+        elif not binding['default'] and name not in visible:
+            issue = 'provide a binding or a workspace menu entry'
         add('command', name, COMMANDS, row[0], issue, coverage=mode, lesson=required, menu=name in visible,
-            binding=bindings(name, keys), label=message(name_key), action=''.join(map(text, row[offset + 3:])))
+            binding=binding, label=message(name_key), action=action, dispatch=path)
+    check_chords(entities, reserved)
     page_commands = named(declarations, 'const_item', 'PAGE').child_by_field_name('value')
     paging = [text(cmd).removeprefix('Self::') for cmd in page_commands.named_children]
-    reserved = set()
+    pages = set()
     for name in paging:
         data = entities['command:' + name]['data']
+        data['dispatch'] = 'page'
         keys = data['binding']['default']
-        if len(keys) != 1 or keys[0] in reserved:
+        if len(keys) != 1 or keys[0] in pages:
             data['issue'] = 'choose one distinct tutorial page shortcut'
         elif keys[0].split('+')[-1] in navigation:
             data['issue'] = f'{keys[0]} conflicts with app navigation; choose an unused key'
         else:
-            reserved.add(keys[0])
+            pages.add(keys[0])
     for name in commands.keys() - set(paging):
         data = entities['command:' + name]['data']
         for key in data['binding']['default'] + data['binding']['vim']:
-            if any(key.split('+')[-1] == chord.split('+')[-1] for chord in reserved):
+            if any(key.split('+')[-1] == chord.split('+')[-1] for chord in pages):
                 data['issue'] = f'{key} conflicts with tutorial paging; choose an unused key'
 
     definitions = {key for key in messages if key.startswith('tr_tutorial!(define_')}

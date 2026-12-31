@@ -11,6 +11,11 @@ use egui::{Align, Id, Layout, Popup, PopupCloseBehavior, RichText, ScrollArea, U
 
 const WIDTH: f32 = 340.0;
 const HEIGHT: f32 = 380.0;
+const SHORTEST: f32 = 80.0;
+const REST: f32 = 270.0;
+const CRAMPED: f32 = 251.0;
+const CRAMPED_REST: f32 = 151.0;
+const FRAME: f32 = 14.0;
 
 struct Choice {
     key: String,
@@ -22,6 +27,13 @@ struct Choice {
 
 pub fn view_popup() -> Id {
     Id::unique("awp-view-as")
+}
+
+pub fn list_height(screen: f32) -> f32 {
+    match screen < CRAMPED {
+        true => (screen - CRAMPED_REST).clamp(TREE_ROW, SHORTEST),
+        false => (screen - REST).clamp(SHORTEST, HEIGHT),
+    }
 }
 
 fn choice(icon: IconKind, label: &str, note: &str, subject: Option<Subject>) -> Choice {
@@ -150,10 +162,12 @@ fn picker_rows(
     theme: &Theme,
     actions: &mut Vec<Action>,
 ) {
-    ui.set_width(WIDTH);
+    let screen = ui.ctx().content_rect().size();
+    let width = WIDTH.min(screen.x - FRAME);
+    ui.set_width(width);
     let (step, enter, adds) = arrows(ui);
     let hint = tr_delivery!(view_search);
-    let field = search_field(ui, &mut picker.search, hint, WIDTH - 16.0, theme);
+    let field = search_field(ui, &mut picker.search, hint, width - 16.0, theme);
     if !field.has_focus() {
         field.request_focus();
     }
@@ -187,8 +201,10 @@ fn picker_rows(
         empty_state(ui, IconKind::Search, title, hint, theme);
     }
     let mut next = None;
+    let height = list_height(screen.y);
     ScrollArea::vertical()
-        .max_height(HEIGHT)
+        .max_height(height)
+        .min_scrolled_height(height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
@@ -218,7 +234,8 @@ fn picker_rows(
                 }
             }
         });
-    if let Some(add) = Command::Add.shortcuts().first() {
+    let add = Command::Add.shortcuts().first();
+    if let Some(add) = add.filter(|_| screen.y >= CRAMPED) {
         let hint = format!(
             tr_delivery!(view_keys_fmt),
             add = ui.ctx().format_shortcut(add)

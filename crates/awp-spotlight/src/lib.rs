@@ -3,8 +3,8 @@ mod placement;
 pub use placement::Site;
 
 use egui::{
-    Area, Color32, Context, CornerRadius, Frame, Id, LayerId, Mesh, Order, Painter, Popup, Rect,
-    Shape, Stroke, StrokeKind, Ui,
+    Area, Color32, Context, CornerRadius, Frame, Id, LayerId, Margin, Mesh, Order, Painter, Popup,
+    Rect, Shape, Stroke, StrokeKind, Ui,
 };
 use placement::{RING, around, place};
 use std::hash::Hash;
@@ -21,7 +21,9 @@ pub struct Spotlight<'a> {
 pub struct Fit {
     pub width: f32,
     pub is_clipped: bool,
+    pub is_bar: bool,
     pub max_body_height: f32,
+    pub room: f32,
 }
 
 pub struct CardResponse<R> {
@@ -30,7 +32,10 @@ pub struct CardResponse<R> {
     pub visible_body_height: f32,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+const SETTLED: f32 = 0.5;
+const SLIM: Margin = Margin::symmetric(8, 4);
+
+#[derive(Clone, Copy)]
 struct Heights {
     chrome: f32,
     body: f32,
@@ -39,6 +44,10 @@ struct Heights {
 impl Heights {
     fn total(self) -> f32 {
         self.chrome + self.body
+    }
+
+    fn differs(self, other: Self) -> bool {
+        (self.chrome - other.chrome).abs() > SETTLED || (self.body - other.body).abs() > SETTLED
     }
 }
 
@@ -68,12 +77,19 @@ impl Spotlight<'_> {
         self.highlight(ctx, &placement.holes);
         let card = placement.card;
         let before = known(card.width());
+        let frame = match placement.is_bar {
+            true => self.frame.inner_margin(SLIM),
+            false => self.frame,
+        };
+        let margin = frame.total_margin().sum();
         let fit = Fit {
             width: card.width(),
+            is_bar: placement.is_bar,
             is_clipped: before.total() > card.height() + 1.0,
             max_body_height: (card.height() - before.chrome).max(0.0),
+            room: self.site.space().height() - margin.y,
         };
-        let size = card.size() - self.frame.total_margin().sum();
+        let size = card.size() - margin;
         let shown = Area::new(self.id)
             .order(Order::Foreground)
             .movable(false)
@@ -81,7 +97,7 @@ impl Spotlight<'_> {
             .fixed_pos(card.min)
             .constrain_to(self.site.space())
             .show(ctx, |ui| {
-                self.frame
+                frame
                     .show(ui, |ui| {
                         ui.set_width(size.x);
                         ui.set_max_height(size.y);
@@ -93,11 +109,12 @@ impl Spotlight<'_> {
             ctx.move_to_top(shown.response.layer_id);
         }
         let response = shown.inner;
+        let visible = response.visible_body_height.min(response.body_height);
         let after = Heights {
-            chrome: shown.response.rect.height() - response.visible_body_height,
+            chrome: shown.response.rect.height() - visible,
             body: response.body_height,
         };
-        if before != after {
+        if !placement.is_bar && before.differs(after) {
             ctx.data_mut(|data| data.insert_temp(key(card.width()), after));
             ctx.request_repaint();
         }

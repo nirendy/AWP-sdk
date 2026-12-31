@@ -2,6 +2,7 @@ mod bases;
 mod canvas;
 mod externals;
 mod fixture;
+mod guide;
 mod pages;
 mod remote;
 mod studio;

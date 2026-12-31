@@ -1,4 +1,5 @@
 use super::inspector::relations;
+use crate::commands::{Bindings, Command};
 use crate::session::Session;
 use crate::state::Studio;
 use awp_core::AnyEntityId;
@@ -120,15 +121,28 @@ pub fn peek(
                             relations(ui, session, id, walk, theme)
                         }
                     });
-                    let keys = match peeked.subject {
-                        Subject::Relations(_) => tr_relations!(peek_uses_keys),
-                        _ => tr_delivery!(peek_keys),
-                    };
-                    let keys = RichText::new(keys).size(11.0);
-                    ui.label(keys.color(theme.text_dim));
+                    if let Some(keys) = shortcut_hint(ctx, studio, &peeked.subject) {
+                        let keys = RichText::new(keys).size(11.0);
+                        ui.label(keys.color(theme.text_dim));
+                    }
                     page.inner
                 })
                 .inner
         })
         .inner
+}
+
+fn shortcut_hint(ctx: &Context, studio: &Studio, subject: &Subject) -> Option<String> {
+    let bindings = Bindings::active(ctx, studio);
+    Some(match subject {
+        Subject::Relations(_) => format!(
+            tr_relations!(peek_uses_keys_fmt),
+            source = bindings.hint(ctx, Command::Source)?,
+            uses = bindings.hint(ctx, Command::Uses)?,
+        ),
+        _ => format!(
+            tr_delivery!(peek_keys_fmt),
+            open = bindings.hint(ctx, Command::Open)?
+        ),
+    })
 }

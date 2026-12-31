@@ -267,7 +267,7 @@ fn a_long_peek_stays_inside_the_window_and_scrolls() {
             output.drop_without_applying_deltas();
         }
         let place = |name: &str| texts.iter().find(|(text, _)| text == name).unwrap().1;
-        let (title, keys) = (place("Title"), place(tr_delivery!(peek_keys)));
+        let (title, keys) = (place("Title"), place(&stage.peek_hint()));
         assert!(space.contains_rect(title) && space.contains_rect(keys));
         assert!(keys.bottom() - title.top() < 420.0);
         assert!(keys.top() - title.top() > 250.0, "{title:?}{keys:?}");

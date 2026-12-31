@@ -418,6 +418,16 @@ pub fn search_field(
     theme: &Theme,
 ) -> Response {
     let id = ui.make_persistent_id(("search", hint));
+    named_search_field(ui, id, text, (hint, width), theme)
+}
+
+pub(crate) fn named_search_field(
+    ui: &mut Ui,
+    id: Id,
+    text: &mut String,
+    (hint, width): (&str, f32),
+    theme: &Theme,
+) -> Response {
     ui.add(
         egui::TextEdit::singleline(text)
             .id(id)

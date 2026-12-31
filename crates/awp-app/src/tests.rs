@@ -18,6 +18,7 @@ use std::{
 
 #[cfg(unix)]
 mod federated;
+mod guidance;
 
 struct Scratch(PathBuf);
 

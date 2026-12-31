@@ -1,6 +1,7 @@
 use super::journey::copied_example;
 use super::*;
-use crate::guidance::TOUR;
+use crate::commands::Command;
+use crate::guidance::{HelpAction, TOUR};
 use crate::layout::Showing;
 use crate::tabs::Page;
 use awp_ui::{
@@ -432,4 +433,73 @@ fn tab_reaches_a_glossary_word_and_escape_returns_focus_to_it() {
     stage.keys(&[Key::Escape]);
     assert!(!stage.shows(term.text().1));
     assert_eq!(stage.ctx.memory(|memory| memory.focused()), Some(word));
+}
+
+impl Stage {
+    fn turn_page(&mut self, modifiers: Modifiers) -> TutorialStep {
+        let key = |pressed| Event::Key {
+            key: Key::F7,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        self.frame(vec![key(true)]);
+        self.frame(vec![key(false)]);
+        self.tour().step
+    }
+}
+
+#[test]
+fn page_keys_follow_history_with_a_drawer_open_and_return_from_a_lookup_jump() {
+    const BACK: Modifiers = Modifiers::SHIFT;
+    const NEXT: Modifiers = Modifiers::NONE;
+    let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, NARROW);
+    let sidebar = stage.app.studio.layout.showing(Pane::Sidebar);
+    assert_eq!(sidebar, Showing::Drawer);
+    assert_eq!(stage.turn_page(NEXT), TutorialStep::Delivery);
+    assert_eq!(stage.turn_page(BACK), TutorialStep::Places);
+
+    stage.guide(TutorialAction::Go(TutorialStep::Tabs));
+    stage.guide(TutorialAction::Find);
+    let movement = HelpAction::Command(Command::Move);
+    stage.guide(TutorialAction::ChooseHelp(movement.key()));
+    assert_eq!(stage.tour().step, TutorialStep::Delivery);
+    assert_eq!(stage.turn_page(BACK), TutorialStep::Tabs);
+    assert_eq!(stage.turn_page(NEXT), TutorialStep::Delivery);
+}
+
+#[test]
+fn escape_closes_a_definition_before_the_drawer_and_the_drawer_before_the_tour() {
+    let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, NARROW);
+    let sidebar = |stage: &Stage| stage.app.studio.layout.showing(Pane::Sidebar);
+    let lesson = TutorialStep::Places.lesson();
+    let definition = lesson.concepts()[0].text().1;
+    let texts = stage.painted(Vec::new());
+    let line = texts.iter().find(|(text, _)| *text == lesson.what);
+    let paragraph = line.unwrap().1;
+    let is_on_word = |stage: &Stage| {
+        let id = stage.ctx.memory(|memory| memory.focused());
+        let widget = id.and_then(|id| stage.ctx.read_response(id));
+        widget.is_some_and(|widget| paragraph.contains(widget.rect.center()))
+    };
+    for _ in 0..100 {
+        if is_on_word(&stage) {
+            break;
+        }
+        stage.keys(&[Key::Tab]);
+    }
+    stage.keys(&[Key::Enter]);
+    assert!(stage.shows(definition));
+    stage.keys(&[Key::Escape]);
+    assert!(!stage.shows(definition) && is_on_word(&stage));
+    assert_eq!(sidebar(&stage), Showing::Drawer);
+    for _ in 0..2 {
+        assert!(stage.tour().is_open);
+        stage.keys(&[Key::Escape]);
+    }
+    assert_eq!(sidebar(&stage), Showing::Hidden);
+    assert!(stage.tour().is_open);
+    stage.keys(&[Key::Escape]);
+    assert!(!stage.tour().is_open);
 }

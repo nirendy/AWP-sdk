@@ -63,11 +63,23 @@ macro_rules! tr_tutorial {
     (close) => {
         "Close the tutorial"
     };
+    (close_hint) => {
+        "Close the tutorial (Esc)"
+    };
+    (back_to_lesson) => {
+        "Back to lesson"
+    };
     (lookup) => {
         "Find help"
     };
     (search_hint) => {
         "Search lessons, terms, commands or sections"
+    };
+    (when_empty) => {
+        "When empty:"
+    };
+    (terms) => {
+        "Terms:"
     };
     (product_terms) => {
         "Product terms"
@@ -86,6 +98,12 @@ macro_rules! tr_tutorial {
     };
     (no_results) => {
         "No matches"
+    };
+    (no_results_hint) => {
+        "Try a shorter word. To find an item by name, use the command palette."
+    };
+    (open_palette) => {
+        "Command palette"
     };
     (usage) => {
         "Usage: awp guide <default|vim> <mac|linux|windows>"
@@ -147,14 +165,8 @@ macro_rules! tr_tutorial {
     (details_note_3) => {
         "The pane starts closed in narrow windows. Use More actions to show or hide it."
     };
-    (details_click) => {
-        "Select a row in the main pane. Read Details on the right."
-    };
     (details_try) => {
         "Peek at a row or toggle the Details pane."
-    };
-    (view_note_1) => {
-        "Switch between everything the receiver gets and only what it defines."
     };
     (view_note_2) => {
         "Select the whole workspace to clear the filter."
@@ -455,6 +467,15 @@ macro_rules! tr_tutorial {
     };
     (view_click_fmt) => {
         "Click {view} in the title bar, then choose a name from the list."
+    };
+    (view_note_1_fmt) => {
+        "{receives} shows everything that reaches the receiver. {owns} shows only what it defines."
+    };
+    (details_click_fmt) => {
+        "Select a row in the main pane, then read Details on the right. If the pane is closed, open it from {menu}."
+    };
+    (lesson_link_fmt) => {
+        "Lesson: {title}"
     };
     (view_try_fmt) => {
         "Choose a different name in {view}."

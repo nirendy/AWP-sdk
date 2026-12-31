@@ -93,7 +93,7 @@ pub use facts::{lazily, masonry};
 pub use glossary_view::{GlossaryFilter, GlossaryState, avoid_hits, glossary_view, term_view};
 pub use group_page::{GroupData, GroupPage, GroupRow, GroupState, group_page};
 pub use guard_view::{guard_overview, guard_view};
-pub use guide_lookup::HelpEntry;
+pub use guide_lookup::{HelpEntry, LookupState};
 pub use guide_terms::Concept;
 pub use highlight::{HighlightKind, highlight_kind_for_path};
 pub use icons::{IconKind, icon_button, paint_icon};

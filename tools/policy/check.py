@@ -1,17 +1,11 @@
 import argparse
-import contextlib
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
-
-import yaml
-
-from tools.analysis.cargo import dependencies
-from tools.analysis.guidance import extract
-from tools.analysis.rust import PARSER, nodes, public, tokens
 
 PROJECTION = Path('.github/projections/awp-boundaries')
 GUIDANCE = Path('.github/projections/awp-guidance')
@@ -32,6 +26,7 @@ ROOT = {
     'tools/policy/requirements.txt',
     'tools/projections/boundaries.py',
     'tools/analysis/guidance.py',
+    'tools/analysis/test_guidance.py',
     'tools/analysis/display_text.py',
     'tools/projections/guidance.py',
     *(str(GUIDANCE / name) for name in ('projection.json', 'rules.yaml', 'rules.test.yaml')),
@@ -61,6 +56,8 @@ def valid_id_type(declaration, required):
 
 
 def check_source(path, crate, bodies):
+    from tools.analysis.rust import PARSER, nodes, public, tokens
+
     root = PARSER.parse(path.read_bytes()).root_node
     if root.has_error:
         yield f'{path}: cannot parse Rust'
@@ -90,6 +87,8 @@ def check_source(path, crate, bodies):
 
 
 def check_manifest(path, crate, workspace, allowed):
+    from tools.analysis.cargo import dependencies
+
     manifest = tomllib.loads(path.read_text())
     if manifest.get('lints', {}).get('workspace') is not True:
         yield f'{path}: inherit workspace lints'
@@ -98,11 +97,15 @@ def check_manifest(path, crate, workspace, allowed):
     for dep in dependencies(manifest, workspace['dependencies']):
         if not dep.inherited:
             yield f'{path}: declare {dep.alias} in the workspace'
-        if dep.package.startswith('awp-') and dep.package not in allowed[crate]:
+        outside = dep.package.startswith('awp-') and dep.package not in allowed[crate]
+        if outside or (crate == 'awp-spotlight' and dep.package != 'egui'):
             yield f'{path}: forbidden dependency on {dep.package} via {dep.alias} in {dep.section}'
 
 
 def check(paths):
+    import yaml
+    from tools.analysis.guidance import extract
+
     paths = set(paths)
     missing = [name for name in sorted(ROOT) if name not in paths or Path(name).is_symlink() or not Path(name).is_file()]
     if missing:
@@ -153,21 +156,32 @@ def check(paths):
             yield from check_manifest(path, match[1], workspace, allowed)
 
 
+def filenames(data):
+    return set(filter(None, data.decode().split('\0')))
+
+
 def inspect_tree(staged):
     options = [] if staged else ['--others', '--exclude-standard']
     names = subprocess.check_output(['git', 'ls-files', '-z', '--cached', *options])
-    paths = set(filter(None, names.decode().split('\0')))
     if not staged:
-        return list(check(paths))
+        return list(check(filenames(names)))
     with tempfile.TemporaryDirectory() as snapshot:
         subprocess.run(['git', 'checkout-index', '--all', f'--prefix={snapshot}/'], check=True)
-        with contextlib.chdir(snapshot):
-            return list(check(paths))
+        result = subprocess.run(
+            [sys.executable, '-B', '-m', 'tools.policy.check', '--snapshot-files'],
+            cwd=snapshot, input=names, stderr=subprocess.PIPE,
+        )
+        if result.returncode:
+            return result.stderr.decode().splitlines() or ['staged policy check failed']
+        return []
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--staged', action='store_true', help='check the exact Git index')
-    errors = inspect_tree(parser.parse_args().staged)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--staged', action='store_true', help='check the exact Git index')
+    mode.add_argument('--snapshot-files', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    errors = list(check(filenames(sys.stdin.buffer.read()))) if args.snapshot_files else inspect_tree(args.staged)
     if errors:
         raise SystemExit('\n'.join(errors))

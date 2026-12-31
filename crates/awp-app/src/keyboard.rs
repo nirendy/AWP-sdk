@@ -99,6 +99,9 @@ pub fn shortcuts(ctx: &Context, studio: &Studio) -> Vec<Action> {
 
 pub fn neighbours(studio: &Studio) -> Option<(CenterTab, CenterTab)> {
     let tabs = studio.tabs();
+    if studio.is_page() || tabs.len() < 2 {
+        return None;
+    }
     let place = tabs.iter().position(|tab| *tab == studio.shown_tab())?;
     let count = tabs.len();
     Some((tabs[(place + 1) % count], tabs[(place + count - 1) % count]))

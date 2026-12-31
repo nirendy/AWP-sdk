@@ -5,7 +5,7 @@ use crate::scope::Filter;
 use crate::state::{Action, Studio};
 use crate::tabs::Page;
 use awp_core::{GroupTarget, NavigationTarget};
-use awp_ui::{ReasonSort, TutorialStep, UiEvent};
+use awp_ui::{LookupState, ReasonSort, TutorialStep, UiEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Spot {
@@ -143,6 +143,7 @@ impl Seen {
 pub struct Tutorial {
     pub is_open: bool,
     pub lookup: bool,
+    pub search: LookupState,
     pub step: TutorialStep,
     pub done: std::collections::HashSet<TutorialStep>,
     pub was_typing: bool,
@@ -175,10 +176,7 @@ impl Tutorial {
     }
 
     pub fn neighbours(&self) -> [Option<TutorialStep>; 2] {
-        let index = TOUR
-            .iter()
-            .position(|step| *step == self.step)
-            .expect("TutorialStep");
+        let index = TOUR.iter().position(|step| *step == self.step).unwrap_or(0);
         let previous = self
             .back
             .last()
@@ -211,6 +209,21 @@ impl Tutorial {
                 self.back.clear();
             }
         }
+    }
+
+    pub fn reset(&mut self) {
+        self.search.reset();
+        *self = Self {
+            search: std::mem::take(&mut self.search),
+            ..Self::default()
+        };
+    }
+
+    pub fn find(&mut self) {
+        self.is_open = true;
+        self.lookup = true;
+        self.search.focus = true;
+        self.forget();
     }
 
     pub fn go(&mut self, step: TutorialStep) {

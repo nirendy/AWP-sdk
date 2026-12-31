@@ -3,7 +3,7 @@ use crate::icons::{IconKind, icon_button, paint_icon};
 use crate::theme::{Theme, cr, lerp_color, with_alpha};
 use crate::tutorial_steps::{Keys, TutorialStep};
 use crate::widgets::{badge, meta, paint_left, pill_button};
-use crate::{HelpEntry, tr_tutorial};
+use crate::{HelpEntry, LookupState, tr_tutorial};
 use awp_spotlight::{CardResponse, Fit, Site, Spotlight};
 use egui::{
     Align, Color32, Context, CursorIcon, FontId, Frame, Galley, Id, Key, KeyboardShortcut, LayerId,
@@ -17,10 +17,13 @@ const ROOMY: f32 = 260.0;
 const SLIM: f32 = 180.0;
 const CAP: f32 = 20.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TutorialAction {
     Toggle,
     Lookup,
+    Find,
+    ChooseHelp(String),
+    OpenPalette,
     Start,
     Restart,
     Go(TutorialStep),
@@ -54,6 +57,7 @@ pub fn tutorial_card_id() -> Id {
 pub fn tutorial_view(
     ctx: &Context,
     page: &TutorialPage<'_>,
+    lookup: &mut LookupState,
     theme: &Theme,
 ) -> Option<TutorialAction> {
     let scrim = match theme.dark {
@@ -86,7 +90,15 @@ pub fn tutorial_view(
         page.is_scarce,
         page.done.contains(&page.step),
     );
-    spotlight.show(ctx, content_key, |ui, fit| contents(ui, page, fit, theme))
+    spotlight.show(ctx, content_key, |ui, fit| {
+        ui.style_mut().interaction.selectable_labels = false;
+        ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+        ui.visuals_mut().hyperlink_color = theme.accent;
+        match page.lookup {
+            true => guide_lookup::search_card(ui, page, lookup, fit, theme),
+            false => contents(ui, page, fit, theme),
+        }
+    })
 }
 
 fn contents(
@@ -95,23 +107,14 @@ fn contents(
     fit: &Fit,
     theme: &Theme,
 ) -> CardResponse<Option<TutorialAction>> {
-    ui.style_mut().interaction.selectable_labels = false;
-    ui.spacing_mut().item_spacing = Vec2::splat(6.0);
-    let action = header(ui, page, fit, theme);
-    if page.lookup {
-        let query = guide_lookup::search(ui, theme);
-        let shown = ScrollArea::vertical()
-            .id_salt((page.step, page.lookup))
-            .max_height(fit.max_body_height)
-            .min_scrolled_height(0.0)
-            .auto_shrink([false, false])
-            .show(ui, |ui| guide_lookup::lookup(ui, page, &query, theme));
+    if fit.is_bar {
         return CardResponse {
-            inner: footer(ui, page, theme).or(shown.inner).or(action),
-            body_height: 360.0,
-            visible_body_height: shown.inner_rect.height(),
+            inner: footer(ui, page, fit, theme),
+            body_height: 0.0,
+            visible_body_height: 0.0,
         };
     }
+    let action = header(ui, page, fit, theme);
     let lesson = page.step.lesson();
     let title = |ui: &mut Ui| {
         let title = RichText::new(lesson.title.as_ref()).size(15.0).strong();
@@ -146,7 +149,7 @@ fn contents(
         }
     };
     let shown = ScrollArea::vertical()
-        .id_salt((page.step, page.lookup))
+        .id_salt(page.step)
         .max_height(fit.max_body_height)
         .min_scrolled_height(0.0)
         .auto_shrink([false, true])
@@ -175,10 +178,30 @@ fn contents(
             }
         });
     CardResponse {
-        inner: footer(ui, page, theme).or(action),
+        inner: footer(ui, page, fit, theme).or(action),
         body_height: shown.content_size.y,
         visible_body_height: shown.inner_rect.height(),
     }
+}
+
+pub(crate) fn corner(
+    ui: &mut Ui,
+    page: &TutorialPage<'_>,
+    theme: &Theme,
+) -> Option<TutorialAction> {
+    let mut action = None;
+    let close = match page.lookup {
+        true => tr_tutorial!(close),
+        false => tr_tutorial!(close_hint),
+    };
+    if icon_button(ui, IconKind::Close, 22.0, false, close, theme).clicked() {
+        action = Some(TutorialAction::Close);
+    }
+    let search = tr_tutorial!(lookup);
+    if icon_button(ui, IconKind::Search, 22.0, page.lookup, search, theme).clicked() {
+        action = Some(TutorialAction::Lookup);
+    }
+    action
 }
 
 fn header(
@@ -187,14 +210,12 @@ fn header(
     fit: &Fit,
     theme: &Theme,
 ) -> Option<TutorialAction> {
-    let total = page.tour.len();
-    let step = page.index() + 1;
+    let (step, total) = page.progress();
     let mut action = None;
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
         paint_icon(ui.painter(), rect, IconKind::Help, theme.accent, 1.5);
-        let count = format!(tr_tutorial!(count_fmt), step = step, total = total);
-        ui.label(meta(count, theme).strong());
+        progress(ui, page, theme);
         if fit.width >= TWO_COLUMNS {
             let width = ((ui.available_width() - 95.0) / total as f32 - 3.0).min(30.0);
             if width >= 16.0 {
@@ -202,22 +223,7 @@ fn header(
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let close = tr_tutorial!(close);
-            if icon_button(ui, IconKind::Close, 22.0, false, close, theme).clicked() {
-                action = Some(TutorialAction::Close);
-            }
-            if icon_button(
-                ui,
-                IconKind::Search,
-                22.0,
-                page.lookup,
-                tr_tutorial!(lookup),
-                theme,
-            )
-            .clicked()
-            {
-                action = Some(TutorialAction::Lookup);
-            }
+            action = corner(ui, page, theme).or(action.take());
         });
     });
     let size = Vec2::new(ui.available_width(), 3.0);
@@ -226,12 +232,18 @@ fn header(
     let mut bar = track;
     bar.set_width(track.width() * step as f32 / total as f32);
     ui.painter().rect_filled(bar, cr(1.5), theme.accent);
-    if fit.width < TWO_COLUMNS && ui.max_rect().height() >= SLIM && !page.lookup {
+    if fit.width < TWO_COLUMNS && ui.max_rect().height() >= SLIM {
         let gaps = 3.0 * (total as f32 - 1.0);
         let width = ((ui.available_width() - gaps) / total as f32).floor();
         action = pills(ui, page, width, theme).or(action);
     }
     action
+}
+
+fn progress(ui: &mut Ui, page: &TutorialPage<'_>, theme: &Theme) {
+    let (step, total) = page.progress();
+    let count = format!(tr_tutorial!(count_fmt), step = step, total = total);
+    ui.label(meta(count, theme).strong());
 }
 
 fn pills(
@@ -415,11 +427,20 @@ impl TutorialPage<'_> {
         self.tour
             .iter()
             .position(|step| *step == self.step)
-            .expect("TutorialStep")
+            .unwrap_or(0)
+    }
+
+    fn progress(&self) -> (usize, usize) {
+        (self.index() + 1, self.tour.len().max(1))
     }
 }
 
-fn footer(ui: &mut Ui, page: &TutorialPage<'_>, theme: &Theme) -> Option<TutorialAction> {
+fn footer(
+    ui: &mut Ui,
+    page: &TutorialPage<'_>,
+    fit: &Fit,
+    theme: &Theme,
+) -> Option<TutorialAction> {
     let [previous, next] = page.neighbours;
     let mut action = None;
     let caps = page.page_keys.map(|key| {
@@ -431,11 +452,19 @@ fn footer(ui: &mut Ui, page: &TutorialPage<'_>, theme: &Theme) -> Option<Tutoria
     });
     let gap = 12.0 + ui.spacing().item_spacing.x;
     let taken: f32 = caps.iter().flatten().map(|cap| cap.size().x + gap).sum();
-    let width = ui.available_width();
+    let width = match fit.is_bar {
+        true => 0.0,
+        false => ui.available_width(),
+    };
     let has_caps = width - taken >= SLIM;
     let width = if has_caps { width - taken } else { width };
-    ui.add_space(2.0);
+    if !fit.is_bar {
+        ui.add_space(2.0);
+    }
     ui.horizontal(|ui| {
+        if fit.is_bar {
+            progress(ui, page, theme);
+        }
         ui.add_enabled_ui(previous.is_some(), |ui| {
             let face = (IconKind::Back, tr_tutorial!(back));
             let button = step_button(ui, face, (width, false), theme);
@@ -449,6 +478,9 @@ fn footer(ui: &mut Ui, page: &TutorialPage<'_>, theme: &Theme) -> Option<Tutoria
             action = Some(TutorialAction::Show);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if fit.is_bar {
+                action = corner(ui, page, theme).or(action.take());
+            }
             let (face, next) = match next {
                 Some(_) => (
                     (IconKind::Forward, tr_tutorial!(next)),

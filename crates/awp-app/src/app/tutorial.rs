@@ -1,9 +1,10 @@
 use super::StudioApp;
-use crate::commands::Command;
+use crate::commands::{Bindings, Command, matches_key};
+use crate::guidance::{self, HelpAction};
 use crate::layout::Showing;
 use crate::scope::Filter;
 use crate::state::{Action, CenterTab, Pane, Place, Section, Studio};
-use crate::tutorial::{Seen, Tutorial};
+use crate::tutorial::Seen;
 use crate::views;
 use awp_core::{Scope, SymbolKind};
 use awp_ui::{TabAction, TutorialAction, TutorialStep, UiEvent};
@@ -220,17 +221,17 @@ impl StudioApp {
             }
             TutorialAction::Restart => {
                 put_back(&mut self.studio);
-                self.studio.tutorial = Tutorial::default();
+                self.studio.tutorial.reset();
                 self.go(TutorialStep::default());
             }
-            TutorialAction::Lookup => {
-                tutorial.lookup = !tutorial.lookup;
+            TutorialAction::Lookup if tutorial.is_open && tutorial.lookup => {
+                tutorial.lookup = false;
                 tutorial.forget();
             }
-            TutorialAction::Go(step) => {
-                tutorial.jump(step);
-                self.go(step);
-            }
+            TutorialAction::Lookup | TutorialAction::Find => tutorial.find(),
+            TutorialAction::ChooseHelp(key) => self.choose_help(&key, ctx),
+            TutorialAction::OpenPalette => self.leave_lookup([Action::Palette], ctx),
+            TutorialAction::Go(step) => self.jump_to(step),
             TutorialAction::Back | TutorialAction::Next => {
                 let step = match action {
                     TutorialAction::Back => tutorial.back(),
@@ -246,7 +247,7 @@ impl StudioApp {
             }
             TutorialAction::Finish => {
                 self.leave_tutorial();
-                self.studio.tutorial = Tutorial::default();
+                self.studio.tutorial.reset();
                 self.settings.preferences.tutorial_completed = true;
                 self.save_settings();
             }
@@ -259,6 +260,37 @@ impl StudioApp {
         put_back(&mut self.studio);
         self.studio.tutorial.go(step);
         reveal(&mut self.studio, false);
+    }
+
+    fn jump_to(&mut self, step: TutorialStep) {
+        self.studio.tutorial.jump(step);
+        self.go(step);
+    }
+
+    fn leave_lookup(&mut self, actions: impl IntoIterator<Item = Action>, ctx: &Context) {
+        self.studio.tutorial.lookup = false;
+        for action in actions {
+            self.run(action, ctx);
+        }
+        self.studio.tutorial.forget();
+    }
+
+    fn choose_help(&mut self, key: &str, ctx: &Context) {
+        let bindings = Bindings::for_lookup(ctx, &self.studio);
+        match guidance::target(&bindings, key) {
+            Some(HelpAction::Section(section)) => {
+                let focus = Action::Focus(Pane::Workbench);
+                self.leave_lookup([Action::Section(section), focus], ctx);
+            }
+            Some(HelpAction::Command(command)) => {
+                if let Some(action) = bindings.resolve(command, &self.studio) {
+                    self.leave_lookup([action], ctx);
+                } else if let Some(step) = guidance::command_guide(command) {
+                    self.jump_to(step);
+                }
+            }
+            None => {}
+        }
     }
 
     fn leave_tutorial(&mut self) {
@@ -300,9 +332,8 @@ impl StudioApp {
         self.palette.open
             || studio.publish.open
             || studio.import.open
-            || studio.peek
-            || studio.peeks_uses
             || studio.tutorial.was_typing
+            || (!studio.tutorial.lookup && (studio.peek || studio.peeks_uses))
             || ctx.text_edit_focused()
             || Popup::is_any_open(ctx)
     }
@@ -312,7 +343,11 @@ impl StudioApp {
         if !studio.tutorial.is_open || self.tutorial_busy(ctx) {
             return None;
         }
-        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+        let has_drawer = [Pane::Sidebar, Pane::Inspector]
+            .into_iter()
+            .any(|pane| studio.layout.showing(pane) == Showing::Drawer);
+        let leaves = studio.tutorial.lookup || !has_drawer;
+        if leaves && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
             return Some(Action::Tutorial(if studio.tutorial.lookup {
                 TutorialAction::Lookup
             } else {
@@ -325,7 +360,7 @@ impl StudioApp {
                 let Some(shortcut) = shortcut else { continue };
                 let pressed = input.events.iter().position(|event| {
                     matches!(event, Event::Key { key, modifiers, pressed: true, repeat: false, .. }
-                        if *key == shortcut.logical_key && modifiers.matches_exact(shortcut.modifiers))
+                        if matches_key(shortcut, *key, *modifiers))
                 });
                 if let Some(index) = pressed {
                     input.events.remove(index);

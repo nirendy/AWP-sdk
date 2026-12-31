@@ -72,41 +72,77 @@ fn section_guide(section: Section) -> Option<TutorialStep> {
     }
 }
 
-fn caps(ctx: &Context, group: &Keys) -> String {
-    group
-        .caps
-        .iter()
-        .map(|key| cap_text(ctx, key))
-        .collect::<Vec<_>>()
-        .join(" / ")
+pub fn command_guide(command: Command) -> Option<TutorialStep> {
+    command.lesson().or_else(|| {
+        let mut steps = TOUR.iter().copied();
+        steps.find(|&step| route(step).commands.contains(&command))
+    })
 }
 
-pub fn entries(ctx: &Context, bindings: &Bindings) -> Vec<HelpEntry> {
-    let commands = Command::ALL.iter().map(|&cmd| {
-        let keys = bindings.keys(cmd);
-        let step = cmd.lesson().or_else(|| {
-            TOUR.iter()
-                .copied()
-                .find(|&s| route(s).commands.contains(&cmd))
-        });
-        HelpEntry {
-            group: tr_tutorial!(commands),
-            label: keys.label,
-            detail: caps(ctx, &keys),
-            step,
-        }
-    });
+fn chords(ctx: &Context, group: &Keys) -> Vec<String> {
+    group.caps.iter().map(|key| cap_text(ctx, key)).collect()
+}
+
+fn caps(ctx: &Context, group: &Keys) -> String {
+    chords(ctx, group).join(" / ")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpAction {
+    Command(Command),
+    Section(Section),
+}
+
+impl HelpAction {
+    pub fn key(self) -> String {
+        let (kind, name) = match self {
+            Self::Command(command) => ("cmd", format!("{command:?}")),
+            Self::Section(section) => ("sec", format!("{section:?}")),
+        };
+        [kind, &name].join(":")
+    }
+}
+
+pub fn target(bindings: &Bindings, key: &str) -> Option<HelpAction> {
+    targets(bindings).find(|target| target.key() == key)
+}
+
+pub fn targets(bindings: &Bindings) -> impl Iterator<Item = HelpAction> {
+    let commands = Command::ALL
+        .iter()
+        .copied()
+        .filter(|&cmd| bindings.available(cmd))
+        .map(HelpAction::Command);
     let sections = Place::ALL
         .into_iter()
         .chain([Place::Tools])
-        .flat_map(Place::sections);
-    let sections = sections.map(|&section| HelpEntry {
-        group: tr_tutorial!(sections),
-        label: section.title(),
-        detail: section.place().title().into(),
-        step: section_guide(section),
-    });
-    commands.chain(sections).collect()
+        .flat_map(Place::sections)
+        .copied()
+        .map(HelpAction::Section);
+    commands.chain(sections)
+}
+
+pub fn entries(ctx: &Context, bindings: &Bindings) -> Vec<HelpEntry> {
+    targets(bindings)
+        .map(|target| match target {
+            HelpAction::Command(cmd) => HelpEntry {
+                key: target.key(),
+                group: tr_tutorial!(commands),
+                label: cmd.label(),
+                caps: chords(ctx, &bindings.keys(cmd)),
+                detail: caps(ctx, &bindings.keys(cmd)),
+                step: command_guide(cmd),
+            },
+            HelpAction::Section(section) => HelpEntry {
+                key: target.key(),
+                group: tr_tutorial!(sections),
+                label: section.title(),
+                caps: Vec::new(),
+                detail: section.place().title().into(),
+                step: section_guide(section),
+            },
+        })
+        .collect()
 }
 
 pub fn reference(args: &[String]) -> anyhow::Result<()> {
@@ -145,11 +181,11 @@ pub fn reference(args: &[String]) -> anyhow::Result<()> {
         }
         writeln!(out, "\n**{}** {}", tr_tutorial!(try_now), lesson.attempt)?;
         if let Some(other) = lesson.without {
-            writeln!(out, "\n{other}")?;
+            writeln!(out, "\n**{}** {other}", tr_tutorial!(when_empty))?;
         }
-        for term in lesson.concepts() {
-            let (title, definition) = term.text();
-            writeln!(out, "\n**{title}**: {definition}")?;
+        let names: Vec<_> = lesson.concepts().iter().map(|term| term.text().0).collect();
+        if !names.is_empty() {
+            writeln!(out, "\n**{}** {}", tr_tutorial!(terms), names.join(", "))?;
         }
     }
     writeln!(out, "\n## {}\n", tr_tutorial!(product_terms))?;

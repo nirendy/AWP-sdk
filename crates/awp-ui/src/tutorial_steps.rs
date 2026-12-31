@@ -8,6 +8,7 @@ pub enum Anchor {
     ViewAsBar,
     SearchButton,
     MoreMenu,
+    SidebarToggle,
     PlacesList,
     SidebarTree,
     TabStrip,
@@ -131,7 +132,11 @@ impl TutorialStep {
                     tr_tutorial!(details_note_2).into(),
                     tr_tutorial!(details_note_3).into(),
                 ],
-                click: tr_tutorial!(details_click).into(),
+                click: format!(
+                    tr_tutorial!(details_click_fmt),
+                    menu = tr_delivery!(more_actions)
+                )
+                .into(),
                 attempt: tr_tutorial!(details_try).into(),
                 without: None,
             },
@@ -139,7 +144,12 @@ impl TutorialStep {
                 title,
                 what: format!(tr_tutorial!(view_what_fmt), view = tr_delivery!(view_as)).into(),
                 notes: vec![
-                    tr_tutorial!(view_note_1).into(),
+                    format!(
+                        tr_tutorial!(view_note_1_fmt),
+                        receives = tr_delivery!(receives),
+                        owns = tr_delivery!(owns)
+                    )
+                    .into(),
                     tr_tutorial!(view_note_2).into(),
                 ],
                 click: format!(tr_tutorial!(view_click_fmt), view = tr_delivery!(view_as)).into(),

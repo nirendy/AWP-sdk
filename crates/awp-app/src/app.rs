@@ -89,7 +89,15 @@ impl StudioApp {
             actions.extend(shortcuts(&ctx, &self.studio));
         }
         actions.extend(self.tutorial_key(&ctx));
-        let is_blocked = has_form || self.palette.open || self.studio.session.is_none();
+        let is_ready = self.studio.session.is_some() && self.studio.opening().is_none();
+        let shows_tutorial =
+            self.studio.tutorial.is_open && is_ready && !has_form && !self.palette.open;
+        let is_searching = self.studio.tutorial.is_open && self.studio.tutorial.lookup;
+        if shows_tutorial && is_searching && !Popup::is_any_open(&ctx) {
+            self.studio.tutorial.search.read(&ctx);
+        }
+        let is_blocked =
+            has_form || self.palette.open || self.studio.session.is_none() || is_searching;
         let mut keys = self.keyboard.read(&ctx, self.studio.pane, is_blocked);
         if self.studio.peeks_uses {
             let closes = |key: &NavKey| matches!(key, NavKey::Escape | NavKey::Peek);
@@ -102,9 +110,9 @@ impl StudioApp {
             &self.theme,
         );
         self.panels(root, &keys, &mut actions);
-        let is_ready = self.studio.session.is_some() && self.studio.opening().is_none();
-        if self.studio.tutorial.is_open && is_ready && !has_form && !self.palette.open {
-            let action = views::tutorial(&ctx, &self.studio, &self.theme, self.tutorial_keys(&ctx));
+        if shows_tutorial {
+            let page_keys = self.tutorial_keys(&ctx);
+            let action = views::tutorial(&ctx, &mut self.studio, &self.theme, page_keys);
             actions.extend(action.map(Action::Tutorial));
         }
         if self.palette.open {
@@ -539,6 +547,11 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
             TutorialAction::Restart,
             tr_tutorial!(restart),
             tr_tutorial!(restart_hint),
+        ),
+        (
+            TutorialAction::Find,
+            tr_tutorial!(lookup),
+            tr_tutorial!(search_hint),
         ),
     ];
     let tutorial = tutorial.map(|(action, title, detail)| PaletteEntry {

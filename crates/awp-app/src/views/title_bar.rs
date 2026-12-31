@@ -34,7 +34,9 @@ pub fn title_bar(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut 
         studio.anchors.mark(Anchor::SearchButton, place);
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let label = tr_delivery!(toggle_sidebar);
-            if icon_button(ui, IconKind::Menu, ICON_SIZE, false, label, theme).clicked() {
+            let toggle = icon_button(ui, IconKind::Menu, ICON_SIZE, false, label, theme);
+            studio.anchors.mark(Anchor::SidebarToggle, toggle.rect);
+            if toggle.clicked() {
                 actions.push(Action::Toggle(Pane::Sidebar));
             }
             workspace(

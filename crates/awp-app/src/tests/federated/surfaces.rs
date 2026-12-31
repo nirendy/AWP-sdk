@@ -144,7 +144,11 @@ fn the_usage_keys_follow_the_row_and_leave_a_text_editor_alone() {
         SymbolKind::Premise
     );
     stage.chord(Modifiers::ALT, Key::F12);
-    assert!(stage.shows(tr_relations!(peek_uses_keys)));
+    assert!(stage.shows(&format!(
+        tr_relations!(peek_uses_keys_fmt),
+        source = stage.cap(crate::commands::Command::Source),
+        uses = stage.cap(crate::commands::Command::Uses)
+    )));
     stage.keys(&[Key::Escape]);
     assert!(!stage.app.studio.peeks_uses);
     stage.keys(&[Key::End, Key::F12]);

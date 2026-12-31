@@ -177,20 +177,20 @@ macro_rules! tr_delivery {
     (warnings_fmt) => {
         "{count} warnings"
     };
-    (hint_tree) => {
-        "Arrows move and fold · Space peek · Enter open"
+    (hint_tree_fmt) => {
+        "Arrows move and fold · {peek} peek · {open} open"
     };
-    (hint_source) => {
-        "Esc leaves the editor · F6 next pane"
+    (hint_source_fmt) => {
+        "Esc leaves the editor · {pane} next pane"
     };
-    (hint_list) => {
-        "Arrows move · Space peek · Enter open"
+    (hint_list_fmt) => {
+        "Arrows move · {peek} peek · {open} open"
     };
-    (hint_rows) => {
-        "Arrows move · Space peek · Enter source · F8 next difference"
+    (hint_rows_fmt) => {
+        "Arrows move · {peek} peek · {open} source · {difference} next difference"
     };
-    (hint_page) => {
-        "Arrows scroll · F6 next pane · Tab next link"
+    (hint_page_fmt) => {
+        "Arrows scroll · {pane} next pane · Tab next link"
     };
     (item) => {
         "Item"
@@ -330,8 +330,8 @@ macro_rules! tr_delivery {
     (no_source) => {
         "No source available"
     };
-    (peek_keys) => {
-        "Arrows update this · Enter opens · Esc closes"
+    (peek_keys_fmt) => {
+        "Arrows update this · {open} opens · Esc closes"
     };
     (kind_instruction) => {
         "Instruction file"

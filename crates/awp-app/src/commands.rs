@@ -5,7 +5,7 @@ use awp_ui::{
     IconKind, Keys, NavKey, TabAction, TutorialAction, TutorialStep, UiEvent, tr, tr_delivery,
     tr_remote, tr_studio, tr_tutorial, tr_views,
 };
-use egui::{Context, Key, KeyboardShortcut, Modifiers, os::OperatingSystem};
+use egui::{Context, Event, Key, KeyboardShortcut, Modifiers, os::OperatingSystem};
 
 const CMD: Modifiers = Modifiers::COMMAND;
 const BOTH: Modifiers = CMD.plus(Modifiers::SHIFT);
@@ -105,16 +105,20 @@ pub fn workspace_commands(remote: bool) -> impl Iterator<Item = (IconKind, &'sta
 
 #[derive(Default)]
 pub struct Bindings {
-    pub vim: bool,
+    vim: bool,
+    remote: bool,
+    lookup_open: bool,
     editing: bool,
     edits_words: bool,
     no_tabs: bool,
+    no_page: [bool; 2],
 }
 
 impl Bindings {
     pub fn reference(vim: bool) -> Self {
         Self {
             vim,
+            remote: true,
             ..Self::default()
         }
     }
@@ -123,18 +127,42 @@ impl Bindings {
         let editing = ctx.text_edit_focused();
         Self {
             vim: studio.shown.preferences.keymap_preset == crate::keyboard::VIM,
+            remote: studio
+                .session
+                .as_ref()
+                .is_some_and(|s| s.manifest().is_some()),
+            lookup_open: studio.tutorial.is_open && studio.tutorial.lookup,
             editing,
             edits_words: editing && ctx.os() == OperatingSystem::Mac,
             no_tabs: neighbours(studio).is_none(),
+            no_page: studio.tutorial.neighbours().map(|step| step.is_none()),
+        }
+    }
+
+    pub fn for_lookup(ctx: &Context, studio: &Studio) -> Self {
+        Self {
+            editing: false,
+            edits_words: false,
+            lookup_open: true,
+            ..Self::active(ctx, studio)
+        }
+    }
+
+    pub fn available(&self, command: Command) -> bool {
+        match command {
+            Command::Refresh => self.remote,
+            Command::Close => !self.lookup_open,
+            Command::Tour => self.lookup_open || !self.editing,
+            Command::Mode | Command::PreviousMode => !self.no_tabs,
+            Command::PreviousLesson => !self.no_page[0],
+            Command::NextLesson => !self.no_page[1],
+            Command::Source | Command::Uses | Command::PeekUses => !self.editing,
+            _ => true,
         }
     }
 
     fn bound(&self, command: Command) -> impl Iterator<Item = KeyboardShortcut> {
-        let enabled = match command {
-            Command::Mode | Command::PreviousMode => !self.no_tabs,
-            Command::Tour | Command::Source | Command::Uses | Command::PeekUses => !self.editing,
-            _ => true,
-        };
+        let enabled = self.available(command);
         let words = self.edits_words && matches!(command, Command::Back | Command::Forward);
         command
             .shortcuts()
@@ -153,10 +181,16 @@ impl Bindings {
         let mut caps: Vec<_> = self.bound(command).collect();
         if !self.editing {
             for key in nav {
-                let key = key.key();
-                let alias = VIM_KEYS.iter().find(|(_, arrow)| *arrow == key && self.vim);
-                let key = alias.map_or(key, |(letter, _)| *letter);
-                caps.push(KeyboardShortcut::new(NONE, key));
+                caps.push(KeyboardShortcut::new(NONE, key.key()));
+            }
+            if self.vim {
+                for key in nav {
+                    if let Some((letter, _)) =
+                        VIM_KEYS.iter().find(|(_, arrow)| *arrow == key.key())
+                    {
+                        caps.push(KeyboardShortcut::new(NONE, *letter));
+                    }
+                }
             }
         }
         Keys {
@@ -165,26 +199,58 @@ impl Bindings {
         }
     }
 
+    pub fn hint(&self, ctx: &Context, command: Command) -> Option<String> {
+        self.keys(command)
+            .caps
+            .first()
+            .map(|cap| awp_ui::cap_text(ctx, cap))
+    }
+
+    pub fn resolve(&self, command: Command, studio: &Studio) -> Option<Action> {
+        if !self.available(command) {
+            return None;
+        }
+        match command {
+            Command::Mode => neighbours(studio).map(|(next, _)| Action::Tab(next)),
+            Command::PreviousMode => neighbours(studio).map(|(_, prev)| Action::Tab(prev)),
+            _ => command.action(),
+        }
+    }
+
     pub fn pressed(&self, ctx: &Context, studio: &Studio) -> Vec<Action> {
         ctx.input_mut(|input| {
             Command::ALL
                 .iter()
-                .filter_map(|&command| {
-                    if command == Command::Add
-                        || Command::PAGE.contains(&command)
-                        || !self.bound(command).any(|key| input.consume_shortcut(&key))
-                    {
+                .copied()
+                .filter_map(|command| {
+                    if command == Command::Add || Command::PAGE.contains(&command) {
                         return None;
                     }
-                    match command {
-                        Command::Mode => neighbours(studio).map(|(next, _)| Action::Tab(next)),
-                        Command::PreviousMode => {
-                            neighbours(studio).map(|(_, prev)| Action::Tab(prev))
-                        }
-                        _ => command.action(),
+                    let before = input.events.len();
+                    input.events.retain(|event| {
+                        let Event::Key {
+                            key,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } = *event
+                        else {
+                            return true;
+                        };
+                        !self
+                            .bound(command)
+                            .any(|cap| matches_key(cap, key, modifiers))
+                    });
+                    if input.events.len() == before {
+                        return None;
                     }
+                    self.resolve(command, studio)
                 })
                 .collect()
         })
     }
+}
+
+pub fn matches_key(cap: KeyboardShortcut, key: Key, held: Modifiers) -> bool {
+    cap.logical_key == key && held.matches_exact(cap.modifiers) && !(held.mac_cmd && held.ctrl)
 }

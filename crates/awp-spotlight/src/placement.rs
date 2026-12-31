@@ -10,6 +10,7 @@ const KEEPS: f32 = 480.0;
 const SHORTEST: f32 = 120.0;
 const SHARE: f32 = 0.6;
 const HEADER: f32 = 36.0;
+const BAR: f32 = 36.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Site<'a> {
@@ -17,6 +18,7 @@ pub struct Site<'a> {
     pub room: Rect,
     pub spots: &'a [Rect],
     pub menu: Option<Rect>,
+    pub is_menu_open: bool,
     pub rows: Option<Rect>,
 }
 
@@ -24,6 +26,7 @@ pub struct Site<'a> {
 pub(crate) struct Placement {
     pub card: Rect,
     pub holes: Vec<Rect>,
+    pub is_bar: bool,
 }
 
 impl Site<'_> {
@@ -61,19 +64,40 @@ fn stacked(space: Rect, rows: Option<Rect>, height: f32) -> (Rect, bool) {
 }
 
 fn off_menu(space: Rect, menu: Rect, height: impl Fn(f32) -> f32) -> Option<Rect> {
+    let beside = |left: f32, width: f32| {
+        let size = Vec2::new(width, height(width).min(space.height()));
+        Rect::from_min_size(Pos2::new(left, space.top()), size)
+    };
+    let to_the_right = |width: f32| beside(menu.right() + GAP, width);
     let right = space.right() - menu.right() - GAP;
     if right >= NARROWEST {
-        let width = CARD.min(right);
-        let size = Vec2::new(width, height(width).min(space.height()));
-        let start = Pos2::new(menu.right() + GAP, space.top());
-        return Some(Rect::from_min_size(start, size));
+        return Some(to_the_right(CARD.min(right)));
     }
+    let left = menu.left() - space.left() - GAP;
+    if left >= SLIMMEST {
+        let width = CARD.min(left);
+        return Some(beside(menu.left() - GAP - width, width));
+    }
+    let (free, _) = beyond(space, menu);
+    if free >= SHORTEST {
+        return Some(across(space, menu, height(space.width()).min(free)));
+    }
+    (right >= SLIMMEST).then(|| to_the_right(right))
+}
+
+fn beyond(space: Rect, menu: Rect) -> (f32, bool) {
     let below = space.bottom() - menu.bottom() - GAP;
-    (below >= SHORTEST).then(|| {
-        let height = height(space.width()).min(below);
-        let start = Pos2::new(space.left(), space.bottom() - height);
-        Rect::from_min_size(start, Vec2::new(space.width(), height))
-    })
+    let above = menu.top() - space.top() - GAP;
+    (below.max(above), below >= above)
+}
+
+fn across(space: Rect, menu: Rect, height: f32) -> Rect {
+    let top = match beyond(space, menu).1 {
+        true => space.bottom() - height,
+        false => space.top(),
+    };
+    let size = Vec2::new(space.width(), height);
+    Rect::from_min_size(Pos2::new(space.left(), top), size)
 }
 
 pub(crate) fn place(site: &Site<'_>, height: impl Fn(f32) -> f32) -> Placement {
@@ -92,13 +116,25 @@ pub(crate) fn place(site: &Site<'_>, height: impl Fn(f32) -> f32) -> Placement {
     let is_inside = |hole: &Rect| hole.intersects(space);
     let inside = holes.iter().filter(|hole| is_inside(hole));
     let Some(target) = inside.copied().reduce(Rect::union) else {
-        let card = match (holes.first(), site.menu) {
-            (Some(_), Some(menu)) => off_menu(space, menu, &height)
-                .unwrap_or_else(|| at(menu.right() + GAP, space.top(), width)),
-            (Some(hole), None) => at(hole.left(), space.top(), width),
-            (None, _) => at(space.right(), space.bottom(), width),
+        let (card, is_bar) = match (holes.first(), site.menu) {
+            (Some(_), Some(menu)) => match off_menu(space, menu, &height) {
+                Some(card) => (card, false),
+                None if site.is_menu_open => (across(space, menu, BAR), true),
+                None => (at(space.right(), space.bottom(), width), false),
+            },
+            (Some(hole), None) => (at(hole.left(), space.top(), width), false),
+            (None, _) => (at(space.right(), space.top(), width), false),
         };
-        return Placement { card, holes };
+        return Placement {
+            card,
+            holes,
+            is_bar,
+        };
+    };
+    let placed = |card: Rect, holes: Vec<Rect>| Placement {
+        card,
+        holes,
+        is_bar: false,
     };
     let is_beside = space.width() >= KEEPS + GAP + width;
     let least = if is_beside { NARROWEST } else { SLIMMEST };
@@ -113,12 +149,12 @@ pub(crate) fn place(site: &Site<'_>, height: impl Fn(f32) -> f32) -> Placement {
             _ => target.left() - APART - width,
         };
         let card = at(left, target.top(), width);
-        return Placement { card, holes };
+        return placed(card, holes);
     }
     let below = target.bottom() + APART;
     if space.bottom() - below >= height(width) {
         let card = at(target.center().x - width * 0.5, below, width);
-        return Placement { card, holes };
+        return placed(card, holes);
     }
     let (card, is_above) = match is_beside {
         true => {
@@ -150,7 +186,7 @@ pub(crate) fn place(site: &Site<'_>, height: impl Fn(f32) -> f32) -> Placement {
         }
     }
     holes.retain(Rect::is_positive);
-    Placement { card, holes }
+    placed(card, holes)
 }
 
 pub(crate) fn around(area: Rect, holes: &[Rect]) -> Vec<Rect> {

@@ -4,6 +4,10 @@ use crate::{
 };
 use egui::{RichText, Ui};
 
+mod prose;
+
+pub(crate) use prose::prose;
+
 pub struct HelpEntry {
     pub group: &'static str,
     pub label: &'static str,
@@ -11,19 +15,10 @@ pub struct HelpEntry {
     pub step: Option<TutorialStep>,
 }
 
-pub(crate) fn definitions(ui: &mut Ui, page: &TutorialPage<'_>) {
+pub(crate) fn selected_term(ui: &mut Ui, page: &TutorialPage<'_>) {
     if let Some(term) = page.selected {
         ui.weak(tr_tutorial!(workspace_terms));
         workspace_term(ui, term);
-        ui.weak(tr_tutorial!(product_terms));
-    }
-    for term in (page.concepts)(page.step) {
-        let (label, definition) = term.text();
-        ui.push_id((page.step, term), |ui| {
-            ui.collapsing(label, |ui| {
-                ui.label(definition);
-            });
-        });
     }
 }
 
@@ -89,7 +84,7 @@ pub(crate) fn lookup(
                 ui.collapsing(title, |ui| {
                     ui.label(definition);
                     for &step in page.tour {
-                        if (page.concepts)(step).contains(term) {
+                        if step.lesson().concepts().contains(term) {
                             jump(ui, step);
                         }
                     }

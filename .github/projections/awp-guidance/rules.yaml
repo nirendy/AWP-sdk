@@ -2,7 +2,7 @@ format: projections.rules
 version: 0
 rules:
   - id: reachable-guidance
-    description: Keep Studio display text in the English catalog. Cover essential commands, sections and terms with reachable lessons on live controls.
+    description: Keep Studio display text in the English catalog. Require reachable lessons for essential commands, sections and every glossary term. Reserve distinct page keys.
     enforcement: required
     must:
       select: {}

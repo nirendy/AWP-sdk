@@ -1,4 +1,5 @@
 use super::StudioApp;
+use crate::commands::Command;
 use crate::layout::Showing;
 use crate::scope::Filter;
 use crate::state::{Action, CenterTab, Pane, Place, Section, Studio};
@@ -218,14 +219,27 @@ impl StudioApp {
                 self.go(step);
             }
             TutorialAction::Restart => {
-                tutorial.done = Default::default();
+                put_back(&mut self.studio);
+                self.studio.tutorial = Tutorial::default();
                 self.go(TutorialStep::default());
             }
             TutorialAction::Lookup => {
                 tutorial.lookup = !tutorial.lookup;
                 tutorial.forget();
             }
-            TutorialAction::Go(step) => self.go(step),
+            TutorialAction::Go(step) => {
+                tutorial.jump(step);
+                self.go(step);
+            }
+            TutorialAction::Back | TutorialAction::Next => {
+                let step = match action {
+                    TutorialAction::Back => tutorial.back(),
+                    _ => tutorial.next(),
+                };
+                if let Some(step) = step {
+                    self.go(step);
+                }
+            }
             TutorialAction::Show => {
                 tutorial.lookup = false;
                 self.demonstrate(ctx);
@@ -267,18 +281,59 @@ impl StudioApp {
         self.studio.tutorial.forget();
     }
 
-    pub(super) fn leaves_tutorial(&self, ctx: &Context) -> bool {
+    pub(super) fn tutorial_keys(&self, ctx: &Context) -> [Option<egui::KeyboardShortcut>; 2] {
+        let tutorial = &self.studio.tutorial;
+        if tutorial.lookup
+            || self.tutorial_busy(ctx)
+            || self.studio.opening().is_some()
+            || self.studio.session.is_none()
+        {
+            return [None; 2];
+        }
+        let [back, next] = tutorial.neighbours();
+        let [prev_key, next_key] = Command::PAGE.map(|cmd| cmd.shortcuts().first().copied());
+        [back.and(prev_key), next.and(next_key)]
+    }
+
+    fn tutorial_busy(&self, ctx: &Context) -> bool {
         let studio = &self.studio;
-        let is_busy = self.palette.open
+        self.palette.open
             || studio.publish.open
             || studio.import.open
             || studio.peek
             || studio.peeks_uses
             || studio.tutorial.was_typing
-            || Popup::is_any_open(ctx);
-        studio.tutorial.is_open
-            && !is_busy
-            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+            || ctx.text_edit_focused()
+            || Popup::is_any_open(ctx)
+    }
+
+    pub(super) fn tutorial_key(&self, ctx: &Context) -> Option<Action> {
+        let studio = &self.studio;
+        if !studio.tutorial.is_open || self.tutorial_busy(ctx) {
+            return None;
+        }
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            return Some(Action::Tutorial(if studio.tutorial.lookup {
+                TutorialAction::Lookup
+            } else {
+                TutorialAction::Close
+            }));
+        }
+        let shortcuts = self.tutorial_keys(ctx);
+        ctx.input_mut(|input| {
+            for (cmd, shortcut) in Command::PAGE.into_iter().zip(shortcuts) {
+                let Some(shortcut) = shortcut else { continue };
+                let pressed = input.events.iter().position(|event| {
+                    matches!(event, Event::Key { key, modifiers, pressed: true, repeat: false, .. }
+                        if *key == shortcut.logical_key && modifiers.matches_exact(shortcut.modifiers))
+                });
+                if let Some(index) = pressed {
+                    input.events.remove(index);
+                    return cmd.action();
+                }
+            }
+            None
+        })
     }
 
     pub(super) fn watch_tutorial(&mut self, input: Input, ctx: &Context) {

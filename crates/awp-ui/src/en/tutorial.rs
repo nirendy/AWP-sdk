@@ -94,7 +94,7 @@ macro_rules! tr_tutorial {
         "Explore Places"
     };
     (places_what) => {
-        "Each place answers a different question about your agents."
+        "Each place answers a different question about the agents in your workspace."
     };
     (places_note_1) => {
         "Delivery, Instructions and Reasons: who gets what, where it is written and why."
@@ -112,7 +112,7 @@ macro_rules! tr_tutorial {
         "What each agent gets"
     };
     (delivery_what) => {
-        "Delivery lists what reaches a receiver and whether each installed copy matches its source."
+        "Choose a profile to see which loadouts reach each harness. Compare installed copies with their sources."
     };
     (delivery_note_1) => {
         "The top bar counts tokens for Our text, On demand and Runtime."
@@ -136,7 +136,7 @@ macro_rules! tr_tutorial {
         "Peek and the Details pane"
     };
     (details_what) => {
-        "The Details pane explains the selected row. Peek shows the same facts beside the row."
+        "The Details pane explains why a skill or another item reaches an agent. Peek shows the same facts beside the row."
     };
     (details_note_1) => {
         "Why it is here lists all paths to the item without double-counting its tokens."
@@ -187,7 +187,7 @@ macro_rules! tr_tutorial {
         "Skill and software patches"
     };
     (patches_what) => {
-        "A skill patch edits an external skill. A software patch records a workaround for a tool bug."
+        "An overlay records changes to an external skill. A software patch records a workaround for a tool bug."
     };
     (patches_note_1) => {
         "External skills shows each patch on its base. Delivery marks the skill as Patched."
@@ -211,10 +211,10 @@ macro_rules! tr_tutorial {
         "A policy groups rules that receivers share through their loadouts."
     };
     (policies_note_1) => {
-        "Each rule shows how it is enforced, its approval status and which files it covers."
+        "A guard checks a rule. Look for its approval status and the files it covers."
     };
     (policies_note_2) => {
-        "Expected outcomes lists test cases. An external checker runs them, not Studio."
+        "Each test case specifies a pass or a violation. An external checker runs the tests."
     };
     (policies_click) => {
         "Open Instructions, then Policies. Select a policy."
@@ -229,7 +229,7 @@ macro_rules! tr_tutorial {
         "Reasons, glossary and what-if"
     };
     (reasons_what) => {
-        "Reasons groups the premises, principles and decisions behind instructions by approval status."
+        "Reasons groups premises, principles and decisions by approval status. A bundle lets skills share principles and outcomes."
     };
     (reasons_note_1) => {
         "Sort by Priority, Confidence or Review due to see what needs attention first."
@@ -298,7 +298,7 @@ macro_rules! tr_tutorial {
         "Find a name or search file contents"
     };
     (search_what) => {
-        "The palette opens items, pages and commands by name. Search in files finds text across the workspace."
+        "Use the palette to open an item by name. Use Search in files to find a phrase across modules."
     };
     (search_note_1) => {
         "Use Match case to distinguish capitals and Path contains to filter file paths."
@@ -389,6 +389,12 @@ macro_rules! tr_tutorial {
     };
     (key_palette) => {
         "Palette"
+    };
+    (key_previous_lesson) => {
+        "Previous tutorial page"
+    };
+    (key_next_lesson) => {
+        "Next tutorial page"
     };
     (key_tour) => {
         "This tutorial"

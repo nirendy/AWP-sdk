@@ -1,13 +1,14 @@
+use crate::guide_lookup::{self, prose};
 use crate::icons::{IconKind, icon_button, paint_icon};
 use crate::theme::{Theme, cr, lerp_color, with_alpha};
 use crate::tutorial_steps::{Keys, TutorialStep};
 use crate::widgets::{badge, meta, paint_left, pill_button};
-use crate::{Concept, HelpEntry, guide_lookup, tr_tutorial};
+use crate::{HelpEntry, tr_tutorial};
 use awp_spotlight::{CardResponse, Fit, Site, Spotlight};
 use egui::{
-    Align, Color32, Context, CursorIcon, FontId, Frame, Galley, Id, Key, KeyboardShortcut, Label,
-    LayerId, Layout, Margin, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Shadow,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    Align, Color32, Context, CursorIcon, FontId, Frame, Galley, Id, Key, KeyboardShortcut, LayerId,
+    Layout, Margin, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Shadow, Stroke,
+    StrokeKind, Ui, Vec2, WidgetInfo,
 };
 use std::sync::Arc;
 
@@ -23,6 +24,8 @@ pub enum TutorialAction {
     Start,
     Restart,
     Go(TutorialStep),
+    Back,
+    Next,
     Show,
     Finish,
     Close,
@@ -33,7 +36,8 @@ pub struct TutorialPage<'a> {
     pub done: &'a std::collections::HashSet<TutorialStep>,
     pub tour: &'a [TutorialStep],
     pub keys: &'a [Keys],
-    pub concepts: fn(TutorialStep) -> &'static [Concept],
+    pub page_keys: [Option<KeyboardShortcut>; 2],
+    pub neighbours: [Option<TutorialStep>; 2],
     pub workspace: &'a [awp_core::Term],
     pub selected: Option<&'a awp_core::Term>,
     pub lookup: bool,
@@ -111,15 +115,15 @@ fn contents(
     let lesson = page.step.lesson();
     let title = |ui: &mut Ui| {
         let title = RichText::new(lesson.title.as_ref()).size(15.0).strong();
-        ui.add(Label::new(title.color(theme.text)).wrap());
+        prose(ui, title.color(theme.text), theme);
     };
     let explain = |ui: &mut Ui| {
         let what = RichText::new(lesson.what.as_ref()).color(theme.text);
-        ui.add(Label::new(what).wrap());
+        prose(ui, what, theme);
         for note in &lesson.notes {
             bullet(ui, note, theme);
         }
-        guide_lookup::definitions(ui, page);
+        guide_lookup::selected_term(ui, page);
     };
     let practice = |ui: &mut Ui| {
         let without = lesson.without.filter(|_| page.is_scarce);
@@ -132,7 +136,7 @@ fn contents(
         }
         caption(ui, tr_tutorial!(click), theme);
         let click = RichText::new(lesson.click.as_ref()).color(theme.text);
-        ui.add(Label::new(click).wrap());
+        prose(ui, click, theme);
         if !page.keys.is_empty() {
             caption(ui, tr_tutorial!(press), theme);
             keycaps(ui, page.keys, theme);
@@ -282,7 +286,7 @@ fn bullet(ui: &mut Ui, text: &str, theme: &Theme) {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 14.0), Sense::hover());
         let center = Pos2::new(rect.left() + 3.0, rect.center().y);
         ui.painter().circle_filled(center, 2.0, theme.accent);
-        ui.add(Label::new(meta(text, theme)).wrap());
+        prose(ui, meta(text, theme), theme);
     });
 }
 
@@ -347,6 +351,24 @@ fn keycap(ui: &Ui, rect: Rect, text: Arc<Galley>, theme: &Theme) {
     painter.galley(face.center() - text.size() * 0.5, text, theme.text);
 }
 
+fn page_key(
+    ui: &mut Ui,
+    button: Response,
+    (cap, is_shown): (&Option<Arc<Galley>>, bool),
+    theme: &Theme,
+) -> Response {
+    let Some(cap) = cap else { return button };
+    if is_shown {
+        let size = Vec2::new(cap.size().x + 12.0, CAP);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        keycap(ui, rect, cap.clone(), theme);
+    }
+    ui.ctx().accesskit_node_builder(button.id, |node| {
+        node.set_keyboard_shortcut(cap.text());
+    });
+    button.on_hover_text(cap.text())
+}
+
 fn attempt(ui: &mut Ui, text: &str, is_done: bool, theme: &Theme) {
     let color = if is_done { theme.ok } else { theme.accent };
     ui.add_space(2.0);
@@ -371,7 +393,7 @@ fn attempt(ui: &mut Ui, text: &str, is_done: bool, theme: &Theme) {
                     badge(ui, tr_tutorial!(done), theme.ok, theme);
                 }
             });
-            ui.add(Label::new(RichText::new(text).color(theme.text)).wrap());
+            prose(ui, RichText::new(text).color(theme.text), theme);
         });
 }
 
@@ -398,16 +420,27 @@ impl TutorialPage<'_> {
 }
 
 fn footer(ui: &mut Ui, page: &TutorialPage<'_>, theme: &Theme) -> Option<TutorialAction> {
-    let index = page.index();
+    let [previous, next] = page.neighbours;
     let mut action = None;
+    let caps = page.page_keys.map(|key| {
+        key.map(|key| {
+            let text = cap_text(ui.ctx(), &key);
+            let font = FontId::proportional(11.0);
+            ui.painter().layout_no_wrap(text, font, theme.text)
+        })
+    });
+    let gap = 12.0 + ui.spacing().item_spacing.x;
+    let taken: f32 = caps.iter().flatten().map(|cap| cap.size().x + gap).sum();
     let width = ui.available_width();
+    let has_caps = width - taken >= SLIM;
+    let width = if has_caps { width - taken } else { width };
     ui.add_space(2.0);
     ui.horizontal(|ui| {
-        let previous = index.checked_sub(1).map(|i| page.tour[i]);
         ui.add_enabled_ui(previous.is_some(), |ui| {
             let face = (IconKind::Back, tr_tutorial!(back));
-            if step_button(ui, face, (width, false), theme).clicked() {
-                action = previous.map(TutorialAction::Go);
+            let button = step_button(ui, face, (width, false), theme);
+            if page_key(ui, button, (&caps[0], has_caps), theme).clicked() {
+                action = Some(TutorialAction::Back);
             }
         });
         let face = (IconKind::Vision, tr_tutorial!(show));
@@ -416,17 +449,18 @@ fn footer(ui: &mut Ui, page: &TutorialPage<'_>, theme: &Theme) -> Option<Tutoria
             action = Some(TutorialAction::Show);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (face, next) = match page.tour.get(index + 1).copied() {
-                Some(next) => (
+            let (face, next) = match next {
+                Some(_) => (
                     (IconKind::Forward, tr_tutorial!(next)),
-                    TutorialAction::Go(next),
+                    TutorialAction::Next,
                 ),
                 None => (
                     (IconKind::Check, tr_tutorial!(finish)),
                     TutorialAction::Finish,
                 ),
             };
-            if step_button(ui, face, (width, true), theme).clicked() {
+            let button = step_button(ui, face, (width, true), theme);
+            if page_key(ui, button, (&caps[1], has_caps), theme).clicked() {
                 action = Some(next);
             }
         });

@@ -88,14 +88,7 @@ impl StudioApp {
         if !has_form {
             actions.extend(shortcuts(&ctx, &self.studio));
         }
-        if self.leaves_tutorial(&ctx) {
-            let back = if self.studio.tutorial.lookup {
-                TutorialAction::Lookup
-            } else {
-                TutorialAction::Close
-            };
-            actions.push(Action::Tutorial(back));
-        }
+        actions.extend(self.tutorial_key(&ctx));
         let is_blocked = has_form || self.palette.open || self.studio.session.is_none();
         let mut keys = self.keyboard.read(&ctx, self.studio.pane, is_blocked);
         if self.studio.peeks_uses {
@@ -111,7 +104,7 @@ impl StudioApp {
         self.panels(root, &keys, &mut actions);
         let is_ready = self.studio.session.is_some() && self.studio.opening().is_none();
         if self.studio.tutorial.is_open && is_ready && !has_form && !self.palette.open {
-            let action = views::tutorial(&ctx, &self.studio, &self.theme);
+            let action = views::tutorial(&ctx, &self.studio, &self.theme, self.tutorial_keys(&ctx));
             actions.extend(action.map(Action::Tutorial));
         }
         if self.palette.open {

@@ -1,7 +1,7 @@
 use crate::commands::Bindings;
 use crate::place::{CenterTab, Pane};
 use crate::state::{Action, Studio};
-use awp_ui::{NavKey, TabAction};
+use awp_ui::{NavKey, TabAction, tutorial_card_id};
 use egui::{Context, Event, FocusDirection, Key, Modifiers, Popup};
 
 const ARROWS: [Key; 4] = [
@@ -61,9 +61,14 @@ impl Keyboard {
             self.is_ours = false;
             return Vec::new();
         }
-        let focused = ctx.memory(|memory| memory.focused());
+        let (focused, via) = ctx.memory(|memory| (memory.focused(), memory.focused_via()));
+        let tabbed = matches!(via, Some(FocusDirection::Next | FocusDirection::Previous));
+        let in_guide = was_blocked
+            && focused
+                .and_then(|id| ctx.read_response(id))
+                .is_some_and(|widget| widget.layer_id.id == tutorial_card_id());
         let was_pane = Pane::ALL.iter().any(|pane| focused == Some(pane.id()));
-        let is_free = focused.is_none() || was_pane || was_blocked;
+        let is_free = focused.is_none() || (was_pane && !tabbed) || (was_blocked && !in_guide);
         let has_moved = std::mem::replace(&mut self.pane, pane) != pane;
         let had_keys = self.is_ours || was_pane || was_blocked;
         self.is_ours = has_moved || is_free;

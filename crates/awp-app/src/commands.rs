@@ -35,7 +35,7 @@ macro_rules! commands {
                 match self { $(Self::$name => const { &[$(KeyboardShortcut::new($mods, Key::$key)),*] }),+ }
             }
 
-            fn action(self) -> Option<Action> {
+            pub fn action(self) -> Option<Action> {
                 match self { $(Self::$name => $action),+ }
             }
         }
@@ -64,6 +64,8 @@ commands! {
     Pane Reference tr_tutorial!(key_pane) [NONE F6] => Some(Action::Cycle(true));
     PreviousDifference Reference tr_tutorial!(key_previous_difference) [SHIFT F8] => Some(Action::Jump(false));
     Difference Reference tr_tutorial!(key_difference) [NONE F8] => Some(Action::Jump(true));
+    PreviousLesson Reference tr_tutorial!(key_previous_lesson) [SHIFT F7] => Some(Action::Tutorial(TutorialAction::Back));
+    NextLesson Reference tr_tutorial!(key_next_lesson) [NONE F7] => Some(Action::Tutorial(TutorialAction::Next));
     Tour Reference tr_tutorial!(key_tour) [NONE F1] => Some(Action::Tutorial(TutorialAction::Toggle));
     Uses Reference tr_tutorial!(key_uses) [SHIFT F12] => Some(Action::Usages);
     PeekUses Reference tr_tutorial!(key_peek_uses) [ALT F12] => Some(Action::PeekUsages);
@@ -83,6 +85,10 @@ commands! {
     Compile Reference tr!(compile) [] => Some(Action::Compile);
     Import Reference tr_views!(import_skill) [] => Some(Action::Ui(UiEvent::BeginImport));
     Refresh Reference tr_delivery!(sync) [] => Some(Action::Refresh);
+}
+
+impl Command {
+    pub const PAGE: [Self; 2] = [Self::PreviousLesson, Self::NextLesson];
 }
 
 pub fn workspace_commands(remote: bool) -> impl Iterator<Item = (IconKind, &'static str, Action)> {
@@ -165,6 +171,7 @@ impl Bindings {
                 .iter()
                 .filter_map(|&command| {
                     if command == Command::Add
+                        || Command::PAGE.contains(&command)
                         || !self.bound(command).any(|key| input.consume_shortcut(&key))
                     {
                         return None;

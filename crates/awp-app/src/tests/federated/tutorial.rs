@@ -399,3 +399,37 @@ fn only_finish_records_completion_and_an_older_file_still_loads() {
     stage.guide(TutorialAction::Start);
     assert_eq!(stage.tour().step, TutorialStep::Places);
 }
+
+#[test]
+fn tab_reaches_a_glossary_word_and_escape_returns_focus_to_it() {
+    let (step, line, term) = TOUR
+        .iter()
+        .find_map(|&step| {
+            let lesson = step.lesson();
+            let (_, term) = awp_ui::Concept::mentions(&lesson.what).next()?;
+            Some((step, lesson.what, term))
+        })
+        .unwrap();
+    let (_scratch, mut stage) = Stage::at_step(step, FULL);
+    let paragraph = stage
+        .painted(Vec::new())
+        .into_iter()
+        .find(|(text, _)| *text == line)
+        .unwrap()
+        .1;
+    let mut seen = std::collections::HashSet::new();
+    let word = loop {
+        stage.keys(&[Key::Tab]);
+        let id = stage.ctx.memory(|memory| memory.focused()).unwrap();
+        assert!(seen.insert(id), "Tab cycled before reaching {term:?}");
+        let widget = stage.ctx.read_response(id).unwrap();
+        if widget.layer_id.id == tutorial_card_id() && paragraph.contains(widget.rect.center()) {
+            break id;
+        }
+    };
+    stage.keys(&[Key::Enter]);
+    assert!(stage.shows(term.text().1));
+    stage.keys(&[Key::Escape]);
+    assert!(!stage.shows(term.text().1));
+    assert_eq!(stage.ctx.memory(|memory| memory.focused()), Some(word));
+}

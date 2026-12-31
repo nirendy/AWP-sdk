@@ -7,7 +7,12 @@ use egui::{Context, Popup, Rect, Vec2};
 
 const MENU: Vec2 = Vec2::new(362.0, 460.0);
 
-pub fn tutorial(ctx: &Context, studio: &Studio, theme: &Theme) -> Option<TutorialAction> {
+pub fn tutorial(
+    ctx: &Context,
+    studio: &Studio,
+    theme: &Theme,
+    page_keys: [Option<egui::KeyboardShortcut>; 2],
+) -> Option<TutorialAction> {
     let tutorial = &studio.tutorial;
     let anchors = &studio.anchors;
     let step = tutorial.step;
@@ -46,7 +51,8 @@ pub fn tutorial(ctx: &Context, studio: &Studio, theme: &Theme) -> Option<Tutoria
     let page = TutorialPage {
         tour: TOUR,
         keys: &keys,
-        concepts: |step| route(step).terms,
+        page_keys,
+        neighbours: tutorial.neighbours(),
         lookup: tutorial.lookup,
         workspace: terms,
         selected,

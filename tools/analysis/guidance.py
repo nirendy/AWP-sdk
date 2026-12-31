@@ -84,7 +84,7 @@ def binding_details(commands, cursor, keyboard):
         bound = [f'{modifiers[mods]}+{key}' for mods, key in zip(chords[::2], chords[1::2], strict=True)]
         nav = navigation.get(name, [])
         return {'default': bound + nav, 'vim': bound + [aliases.get(k, k) for k in nav]}
-    return effective
+    return effective, set(keys.values()) | set(aliases.values()) | set(aliases)
 
 
 def extract(root, paths):
@@ -128,13 +128,13 @@ def extract(root, paths):
     terms = rows(parse(TERMS), 'concepts')
     declarations = parse(COMMANDS)
     commands = rows(declarations, 'commands')
-    bindings = binding_details(declarations, parse(UI + 'cursor.rs'), parse(APP + 'keyboard.rs'))
+    bindings, navigation = binding_details(declarations, parse(UI + 'cursor.rs'), parse(APP + 'keyboard.rs'))
     completed = named(parse(APP + 'tutorial.rs'), 'function_item', 'completes')
     outcomes = {text(n.child_by_field_name('pattern')).removeprefix('TutorialStep::')
                 for n in nodes(completed) if n.type == 'match_arm'}
-    taught = {kind: {} for kind in ('control', 'term', 'command')}
+    taught = {kind: {} for kind in ('control', 'command')}
     for order, (step, row) in enumerate(tour.items(), 1):
-        if len(row) != 4 or step not in steps:
+        if len(row) != 3 or step not in steps:
             raise ValueError(f'{GUIDE}: invalid route for {step}')
         issue = '' if step in outcomes else 'define a completion rule in Seen::completes'
         source = add('lesson', step, GUIDE, row[0], issue, order=order)
@@ -165,11 +165,42 @@ def extract(root, paths):
             issue = f'add {name} to the {required} lesson in tour!'
         add('command', name, COMMANDS, row[0], issue, coverage=mode, lesson=required, menu=name in visible,
             binding=bindings(name, keys), label=message(name_key), action=''.join(map(text, row[offset + 3:])))
+    page_commands = named(declarations, 'const_item', 'PAGE').child_by_field_name('value')
+    paging = [text(cmd).removeprefix('Self::') for cmd in page_commands.named_children]
+    reserved = set()
+    for name in paging:
+        data = entities['command:' + name]['data']
+        keys = data['binding']['default']
+        if len(keys) != 1 or keys[0] in reserved:
+            data['issue'] = 'choose one distinct tutorial page shortcut'
+        elif keys[0].split('+')[-1] in navigation:
+            data['issue'] = f'{keys[0]} conflicts with app navigation; choose an unused key'
+        else:
+            reserved.add(keys[0])
+    for name in commands.keys() - set(paging):
+        data = entities['command:' + name]['data']
+        for key in data['binding']['default'] + data['binding']['vim']:
+            if any(key.split('+')[-1] == chord.split('+')[-1] for chord in reserved):
+                data['issue'] = f'{key} conflicts with tutorial paging; choose an unused key'
+
+    definitions = {key for key in messages if key.startswith('tr_tutorial!(define_')}
+    vocabulary = {}
     for name, row in terms.items():
-        issue = '' if name in taught['term'] else f'link {name} to a guided lesson in tour!'
         macro, label, definition = row[-3:]
-        add('term', name, TERMS, row[0], issue, identity=''.join(text(t) for t in row[1:-3]),
-            label=message(text(macro) + '!' + text(label)), definition=message(f'tr_tutorial!({text(definition)})'))
+        title = message(text(macro) + '!' + text(label))
+        key = f'tr_tutorial!({text(definition)})'
+        meaning = message(key)
+        if key not in definitions or not re.fullmatch('[A-Za-z]+', title):
+            raise ValueError(f'{TERMS}: give {name} a distinct define_ key and a single English word')
+        definitions.remove(key)
+        for word in (title.lower(), title.lower() + 's'):
+            if word in vocabulary:
+                raise ValueError(f'{TERMS}: {name} and {vocabulary[word]} both match {word}')
+            vocabulary[word] = name
+        add('term', name, TERMS, row[0], identity=''.join(text(t) for t in row[1:-3]),
+            label=title, definition=meaning)
+    if definitions:
+        raise ValueError(f'{TERMS}: register unused glossary definitions in concepts!: {sorted(definitions)}')
 
     producers = {}
     for path in ['app.rs', 'views/sidebar.rs', 'views/workbench.rs', 'views/title_bar.rs', 'views/view_as.rs']:
@@ -201,6 +232,12 @@ def extract(root, paths):
     if sections:
         raise ValueError(f'{GUIDE}: classify sections explicitly: {sorted(sections)}')
 
+    def mentions(line):
+        for word in re.findall(r'\w+', re.sub(r'\{[^{}]*\}', ' ', line)):
+            if term := vocabulary.get(word.lower()):
+                yield term
+
+    explained = set()
     for method in ('lesson', 'title'):
         remaining = set(steps)
         for arm in nodes(named(lessons, 'function_item', method)):
@@ -211,9 +248,24 @@ def extract(root, paths):
             keys = re.findall(r'\btr(?:_\w+)?!\(\w+\)', text(arm))
             if not keys:
                 raise ValueError(f'{STEPS}: cannot resolve the English {method} for {step}')
-            entities['lesson:' + step]['data'][method] = {k: message(k) for k in keys}
+            copy = {k: message(k) for k in keys}
+            entities['lesson:' + step]['data'][method] = copy
+            if step not in tour:
+                continue
+            fields = {'title': arm} if method == 'title' else {
+                text(n.child_by_field_name('field')): n for n in nodes(arm) if n.type == 'field_initializer'}
+            for field, item in fields.items():
+                if field not in ('title', 'what', 'notes', 'click'):
+                    continue
+                for key in re.findall(r'\btr(?:_\w+)?!\(\w+\)', text(item)):
+                    for term in mentions(copy[key]):
+                        link('lesson:' + step, 'teaches', 'term:' + term)
+                        if field in ('what', 'notes') and key.startswith('tr_tutorial!'):
+                            explained.add(term)
         if remaining:
             raise ValueError(f'{STEPS}: missing {method} for {sorted(remaining)}')
+    for name in terms.keys() - explained:
+        entities['term:' + name]['data']['issue'] = f'use {name} in the explanation or notes of a reachable lesson'
     for key, (value, path, node) in messages.items():
         if key.startswith('tr_tutorial!') and key not in labels:
             add('message', key, path, node, english=value)

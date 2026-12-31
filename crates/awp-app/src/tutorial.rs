@@ -1,3 +1,4 @@
+use crate::guidance::TOUR;
 use crate::layout::Showing;
 use crate::place::{CenterTab, Pane, Place, Section};
 use crate::scope::Filter;
@@ -147,6 +148,8 @@ pub struct Tutorial {
     pub was_typing: bool,
     pub is_scarce: bool,
     pub opened: Option<(Pane, Showing)>,
+    back: Vec<TutorialStep>,
+    forward: Vec<TutorialStep>,
     before: Option<Seen>,
     has_answer: bool,
     chose_filter: bool,
@@ -168,6 +171,45 @@ impl Tutorial {
             TutorialStep::Search => section == Section::Search,
             TutorialStep::Workspace => studio.is_page(),
             _ => true,
+        }
+    }
+
+    pub fn neighbours(&self) -> [Option<TutorialStep>; 2] {
+        let index = TOUR
+            .iter()
+            .position(|step| *step == self.step)
+            .expect("TutorialStep");
+        let previous = self
+            .back
+            .last()
+            .copied()
+            .or_else(|| index.checked_sub(1).map(|i| TOUR[i]));
+        let next = self.forward.last().or_else(|| TOUR.get(index + 1)).copied();
+        [previous, next]
+    }
+
+    pub fn back(&mut self) -> Option<TutorialStep> {
+        let step = self.neighbours()[0]?;
+        self.back.pop();
+        self.forward.push(self.step);
+        Some(step)
+    }
+
+    pub fn next(&mut self) -> Option<TutorialStep> {
+        let step = self.neighbours()[1]?;
+        self.forward.pop();
+        self.back.push(self.step);
+        Some(step)
+    }
+
+    pub fn jump(&mut self, step: TutorialStep) {
+        if step != self.step {
+            self.forward.clear();
+            if self.lookup {
+                self.back.push(self.step);
+            } else {
+                self.back.clear();
+            }
         }
     }
 

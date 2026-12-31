@@ -6,19 +6,17 @@ use egui::{Context, os::OperatingSystem};
 
 pub struct Route {
     pub targets: &'static [Anchor],
-    pub terms: &'static [Concept],
     pub commands: &'static [Command],
 }
 
 macro_rules! tour {
-    ($($step:ident [$($target:ident),+] [$($term:ident),*] [$($command:ident),+];)+) => {
+    ($($step:ident [$($target:ident),+] [$($command:ident),+];)+) => {
         pub const TOUR: &[TutorialStep] = &[$(TutorialStep::$step),+];
 
         pub fn route(step: TutorialStep) -> Route {
             match step {
                 $(TutorialStep::$step => Route {
                     targets: &[$(Anchor::$target),+],
-                    terms: &[$(Concept::$term),*],
                     commands: &[$(Command::$command),+],
                 }),+
             }
@@ -27,18 +25,18 @@ macro_rules! tour {
 }
 
 tour! {
-    Places [PlacesList] [Workspace] [Delivery, Instructions, Reasons, Projects, Findings, Changes, Sidebar];
-    Delivery [WorkbenchMain] [Profile, Loadout] [Move, Difference];
-    Details [InspectorPane] [Skill] [Peek, Open, Details];
-    ViewAs [ViewAsBar] [Profile, Loadout] [ChooseView, Add];
-    Surfaces [WorkbenchMain] [Skill] [Instructions, Move, Peek];
-    Patches [WorkbenchMain, SidebarTree] [Overlay, Skill] [Instructions, Move, Open, Import];
-    Policies [WorkbenchMain, SidebarTree] [Guard, Outcome] [Instructions, Move, Open];
-    Reasons [WorkbenchMain] [Premise, Principle, Bundle] [Reasons, Source, Uses, PeekUses];
-    Projects [WorkbenchMain] [Workspace] [Projects, Move, Peek, Open];
-    Tabs [TabStrip] [Module] [Compare, NextTab, Close, Reopen, Back, Forward, Pane, Mode, Save, SaveAll];
-    Search [SearchButton, MoreMenu] [Module] [Palette, Search];
-    Workspace [WorkspaceButton, StatusBar] [Workspace, Module] [Findings, Changes, Settings, Tour, Compile];
+    Places [PlacesList] [Delivery, Instructions, Reasons, Projects, Findings, Changes, Sidebar];
+    Delivery [WorkbenchMain] [Move, Difference];
+    Details [InspectorPane] [Peek, Open, Details];
+    ViewAs [ViewAsBar] [ChooseView, Add];
+    Surfaces [WorkbenchMain] [Instructions, Move, Peek];
+    Patches [WorkbenchMain, SidebarTree] [Instructions, Move, Open, Import];
+    Policies [WorkbenchMain, SidebarTree] [Instructions, Move, Open];
+    Reasons [WorkbenchMain] [Reasons, Source, Uses, PeekUses];
+    Projects [WorkbenchMain] [Projects, Move, Peek, Open];
+    Tabs [TabStrip] [Compare, NextTab, Close, Reopen, Back, Forward, Pane, Mode, Save, SaveAll];
+    Search [SearchButton, MoreMenu] [Palette, Search];
+    Workspace [WorkspaceButton, StatusBar] [Findings, Changes, Settings, Tour, Compile];
 }
 
 pub fn keys(step: TutorialStep, bindings: &Bindings) -> Vec<Keys> {
@@ -138,7 +136,7 @@ pub fn reference(args: &[String]) -> anyhow::Result<()> {
     for &step in TOUR {
         let lesson = step.lesson();
         writeln!(out, "\n## {}\n\n{}\n", lesson.title, lesson.what)?;
-        for note in lesson.notes {
+        for note in &lesson.notes {
             writeln!(out, "- {note}")?;
         }
         writeln!(out, "\n**{}** {}\n", tr_tutorial!(click), lesson.click)?;
@@ -149,7 +147,7 @@ pub fn reference(args: &[String]) -> anyhow::Result<()> {
         if let Some(other) = lesson.without {
             writeln!(out, "\n{other}")?;
         }
-        for term in route(step).terms {
+        for term in lesson.concepts() {
             let (title, definition) = term.text();
             writeln!(out, "\n**{title}**: {definition}")?;
         }

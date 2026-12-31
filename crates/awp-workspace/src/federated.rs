@@ -1,6 +1,6 @@
 use crate::{
     layout::{Owner, PROFILE, Place, Places},
-    load::{build, directory, posix, utf8, visited},
+    load::{WorkspaceInputs, build, directory, posix, utf8, visited},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use awp_core::*;
@@ -30,16 +30,16 @@ pub fn load_configured(
     rulings: &[OverlapRuling],
     patches: &[SoftwarePatch],
 ) -> Result<WorkspaceSnapshot> {
-    let mut seed = WorkspaceSnapshot {
+    let mut inputs = WorkspaceInputs {
         surfaces: surfaces.to_vec(),
         overlap_rulings: rulings.to_vec(),
         software_patches: patches.to_vec(),
         harnesses: inherited_harnesses(harnesses)?,
         delivery_observations: observations.to_vec(),
-        ..WorkspaceSnapshot::default()
+        ..Default::default()
     };
-    read_sources(sources, &mut seed, &mut |_, _, _| {})?;
-    Ok(build(seed))
+    read_sources(sources, &mut inputs, &mut |_, _, _| {})?;
+    Ok(build(inputs))
 }
 
 pub fn inherited_harnesses(harnesses: &[HarnessRecord]) -> Result<Vec<HarnessRecord>> {
@@ -71,13 +71,13 @@ pub fn inspect_sources(
     harnesses: &[HarnessRecord],
     surfaces: &[InstructionSurface],
 ) -> Result<Vec<SkippedPath>> {
-    let mut seed = WorkspaceSnapshot {
+    let mut inputs = WorkspaceInputs {
         harnesses: inherited_harnesses(harnesses)?,
         surfaces: surfaces.to_vec(),
         ..Default::default()
     };
     let mut skipped = Vec::new();
-    read_sources(sources, &mut seed, &mut |source, path, reason| {
+    read_sources(sources, &mut inputs, &mut |source, path, reason| {
         skipped.push(SkippedPath {
             source: source.clone(),
             path: path.into(),
@@ -89,7 +89,7 @@ pub fn inspect_sources(
 
 fn read_sources(
     sources: &[SyncedSource],
-    seed: &mut WorkspaceSnapshot,
+    inputs: &mut WorkspaceInputs,
     skip: &mut impl FnMut(&SourceId, &str, SkipReason),
 ) -> Result<()> {
     let mut seen = BTreeSet::new();
@@ -97,13 +97,13 @@ fn read_sources(
         if !seen.insert(&source.id) {
             bail!("Two sources use the ID {}", source.id);
         }
-        seed.remote_sources.push(source.status.clone());
+        inputs.remote_sources.push(source.status.clone());
         if awaits_first_sync(source) {
             continue;
         }
         let root = directory(&source.root)?;
-        if source.kind == RemoteKind::Local && seed.root_path.is_none() {
-            seed.root_path = Some(utf8(&root)?.to_owned());
+        if source.kind == RemoteKind::Local && inputs.root_path.is_none() {
+            inputs.root_path = Some(utf8(&root)?.to_owned());
         }
         let prefix = if sources.len() > 1 || source.kind != RemoteKind::Local {
             format!("{}/", source.id)
@@ -116,7 +116,7 @@ fn read_sources(
             places: Places::new(&source.layout)?,
             owners: Owners::new(&source.id),
         }
-        .read(root, seed, |path, reason| skip(&source.id, path, reason))?;
+        .read(root, inputs, |path, reason| skip(&source.id, path, reason))?;
     }
     Ok(())
 }
@@ -138,7 +138,7 @@ impl Intake<'_> {
     fn read(
         mut self,
         root: PathBuf,
-        seed: &mut WorkspaceSnapshot,
+        inputs: &mut WorkspaceInputs,
         mut skip: impl FnMut(&str, SkipReason),
     ) -> Result<()> {
         let mut files = Vec::new();
@@ -150,7 +150,7 @@ impl Intake<'_> {
                 entries.skip_current_dir();
                 skip(&relative, SkipReason::IgnoredDirectory);
             } else if entry.file_type().is_dir() {
-                self.folder(&relative, seed)?;
+                self.folder(&relative, inputs)?;
             } else if entry.file_type().is_file() {
                 files.push((relative, entry.into_path()));
             } else {
@@ -169,11 +169,11 @@ impl Intake<'_> {
         for (relative, path) in &files {
             let instruction = || {
                 let id = format!("{}{relative}", self.prefix);
-                let declared = seed
+                let declared = inputs
                     .harnesses
                     .iter()
                     .any(|h| h.instruction_files.iter().flatten().any(|file| *file == id))
-                    || seed.surfaces.iter().any(|s| {
+                    || inputs.surfaces.iter().any(|s| {
                         s.file.as_ref().is_some_and(|f| f.as_str() == id)
                             || s.source_path.as_deref() == Some(&id)
                     });
@@ -196,7 +196,7 @@ impl Intake<'_> {
             let bytes = fs::read(path).with_context(|| format!("Cannot read {path}"))?;
             let Ok(content) = String::from_utf8(bytes) else {
                 skip(relative, SkipReason::InvalidUtf8);
-                seed.diagnostics.push(Diagnostic {
+                inputs.diagnostics.push(Diagnostic {
                     severity: DiagnosticSeverity::Warning,
                     code: DiagnosticCode::SyntaxError {
                         detail: format!("Skipped {id}: invalid UTF-8"),
@@ -210,14 +210,14 @@ impl Intake<'_> {
                 && document == Some(DocumentKind::ProjectEntity)
             {
                 self.owners.match_entity(slug);
-                self.register(owner, relative, seed)?;
+                self.register(owner, relative, inputs)?;
             }
             let Some(scope) = self.owners.scope(owner) else {
                 skip(relative, SkipReason::InvalidOwner);
                 continue;
             };
             if let Some(kind) = document {
-                seed.documents.push(RuleDocument {
+                inputs.documents.push(RuleDocument {
                     id: id.clone(),
                     title: String::new(),
                     scope: scope.clone(),
@@ -226,7 +226,7 @@ impl Intake<'_> {
                     token_count: 0,
                 });
             }
-            seed.files.push(SourceFile {
+            inputs.files.push(SourceFile {
                 id,
                 path: path.to_owned(),
                 content,
@@ -238,25 +238,25 @@ impl Intake<'_> {
         Ok(())
     }
 
-    fn folder(&mut self, relative: &str, seed: &mut WorkspaceSnapshot) -> Result<()> {
+    fn folder(&mut self, relative: &str, inputs: &mut WorkspaceInputs) -> Result<()> {
         let Some(owner) = self.places.folder(relative) else {
             return Ok(());
         };
-        self.register(owner, relative, seed)
+        self.register(owner, relative, inputs)
     }
 
     fn register(
         &mut self,
         owner: Owner<'_>,
         relative: &str,
-        seed: &mut WorkspaceSnapshot,
+        inputs: &mut WorkspaceInputs,
     ) -> Result<()> {
         let span = start(self.file_id(relative)?);
         match (owner, self.owners.scope(owner)) {
             (Owner::Project(slug), Some(Scope::Project(id)))
-                if !seed.projects.iter().any(|p| p.id == id) =>
+                if !inputs.projects.iter().any(|p| p.id == id) =>
             {
-                seed.projects.push(Project {
+                inputs.projects.push(Project {
                     depends_on: Vec::new(),
                     related_to: Vec::new(),
                     description: Default::default(),
@@ -284,7 +284,7 @@ impl Intake<'_> {
                     span,
                 })
             }
-            (Owner::Loadout(slug), Some(Scope::Loadout(id))) => seed.loadouts.push(Loadout {
+            (Owner::Loadout(slug), Some(Scope::Loadout(id))) => inputs.loadouts.push(Loadout {
                 extends: None,
                 exclude: Vec::new(),
                 inherited: Vec::new(),

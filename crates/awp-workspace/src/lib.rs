@@ -38,7 +38,9 @@ pub use federated::{
 };
 pub use groups::*;
 pub use impact::*;
-pub use load::{LoadOptions, digest, is_compiled, load_workspace, reanalyze};
+pub use load::{
+    LoadOptions, digest, is_compiled, load_workspace, load_workspace_with_overlays, reanalyze,
+};
 pub use lock::is_editable;
 pub use measure::{MeasureReport, ProfileMeasure, SkillMeasure, measure};
 pub use navigate::{find_references, goto_definition, hover, resolve_symbol, symbol_at};

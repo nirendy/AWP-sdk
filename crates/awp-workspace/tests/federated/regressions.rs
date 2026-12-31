@@ -398,3 +398,42 @@ fn policy_short_names_prefer_the_owner_source_and_list_remaining_candidates() {
         "{report:?}"
     );
 }
+
+#[test]
+fn editing_a_source_keeps_empty_owners_locked_files_and_manifest_patches() {
+    let (_library_root, library) = library();
+    let (market_root, market) = market();
+    fs::create_dir(market_root.path().join("catalog/loadouts/empty")).unwrap();
+    let patch: SoftwarePatch = serde_json::from_str(
+        r#"{"id":"desk#software_patch:fix","name":"Fix","target_software":"Printer","why":"Lost pages"}"#,
+    ).unwrap();
+    let snapshot = load_configured(
+        &[library, market],
+        &[],
+        &[],
+        &[],
+        &[],
+        std::slice::from_ref(&patch),
+    )
+    .unwrap();
+    let file = FileId::new("library/projects/alpha/glossary.yaml");
+    let locked = FileId::new("library/standing/tone.md");
+    let edited = apply_in_memory_edit(&snapshot, &file, "terms: []".into());
+    assert_eq!(edited.software_patches, [patch]);
+    let empty_project = ProjectId::new("library#project:empty");
+    let empty_loadout = LoadoutId::new("market#loadout:empty");
+    assert!(edited.project(&empty_project).is_some());
+    assert!(edited.loadout(&empty_loadout).is_some());
+    let source = edited.file(&file).unwrap();
+    assert_eq!(
+        source.scope,
+        Scope::Project(ProjectId::new("library#project:alpha"))
+    );
+    assert_eq!(source.content, "terms: []");
+    assert_eq!(edited.file(&locked), snapshot.file(&locked));
+    assert!(!is_editable(edited.file(&locked).unwrap()));
+    assert_eq!(
+        apply_in_memory_edit(&edited, &locked, String::new()),
+        edited
+    );
+}

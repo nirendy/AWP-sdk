@@ -1,5 +1,5 @@
 use crate::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyIssue {
@@ -9,18 +9,14 @@ pub struct PolicyIssue {
 }
 
 pub fn compose_policies(policies: &mut [PolicyProjection]) -> Vec<PolicyIssue> {
-    let parents: BTreeMap<_, _> = policies
-        .iter()
-        .map(|policy| (policy.id.clone(), policy.extends.clone()))
-        .collect();
-    let places: BTreeMap<_, _> = policies
-        .iter()
-        .enumerate()
-        .map(|(place, policy)| (policy.id.clone(), place))
-        .collect();
-    let plan = plan_inheritance(&parents);
-    let mut issues: Vec<_> = plan
-        .cycles
+    let mut issues = Vec::new();
+    let cycles = composition::compose(
+        policies,
+        |policy| &policy.id,
+        |policy| &policy.extends,
+        |policy, bases| settle(policy, bases, &mut issues),
+    );
+    cycles
         .into_iter()
         .map(|cycle| PolicyIssue {
             policy_id: cycle[0].clone(),
@@ -29,23 +25,13 @@ pub fn compose_policies(policies: &mut [PolicyProjection]) -> Vec<PolicyIssue> {
                 symbols: cycle.iter().map(ToString::to_string).collect(),
             },
         })
-        .collect();
-    for id in &plan.order {
-        let policy = &policies[places[id]];
-        let bases: Vec<_> = policy
-            .extends
-            .iter()
-            .filter_map(|id| places.get(id))
-            .map(|&place| policies[place].clone())
-            .collect();
-        settle(&mut policies[places[id]], &bases, &mut issues);
-    }
-    issues
+        .chain(issues)
+        .collect()
 }
 
 fn settle(
     policy: &mut PolicyProjection,
-    bases: &[PolicyProjection],
+    bases: &[&PolicyProjection],
     issues: &mut Vec<PolicyIssue>,
 ) {
     let mut report = |subject: &str, code| {
@@ -61,7 +47,7 @@ fn settle(
     own.retain(|rule| rule.origin.is_none());
     let mut rules: Vec<PolicyRule> = Vec::new();
     let mut inherited: Vec<InheritedItem> = Vec::new();
-    for base in bases {
+    for &base in bases {
         let from = AnyEntityId::from(base.id.clone());
         for rule in &base.rules {
             let is_excluded = policy.exclude_rules.contains(&rule.id);

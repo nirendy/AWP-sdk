@@ -1,6 +1,6 @@
 use crate::{
     confined::{ensure_writable, write_atomic},
-    load::{is_awp, posix, reanalyze, rebuild},
+    load::{WorkspaceInputs, build, is_awp, posix},
     lock::{is_editable, is_locked_place},
     safe_path::SafeRelPath,
 };
@@ -16,57 +16,76 @@ pub fn apply_in_memory_edit(
     file: &FileId,
     content: String,
 ) -> WorkspaceSnapshot {
-    let mut files = snapshot.files.clone();
-    if let Some(source) = files.iter_mut().find(|source| &source.id == file) {
-        if !is_editable(source) {
-            return snapshot.clone();
-        }
-        source.content = content;
-        source.version += 1;
-    } else if let Some(source) = new_file(snapshot, file, content) {
-        files.push(source);
+    let mut inputs = WorkspaceInputs::from(snapshot);
+    if inputs.replace(file, content, Change::Edit) {
+        build(inputs)
     } else {
-        return snapshot.clone();
+        snapshot.clone()
     }
-    rebuild(snapshot, files)
 }
 
-pub(crate) fn new_file(
-    snapshot: &WorkspaceSnapshot,
-    file: &FileId,
-    content: String,
-) -> Option<SourceFile> {
-    let sources = &snapshot.remote_sources;
-    let owner = sources
-        .iter()
-        .find(|source| source.kind == RemoteKind::Local);
-    if owner.is_none() && !sources.is_empty() {
-        return None;
+pub(crate) enum Change {
+    Edit,
+    Overlay(u64),
+    Preview,
+}
+
+impl WorkspaceInputs {
+    pub(crate) fn replace(&mut self, file: &FileId, content: String, change: Change) -> bool {
+        if let Some(source) = self.files.iter_mut().find(|source| &source.id == file) {
+            if !matches!(change, Change::Preview) && !is_editable(source) {
+                return false;
+            }
+            source.content = content;
+            match change {
+                Change::Edit => source.version += 1,
+                Change::Overlay(version) => source.version = version,
+                Change::Preview => {}
+            }
+        } else if let Some(mut source) = self.new_file(file, content) {
+            if let Change::Overlay(version) = change {
+                source.version = version;
+            }
+            self.files.push(source);
+        } else {
+            return false;
+        }
+        true
     }
-    let prefix = owner
-        .filter(|_| sources.len() > 1)
-        .map_or_else(String::new, |owner| format!("{}/", owner.id));
-    let relative = file
-        .as_str()
-        .strip_prefix(&prefix)
-        .and_then(|path| SafeRelPath::parse(path).ok())?;
-    if !is_awp(Path::new(relative.as_str())) {
-        return None;
-    }
-    let path = relative.under(Path::new(snapshot.root_path.as_deref()?));
-    let mut source = SourceFile::local(file.clone(), path.to_str()?, content, 1);
-    if let Some(owner) = owner {
-        let is_taken = path.symlink_metadata().is_ok();
-        if is_taken || is_locked_place(snapshot, &owner.id, &relative) {
+
+    fn new_file(&self, file: &FileId, content: String) -> Option<SourceFile> {
+        let sources = &self.remote_sources;
+        let owner = sources
+            .iter()
+            .find(|source| source.kind == RemoteKind::Local);
+        if owner.is_none() && !sources.is_empty() {
             return None;
         }
-        source.origin = SourceOrigin::LocalManaged {
-            source_id: owner.id.clone(),
-            relative_path: relative.as_str().to_owned(),
-            read_only: false,
-        };
+        let prefix = owner
+            .filter(|_| sources.len() > 1)
+            .map_or_else(String::new, |owner| format!("{}/", owner.id));
+        let relative = file
+            .as_str()
+            .strip_prefix(&prefix)
+            .and_then(|path| SafeRelPath::parse(path).ok())?;
+        if !is_awp(Path::new(relative.as_str())) {
+            return None;
+        }
+        let path = relative.under(Path::new(self.root_path.as_deref()?));
+        let mut source = SourceFile::local(file.clone(), path.to_str()?, content, 1);
+        if let Some(owner) = owner {
+            let is_taken = path.symlink_metadata().is_ok();
+            if is_taken || is_locked_place(&self.files, &owner.id, &relative) {
+                return None;
+            }
+            source.origin = SourceOrigin::LocalManaged {
+                source_id: owner.id.clone(),
+                relative_path: relative.as_str().to_owned(),
+                read_only: false,
+            };
+        }
+        Some(source)
     }
-    Some(source)
 }
 
 pub fn apply_edits(
@@ -80,7 +99,7 @@ pub fn apply_edits(
         }
         by_file.entry(&edit.file).or_default().push(edit);
     }
-    let mut next = snapshot.clone();
+    let mut next = WorkspaceInputs::from(snapshot);
     for (file, mut edits) in by_file {
         let source = next
             .files
@@ -105,7 +124,7 @@ pub fn apply_edits(
         }
         source.version += 1;
     }
-    Ok(reanalyze(&next))
+    Ok(build(next))
 }
 
 pub fn apply_quick_fix(

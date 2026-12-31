@@ -23,33 +23,48 @@ pub struct InheritancePlan<K> {
 }
 
 pub fn plan_inheritance<K: Ord + Clone>(parents: &BTreeMap<K, Vec<K>>) -> InheritancePlan<K> {
+    walk_dependencies(parents.keys().cloned(), |id| {
+        parents.get(id).map(|links| links.iter().cloned())
+    })
+}
+
+pub fn walk_dependencies<K: Ord + Clone, I: IntoIterator<Item = K>>(
+    roots: impl IntoIterator<Item = K>,
+    dependencies: impl Fn(&K) -> Option<I>,
+) -> InheritancePlan<K> {
     let mut order = Vec::new();
     let mut cycles = Vec::new();
     let mut cyclic = BTreeSet::new();
     let mut settled = BTreeSet::new();
-    for root in parents.keys() {
-        let mut trail = Vec::new();
-        if !settled.contains(root) {
-            trail.push((root, 0));
+    let mut active = BTreeMap::new();
+    let mut trail = Vec::new();
+    for root in roots {
+        if settled.contains(&root) {
+            continue;
         }
-        while let Some((node, next)) = trail.last_mut() {
-            let node = *node;
-            let Some(parent) = parents[node].get(*next) else {
-                settled.insert(node);
-                order.push(node.clone());
-                trail.pop();
+        let Some(links) = dependencies(&root) else {
+            continue;
+        };
+        active.insert(root.clone(), 0);
+        trail.push((root, links.into_iter()));
+        while let Some((_, links)) = trail.last_mut() {
+            let Some(next) = links.next() else {
+                let (node, _) = trail.pop().unwrap();
+                active.remove(&node);
+                settled.insert(node.clone());
+                order.push(node);
                 continue;
             };
-            *next += 1;
-            if let Some(start) = trail.iter().position(|(open, _)| *open == parent) {
-                let mut path: Vec<K> = trail[start..].iter().map(|(k, _)| (*k).clone()).collect();
+            if let Some(&start) = active.get(&next) {
+                let mut path: Vec<_> = trail[start..].iter().map(|(id, _)| id.clone()).collect();
                 cyclic.extend(path.iter().cloned());
-                path.push(parent.clone());
+                path.push(next);
                 cycles.push(path);
-            } else if !settled.contains(parent)
-                && let Some((parent, _)) = parents.get_key_value(parent)
+            } else if !settled.contains(&next)
+                && let Some(links) = dependencies(&next)
             {
-                trail.push((parent, 0));
+                active.insert(next.clone(), trail.len());
+                trail.push((next, links.into_iter()));
             }
         }
     }
@@ -57,33 +72,27 @@ pub fn plan_inheritance<K: Ord + Clone>(parents: &BTreeMap<K, Vec<K>>) -> Inheri
     InheritancePlan { order, cycles }
 }
 
-fn compose<T: Clone, K: Ord + Clone>(
+pub(crate) fn compose<T, K: Ord + Clone>(
     items: &mut [T],
     id: impl Fn(&T) -> &K,
-    parent: impl Fn(&T) -> Option<&K>,
-    settle: impl Fn(&mut T, Option<&T>),
+    parents: impl Fn(&T) -> &[K],
+    mut settle: impl FnMut(&mut T, &[&T]),
 ) -> Vec<Vec<K>> {
-    let parents = items
-        .iter()
-        .map(|item| {
-            (
-                id(item).clone(),
-                parent(item).cloned().into_iter().collect(),
-            )
-        })
+    let mut by_id: BTreeMap<_, _> = items
+        .iter_mut()
+        .map(|item| (id(item).clone(), item))
         .collect();
-    let places: BTreeMap<K, usize> = items
-        .iter()
-        .enumerate()
-        .map(|(place, item)| (id(item).clone(), place))
-        .collect();
-    let plan = plan_inheritance(&parents);
-    for key in &plan.order {
-        let place = places[key];
-        let base = parent(&items[place])
-            .and_then(|key| places.get(key))
-            .map(|&base| items[base].clone());
-        settle(&mut items[place], base.as_ref());
+    let plan = walk_dependencies(by_id.keys().cloned(), |key| {
+        by_id.get(key).map(|item| parents(item).iter().cloned())
+    });
+    for key in plan.order {
+        let item = by_id.remove(&key).unwrap();
+        let bases: Vec<_> = parents(item)
+            .iter()
+            .filter_map(|key| by_id.get(key).map(|base| &**base))
+            .collect();
+        settle(item, &bases);
+        by_id.insert(key, item);
     }
     plan.cycles
 }
@@ -170,8 +179,8 @@ pub fn compose_loadouts(loadouts: &mut [Loadout]) -> Vec<Vec<LoadoutId>> {
     compose(
         loadouts,
         |item| &item.id,
-        |item| item.extends.as_ref(),
-        settle_loadout,
+        |item| item.extends.as_slice(),
+        |item, bases| settle_loadout(item, bases.first().copied()),
     )
 }
 
@@ -214,8 +223,8 @@ pub fn compose_profiles(profiles: &mut [Profile]) -> Vec<Vec<ProfileId>> {
     compose(
         profiles,
         |item| &item.id,
-        |item| item.extends.as_ref(),
-        settle_profile,
+        |item| item.extends.as_slice(),
+        |item, bases| settle_profile(item, bases.first().copied()),
     )
 }
 
@@ -269,8 +278,8 @@ pub fn compose_skills(skills: &mut [Skill]) -> Vec<Vec<SkillId>> {
     compose(
         skills,
         |item| &item.id,
-        |item| item.extends.as_ref(),
-        settle_skill,
+        |item| item.extends.as_slice(),
+        |item, bases| settle_skill(item, bases.first().copied()),
     )
 }
 
@@ -376,9 +385,9 @@ pub fn resolve_harnesses(records: &[HarnessRecord]) -> Result<Vec<HarnessRecord>
     let cycles = compose(
         &mut resolved,
         |item| &item.id,
-        |item| item.extends.as_ref(),
-        |record, base| {
-            if let Some(base) = base {
+        |item| item.extends.as_slice(),
+        |record, bases| {
+            if let Some(base) = bases.first() {
                 record.inherit(base);
             }
         },

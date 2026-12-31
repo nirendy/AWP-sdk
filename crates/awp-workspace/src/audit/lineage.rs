@@ -271,54 +271,36 @@ impl Audit<'_> {
                 graph.insert(v.id.clone().into(), (&v.span, links));
             }
         }
-        let mut visited = BTreeSet::new();
-        let mut active = BTreeMap::new();
-        for root in graph.keys() {
-            let mut pending = vec![(root, false)];
-            let mut path = Vec::new();
-            while let Some((id, leaving)) = pending.pop() {
-                if leaving {
-                    path.pop();
-                    active.remove(id);
-                    continue;
-                }
-                let Some((span, links)) = graph.get(id) else {
-                    continue;
-                };
-                if let Some(&start) = active.get(id) {
-                    let mut cycle: Vec<AnyEntityId> = path[start..].to_vec();
-                    cycle.push(id.clone());
-                    let grounded = cycle.iter().all(|member| self.approved.contains(member));
-                    let (severity, why, action) = if grounded {
-                        (
-                            Info,
-                            "Independent support grounds this cycle.",
-                            "Keep the independent support current.",
-                        )
-                    } else {
-                        (
-                            Error,
-                            "The cycle lacks approved independent support.",
-                            "Break the cycle or provide independent evidence.",
-                        )
-                    };
-                    self.trace(
-                        Subject::at(id.clone(), span).finding(
-                            Lineage,
-                            severity,
-                            "Circular tenet derivation",
-                            why,
-                            action,
-                        ),
-                        cycle,
-                    );
-                } else if visited.insert(id) {
-                    active.insert(id, path.len());
-                    path.push(id.clone());
-                    pending.push((id, true));
-                    pending.extend(links.iter().map(|parent| (parent, false)));
-                }
-            }
+        let plan = walk_dependencies(graph.keys().cloned(), |id| {
+            graph.get(id).map(|(_, links)| links.iter().rev().cloned())
+        });
+        for cycle in plan.cycles {
+            let id = &cycle[0];
+            let span = graph[id].0;
+            let grounded = cycle.iter().all(|member| self.approved.contains(member));
+            let (severity, why, action) = if grounded {
+                (
+                    Info,
+                    "Independent support grounds this cycle.",
+                    "Keep the independent support current.",
+                )
+            } else {
+                (
+                    Error,
+                    "The cycle lacks approved independent support.",
+                    "Break the cycle or provide independent evidence.",
+                )
+            };
+            self.trace(
+                Subject::at(id.clone(), span).finding(
+                    Lineage,
+                    severity,
+                    "Circular tenet derivation",
+                    why,
+                    action,
+                ),
+                cycle,
+            );
         }
     }
 }

@@ -2,8 +2,8 @@
   "id": "awp-guidance",
   "title": "Studio · Lessons, controls and glossary",
   "extractor": {
-    "command": ["uv", "run", "--no-project", "--offline", "--with-requirements", "tools/analysis/requirements.txt", "python", "-B", "-m", "tools.projections.guidance"],
-    "sources": ["tools/projections/guidance.py", "tools/analysis/guidance.py", "tools/analysis/display_text.py", "tools/analysis/rust.py", "tools/analysis/requirements.txt"],
+    "command": ["uv", "run", "--no-project", "--offline", "--with-requirements", "tools/source_readers/requirements.txt", "python", "-B", "-m", "tools.projections.guidance"],
+    "sources": ["tools/projections/guidance.py", "tools/source_readers/guidance.py", "tools/source_readers/display_text.py", "tools/source_readers/rust_syntax.py", "tools/source_readers/requirements.txt"],
     "access": "files"
   },
   "renderer": "architecture",

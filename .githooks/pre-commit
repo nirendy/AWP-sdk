@@ -3,5 +3,10 @@ set -eu
 git diff --cached --check
 snapshot=$(mktemp -d)
 trap 'rm -rf "$snapshot"' EXIT
+git checkout-index --prefix="$snapshot/" -- .githooks/pre-commit
+if ! cmp -s "$0" "$snapshot/.githooks/pre-commit"; then
+    sh "$snapshot/.githooks/pre-commit"
+    exit
+fi
 git ls-files -z -- tools | git checkout-index -z --stdin --prefix="$snapshot/"
-PYTHONPATH="$snapshot" uv run --no-project --with-requirements "$snapshot/tools/policy/requirements.txt" python -P -B -m tools.policy.check --staged
+PYTHONPATH="$snapshot" uv run --no-project --with-requirements "$snapshot/tools/repository_rules/requirements.txt" python -P -B -m tools.repository_rules --staged

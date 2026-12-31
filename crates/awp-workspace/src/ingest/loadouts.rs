@@ -215,35 +215,18 @@ impl<'a> Composer<'a> {
             .enumerate()
             .map(|(index, loadout)| (&loadout.id, index))
             .collect();
-        let mut settled = BTreeSet::new();
-        let mut diagnostics = Vec::new();
-        for root in 0..loadouts.len() {
-            let mut trail = Vec::new();
-            if !settled.contains(&root) {
-                trail.push((root, 0));
-            }
-            while let Some((node, next)) = trail.last_mut() {
-                let node = *node;
-                let nested = loadouts[node].nested_loadouts.get(*next);
-                *next += 1;
-                let Some(id) = nested else {
-                    settled.insert(node);
-                    trail.pop();
-                    continue;
-                };
-                let Some(&child) = places.get(id) else {
-                    continue;
-                };
-                if let Some(start) = trail.iter().position(|(open, _)| *open == child) {
-                    let path = trail[start..].iter().map(|(index, _)| *index);
-                    let path = path.chain([child]).map(|index| &loadouts[index]);
-                    diagnostics.extend(self.cycle(path.collect()));
-                } else if !settled.contains(&child) {
-                    trail.push((child, 0));
-                }
-            }
-        }
-        diagnostics
+        let plan = walk_dependencies(0..loadouts.len(), |&index| {
+            Some(
+                loadouts[index]
+                    .nested_loadouts
+                    .iter()
+                    .filter_map(|id| places.get(id).copied()),
+            )
+        });
+        plan.cycles
+            .into_iter()
+            .filter_map(|path| self.cycle(path.into_iter().map(|index| &loadouts[index]).collect()))
+            .collect()
     }
 
     fn cycle(&self, path: Vec<&Loadout>) -> Option<Diagnostic> {

@@ -424,38 +424,17 @@ fn check_order<'a>(
 type Adjacency<'a, K> = BTreeMap<&'a K, (&'a str, &'a Span, &'a [K])>;
 
 fn cycles<K: Ord>(graph: Adjacency<'_, K>) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
-    let mut complete = BTreeSet::new();
-    let mut active = BTreeMap::new();
-    let mut path = Vec::new();
-    for &root in graph.keys() {
-        let mut pending = vec![(root, false)];
-        while let Some((node, exiting)) = pending.pop() {
-            if exiting {
-                active.remove(node);
-                path.pop();
-                complete.insert(node);
-                continue;
-            }
-            if complete.contains(node) {
-                continue;
-            }
-            let Some(&(symbol, span, next)) = graph.get(node) else {
-                continue;
-            };
-            if let Some(&start) = active.get(node) {
-                let mut symbols: Vec<String> = path[start..].to_vec();
-                symbols.push(symbol.to_string());
-                diagnostics.push(error(span, DiagnosticCode::CycleDetected { symbols }));
-                continue;
-            }
-            active.insert(node, path.len());
-            path.push(symbol.to_string());
-            pending.push((node, true));
-            pending.extend(next.iter().rev().map(|id| (id, false)));
-        }
-    }
-    diagnostics
+    walk_dependencies(graph.keys().copied(), |id| {
+        graph.get(*id).map(|entry| entry.2)
+    })
+    .cycles
+    .into_iter()
+    .map(|cycle| {
+        let span = graph[cycle[0]].1;
+        let symbols = cycle.iter().map(|id| graph[*id].0.to_owned()).collect();
+        error(span, DiagnosticCode::CycleDetected { symbols })
+    })
+    .collect()
 }
 
 pub(crate) fn outputs(snapshot: &mut WorkspaceSnapshot) {

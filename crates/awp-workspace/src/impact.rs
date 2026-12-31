@@ -1,4 +1,8 @@
-use crate::{load::rebuild, resolve_delivery};
+use crate::{
+    edit::Change,
+    load::{WorkspaceInputs, build},
+    resolve_delivery,
+};
 use awp_core::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,15 +21,11 @@ pub fn preview_publish_impact(
     snapshot: &WorkspaceSnapshot,
     drafts: &BTreeMap<FileId, String>,
 ) -> Vec<ReceiverTokenImpact> {
-    let mut files = snapshot.files.clone();
+    let mut inputs = WorkspaceInputs::from(snapshot);
     for (id, content) in drafts {
-        if let Some(file) = files.iter_mut().find(|f| &f.id == id) {
-            file.content.clone_from(content);
-        } else if let Some(file) = crate::edit::new_file(snapshot, id, content.clone()) {
-            files.push(file);
-        }
+        inputs.replace(id, content.clone(), Change::Preview);
     }
-    let next = rebuild(snapshot, files);
+    let next = build(inputs);
     compare_delivery(snapshot, &next)
 }
 

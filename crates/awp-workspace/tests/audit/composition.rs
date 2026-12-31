@@ -67,3 +67,29 @@ fn a_policy_pack_that_loses_its_base_does_not_audit_clean() {
         assert!(has(&result, AuditCategory::Policy, expected), "{result:#?}");
     }
 }
+
+#[test]
+fn a_shared_cycle_uses_the_last_declared_branch_and_the_repeated_tenet_span() {
+    let snapshot = load(&[(
+        "cycle.awp",
+        r#"module cycle
+premise Fact "Observed." { status accepted }
+principle A from any B, C, Fact { status accepted rule "Start." }
+principle B from D { status accepted rule "Left." }
+principle C from D { status accepted rule "Right." }
+principle D from A { status accepted rule "Return." }
+"#,
+    )]);
+    let report = audit(&snapshot);
+    let mut lineage = report
+        .findings
+        .iter()
+        .filter(|f| f.category == AuditCategory::Lineage);
+    let cycle = lineage.next().unwrap();
+    assert!(lineage.next().is_none());
+    assert_eq!(cycle.severity, AuditSeverity::Info);
+    assert_eq!(cycle.span.as_ref().unwrap().start_line, 3);
+    let expected = ["a", "c", "d", "a"]
+        .map(|name| AnyEntityId::from(PrincipleId::new(format!("cycle#principle:{name}"))));
+    assert_eq!(cycle.lineage.as_ref().unwrap().path, expected);
+}

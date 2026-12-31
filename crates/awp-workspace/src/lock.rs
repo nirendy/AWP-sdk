@@ -9,12 +9,11 @@ pub fn is_editable(source: &SourceFile) -> bool {
 }
 
 pub(crate) fn is_locked_place(
-    snapshot: &WorkspaceSnapshot,
+    files: &[SourceFile],
     owner: &SourceId,
     relative: &SafeRelPath,
 ) -> bool {
-    let known: Vec<_> = snapshot
-        .files
+    let known: Vec<_> = files
         .iter()
         .filter_map(|file| match &file.origin {
             SourceOrigin::LocalManaged {

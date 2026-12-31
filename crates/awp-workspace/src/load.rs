@@ -18,7 +18,31 @@ pub struct LoadOptions {
     pub vault: Option<PathBuf>,
 }
 
+#[derive(Default)]
+pub(crate) struct WorkspaceInputs {
+    pub root_path: Option<String>,
+    pub files: Vec<SourceFile>,
+    pub documents: Vec<RuleDocument>,
+    pub projects: Vec<Project>,
+    pub loadouts: Vec<Loadout>,
+    pub remote_sources: Vec<RemoteSourceStatus>,
+    pub output_targets: Vec<OutputTarget>,
+    pub harnesses: Vec<HarnessRecord>,
+    pub surfaces: Vec<InstructionSurface>,
+    pub overlap_rulings: Vec<OverlapRuling>,
+    pub software_patches: Vec<SoftwarePatch>,
+    pub delivery_observations: Vec<DeliveryObservation>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
 pub fn load_workspace(options: &LoadOptions) -> Result<WorkspaceSnapshot> {
+    load_workspace_with_overlays(options, [])
+}
+
+pub fn load_workspace_with_overlays<'a>(
+    options: &LoadOptions,
+    open: impl IntoIterator<Item = &'a SourceFile>,
+) -> Result<WorkspaceSnapshot> {
     let root = directory(&options.root)?;
     let mut files = read_files(&root, "", |path| {
         is_awp(path) || vault::is_patch_file(path) || path.to_str().is_some_and(ingest::is_policy)
@@ -26,56 +50,84 @@ pub fn load_workspace(options: &LoadOptions) -> Result<WorkspaceSnapshot> {
     if let Some(vault) = &options.vault {
         files.extend(read_files(&directory(vault)?, "vault/", vault::is_record)?);
     }
-    Ok(build(WorkspaceSnapshot {
+    let mut inputs = WorkspaceInputs {
         root_path: Some(utf8(&root)?.to_owned()),
         files,
-        ..WorkspaceSnapshot::default()
-    }))
+        ..Default::default()
+    };
+    for source in open {
+        inputs.replace(
+            &source.id,
+            source.content.clone(),
+            crate::edit::Change::Overlay(source.version),
+        );
+    }
+    Ok(build(inputs))
 }
 
 pub fn reanalyze(snapshot: &WorkspaceSnapshot) -> WorkspaceSnapshot {
-    rebuild(snapshot, snapshot.files.clone())
+    build(snapshot.into())
 }
 
-pub(crate) fn rebuild(snapshot: &WorkspaceSnapshot, files: Vec<SourceFile>) -> WorkspaceSnapshot {
-    build(WorkspaceSnapshot {
-        root_path: snapshot.root_path.clone(),
-        files,
-        documents: snapshot.documents.clone(),
-        projects: snapshot
-            .projects
-            .iter()
-            .filter(|p| is_imported(&p.span.file))
-            .cloned()
-            .collect(),
-        output_targets: snapshot.output_targets.clone(),
-        loadouts: snapshot
-            .loadouts
-            .iter()
-            .filter(|loadout| is_imported(&loadout.span.file))
-            .cloned()
-            .collect(),
-        remote_sources: snapshot.remote_sources.clone(),
-        harnesses: snapshot.harnesses.clone(),
-        surfaces: snapshot.surfaces.clone(),
-        overlap_rulings: snapshot.overlap_rulings.clone(),
-        software_patches: snapshot
-            .software_patches
-            .iter()
-            .filter(|p| p.span.is_none())
-            .cloned()
-            .collect(),
-        delivery_observations: snapshot.delivery_observations.clone(),
-        ..WorkspaceSnapshot::default()
-    })
+impl From<&WorkspaceSnapshot> for WorkspaceInputs {
+    fn from(snapshot: &WorkspaceSnapshot) -> Self {
+        Self {
+            root_path: snapshot.root_path.clone(),
+            files: snapshot.files.clone(),
+            documents: snapshot.documents.clone(),
+            projects: snapshot
+                .projects
+                .iter()
+                .filter(|p| is_imported(&p.span.file))
+                .cloned()
+                .collect(),
+            output_targets: snapshot.output_targets.clone(),
+            loadouts: snapshot
+                .loadouts
+                .iter()
+                .filter(|loadout| is_imported(&loadout.span.file))
+                .cloned()
+                .collect(),
+            remote_sources: snapshot.remote_sources.clone(),
+            harnesses: snapshot.harnesses.clone(),
+            surfaces: snapshot.surfaces.clone(),
+            overlap_rulings: snapshot.overlap_rulings.clone(),
+            software_patches: snapshot
+                .software_patches
+                .iter()
+                .filter(|p| p.span.is_none())
+                .cloned()
+                .collect(),
+            delivery_observations: snapshot.delivery_observations.clone(),
+            diagnostics: Vec::new(),
+        }
+    }
 }
 
-pub(crate) fn build(mut seed: WorkspaceSnapshot) -> WorkspaceSnapshot {
+pub(crate) fn build(inputs: WorkspaceInputs) -> WorkspaceSnapshot {
+    let mut seed = WorkspaceSnapshot {
+        root_path: inputs.root_path,
+        files: inputs.files,
+        documents: inputs.documents,
+        projects: inputs.projects,
+        loadouts: inputs.loadouts,
+        remote_sources: inputs.remote_sources,
+        output_targets: inputs.output_targets,
+        harnesses: inputs.harnesses,
+        surfaces: inputs.surfaces,
+        overlap_rulings: inputs.overlap_rulings,
+        software_patches: inputs.software_patches,
+        delivery_observations: inputs.delivery_observations,
+        diagnostics: inputs.diagnostics,
+        ..Default::default()
+    };
     let attachments = DiskAttachments {
         root: seed.root_path.clone(),
     };
     let citations = vault::import(&mut seed);
     ingest::import(&mut seed, &citations);
+    #[cfg(test)]
+    ANALYSES.set(ANALYSES.get() + 1);
     let mut snapshot = awp_lang::analyze(seed, &attachments);
     ingest::settle(&mut snapshot);
     snapshot
@@ -204,4 +256,29 @@ fn locate(root: &Path, base: &Path, path: &SafeRelPath) -> Option<PathBuf> {
         current = fs::canonicalize(current.join(part)).ok()?;
     }
     (current.starts_with(root) && current.is_file()).then_some(current)
+}
+
+#[cfg(test)]
+thread_local! {
+    static ANALYSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn reloading_two_open_documents_runs_one_analysis() {
+    let root = tempfile::tempdir().unwrap();
+    let options = LoadOptions {
+        root: root.path().into(),
+        vault: None,
+    };
+    let open = ["left", "right"].map(|name| {
+        let path = format!("{name}.awp");
+        fs::write(root.path().join(&path), "module old").unwrap();
+        SourceFile::local(FileId::new(&path), &path, format!("module {name}"), 2)
+    });
+    ANALYSES.set(0);
+    let snapshot = load_workspace_with_overlays(&options, &open).unwrap();
+    assert_eq!(ANALYSES.get(), 1);
+    for file in open {
+        assert_eq!(snapshot.file(&file.id).unwrap().content, file.content);
+    }
 }

@@ -202,3 +202,20 @@ fn rule(module: &ModuleId, symbol: &str) -> Skill {
         span: source_span(),
     }
 }
+
+#[test]
+fn inheritance_settles_a_diamond_once_and_skips_only_cycle_members() {
+    let plan = plan_inheritance(&std::collections::BTreeMap::from([
+        ("child", vec!["right", "left", "absent", "loop"]),
+        ("left", vec!["shared"]),
+        ("right", vec!["shared"]),
+        ("shared", vec![]),
+        ("loop", vec!["tail", "loop"]),
+        ("tail", vec!["loop"]),
+    ]));
+    assert_eq!(plan.order, ["shared", "right", "left", "child"]);
+    assert_eq!(
+        plan.cycles,
+        [vec!["loop", "tail", "loop"], vec!["loop", "loop"]]
+    );
+}

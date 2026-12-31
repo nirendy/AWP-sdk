@@ -61,7 +61,7 @@ fn rows<'a>(session: &'a Session, studio: &Studio) -> Vec<Row<'a>> {
                 depth: 0,
                 is_open: None,
             },
-            line: Line::Hidden(studio.shown.preferences.guide_locale.hidden(found.hidden)),
+            line: Line::Hidden(awp_ui::labels::hidden(found.hidden)),
         });
     }
     rows

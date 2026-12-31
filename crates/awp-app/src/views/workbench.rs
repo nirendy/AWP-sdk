@@ -299,11 +299,7 @@ fn body(
             subject,
         });
     }
-    let scope = (
-        studio.section,
-        &studio.filter,
-        studio.shown.preferences.guide_locale,
-    );
+    let scope = (studio.section, &studio.filter);
     let edits = keys.contains(&NavKey::Open);
     match tab {
         CenterTab::Group | CenterTab::Effective | CenterTab::Visual => {

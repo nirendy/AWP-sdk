@@ -225,10 +225,6 @@ impl StudioApp {
                 tutorial.lookup = !tutorial.lookup;
                 tutorial.forget();
             }
-            TutorialAction::Language(locale) => {
-                self.settings.preferences.guide_locale = locale;
-                self.save_settings();
-            }
             TutorialAction::Go(step) => self.go(step),
             TutorialAction::Show => {
                 tutorial.lookup = false;

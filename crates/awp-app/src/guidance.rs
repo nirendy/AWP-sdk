@@ -1,7 +1,7 @@
 use crate::commands::{Bindings, Command};
 use crate::keyboard::VIM;
 use crate::place::{Place, Section};
-use awp_ui::{Anchor, Concept, HelpEntry, Keys, Locale, TutorialStep, cap_text};
+use awp_ui::{Anchor, Concept, HelpEntry, Keys, TutorialStep, cap_text, tr_tutorial};
 use egui::{Context, os::OperatingSystem};
 
 pub struct Route {
@@ -41,11 +41,11 @@ tour! {
     Workspace [WorkspaceButton, StatusBar] [Workspace, Module] [Findings, Changes, Settings, Tour, Compile];
 }
 
-pub fn keys(step: TutorialStep, bindings: &Bindings, locale: Locale) -> Vec<Keys> {
+pub fn keys(step: TutorialStep, bindings: &Bindings) -> Vec<Keys> {
     route(step)
         .commands
         .iter()
-        .map(|&cmd| bindings.keys(cmd, locale))
+        .map(|&cmd| bindings.keys(cmd))
         .filter(|group| !group.caps.is_empty())
         .collect()
 }
@@ -83,16 +83,16 @@ fn caps(ctx: &Context, group: &Keys) -> String {
         .join(" / ")
 }
 
-pub fn entries(ctx: &Context, bindings: &Bindings, locale: Locale) -> Vec<HelpEntry> {
+pub fn entries(ctx: &Context, bindings: &Bindings) -> Vec<HelpEntry> {
     let commands = Command::ALL.iter().map(|&cmd| {
-        let keys = bindings.keys(cmd, locale);
+        let keys = bindings.keys(cmd);
         let step = cmd.lesson().or_else(|| {
             TOUR.iter()
                 .copied()
                 .find(|&s| route(s).commands.contains(&cmd))
         });
         HelpEntry {
-            group: locale.commands(),
+            group: tr_tutorial!(commands),
             label: keys.label,
             detail: caps(ctx, &keys),
             step,
@@ -103,7 +103,7 @@ pub fn entries(ctx: &Context, bindings: &Bindings, locale: Locale) -> Vec<HelpEn
         .chain([Place::Tools])
         .flat_map(Place::sections);
     let sections = sections.map(|&section| HelpEntry {
-        group: locale.sections(),
+        group: tr_tutorial!(sections),
         label: section.title(),
         detail: section.place().title().into(),
         step: section_guide(section),
@@ -115,58 +115,52 @@ pub fn reference(args: &[String]) -> anyhow::Result<()> {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     if matches!(args, [flag] if matches!(flag.as_str(), "--help" | "-h")) {
-        writeln!(out, "{}", Locale::En.usage())?;
+        writeln!(out, "{}", tr_tutorial!(usage))?;
         return Ok(());
     }
-    let [language, preset, platform] = args else {
-        anyhow::bail!("{}", Locale::En.usage())
+    let [preset, platform] = args else {
+        anyhow::bail!("{}", tr_tutorial!(usage))
     };
-    let locale = Locale::from_tag(language);
     let vim = match preset.as_str() {
         VIM => true,
         "default" => false,
-        _ => anyhow::bail!("{}", locale.usage()),
+        _ => anyhow::bail!("{}", tr_tutorial!(usage)),
     };
     let ctx = Context::default();
     ctx.set_os(match platform.as_str() {
         "mac" => OperatingSystem::Mac,
         "linux" => OperatingSystem::Nix,
         "windows" => OperatingSystem::Windows,
-        _ => anyhow::bail!("{}", locale.usage()),
+        _ => anyhow::bail!("{}", tr_tutorial!(usage)),
     });
     let bindings = Bindings::reference(vim);
-    writeln!(
-        out,
-        "# {} · {} · {preset} · {platform}",
-        locale.menu(),
-        locale.code()
-    )?;
+    writeln!(out, "# {} · {preset} · {platform}", tr_tutorial!(menu))?;
     for &step in TOUR {
-        let lesson = step.lesson(locale);
+        let lesson = step.lesson();
         writeln!(out, "\n## {}\n\n{}\n", lesson.title, lesson.what)?;
         for note in lesson.notes {
             writeln!(out, "- {note}")?;
         }
-        writeln!(out, "\n**{}** {}\n", locale.click(), lesson.click)?;
-        for group in keys(step, &bindings, locale) {
+        writeln!(out, "\n**{}** {}\n", tr_tutorial!(click), lesson.click)?;
+        for group in keys(step, &bindings) {
             writeln!(out, "- {}: `{}`", group.label, caps(&ctx, &group))?;
         }
-        writeln!(out, "\n**{}** {}", locale.try_now(), lesson.attempt)?;
+        writeln!(out, "\n**{}** {}", tr_tutorial!(try_now), lesson.attempt)?;
         if let Some(other) = lesson.without {
             writeln!(out, "\n{other}")?;
         }
         for term in route(step).terms {
-            let (title, definition) = term.text(locale);
+            let (title, definition) = term.text();
             writeln!(out, "\n**{title}**: {definition}")?;
         }
     }
-    writeln!(out, "\n## {}\n", locale.product_terms())?;
+    writeln!(out, "\n## {}\n", tr_tutorial!(product_terms))?;
     for term in Concept::ALL {
-        let (title, definition) = term.text(locale);
+        let (title, definition) = term.text();
         writeln!(out, "- **{title}**: {definition}")?;
     }
     let mut group = "";
-    for item in entries(&ctx, &bindings, locale) {
+    for item in entries(&ctx, &bindings) {
         if group != item.group {
             group = item.group;
             writeln!(out, "\n## {group}\n")?;
@@ -176,7 +170,7 @@ pub fn reference(args: &[String]) -> anyhow::Result<()> {
             write!(out, " · {}", item.detail)?;
         }
         if let Some(step) = item.step {
-            write!(out, " · {}", step.title(locale))?;
+            write!(out, " · {}", step.title())?;
         }
         writeln!(out)?;
     }

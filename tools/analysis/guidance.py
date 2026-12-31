@@ -1,13 +1,12 @@
-import json
 import re
 from pathlib import Path
 
+from tools.analysis.display_text import catalog, violations
 from tools.analysis.rust import PARSER, nodes
 
 APP = 'crates/awp-app/src/'
 UI = 'crates/awp-ui/src/'
 GUIDE = APP + 'guidance.rs'
-COPY = UI + 'guide_copy.rs'
 COMMANDS = APP + 'commands.rs'
 TERMS = UI + 'guide_terms.rs'
 STEPS = UI + 'tutorial_steps.rs'
@@ -55,13 +54,6 @@ def variants(tree, name):
     return {text(v.child_by_field_name('name')): v for v in body.named_children if v.type == 'enum_variant'}
 
 
-def phrases(row, count):
-    words = [json.loads(text(t)) for t in row if t.type == 'string_literal']
-    if len(words) != count or not all(word.strip() for word in words):
-        raise ValueError(f'{text(row[0])}: supply English and Spanish text')
-    return words
-
-
 def binding_details(commands, cursor, keyboard):
     modifiers = {}
     for item in commands.named_children:
@@ -95,9 +87,12 @@ def binding_details(commands, cursor, keyboard):
     return effective
 
 
-def extract(root):
+def extract(root, paths):
     def parse(path):
-        tree = PARSER.parse((Path(root) / path).read_bytes()).root_node
+        source = Path(root) / path
+        if source.is_symlink():
+            raise ValueError(f'{path}: expected a regular file')
+        tree = PARSER.parse(source.read_bytes()).root_node
         if tree.has_error:
             raise ValueError(f'{path}: cannot parse Rust')
         return tree
@@ -113,18 +108,17 @@ def extract(root):
     def link(source, kind, target):
         links[f'{source}:{kind}:{target}'] = {'kind': kind, 'from': source, 'to': target}
 
-    copy = parse(COPY)
-    literal = rows(copy, 'messages')
-    messages = {k: phrases(row, 2) for k, row in literal.items()}
-    for method in nodes(copy):
-        if method.type != 'function_item' or b'format!' not in method.text:
-            continue
-        key = text(method.child_by_field_name('name'))
-        formats = [text(n) for n in nodes(method) if n.type == 'string_literal']
-        args = {tuple(sorted(re.findall(r'\{(\w+)\}', f))) for f in formats}
-        if len(args) != 1 or any(not f.strip('" ') for f in formats):
-            raise ValueError(f'{COPY}: {key}: use matching named parameters in each translation')
-        messages[key] = formats
+    labels = set()
+    messages = catalog(parse)
+    for path, node in violations(parse, paths, messages):
+        at = f'{path}:{node.start_point.row + 1}:{node.start_point.column + 1}'
+        add('display-text', at, path, node, 'put display text in awp-ui/src/en/ and use tr!(key) or its feature macro')
+
+    def message(name):
+        if name not in messages:
+            raise ValueError(f'{name}: define the English message in awp-ui/src/en/')
+        labels.add(name)
+        return messages[name][0]
 
     guide = parse(GUIDE)
     tour = rows(guide, 'tour')
@@ -152,29 +146,30 @@ def extract(root):
     for step in steps.keys() - tour.keys():
         add('lesson', step, STEPS, steps[step], 'restore the lesson to tour!')
 
-    labels = set()
     menu = named(declarations, 'function_item', 'workspace_commands')
     visible = set(re.findall(r'Command::(\w+)', text(menu)))
     if not visible or visible - commands.keys():
         raise ValueError(f'{COMMANDS}: workspace menu entries must be declared commands: {sorted(visible - commands.keys())}')
     for name, row in commands.items():
-        if len(row) < 5:
+        if len(row) < 6:
             raise ValueError(f'{COMMANDS}: incomplete entry for {name}')
         mode = text(row[1])
         if mode not in ('Reference', 'Essential'):
             raise ValueError(f'{COMMANDS}: classify {name}')
         required = text(row[2])[1:-1] if mode == 'Essential' else None
         offset = 3 if required else 2
-        label, keys = row[offset:offset + 2]
-        labels.add(text(label))
+        macro, label, keys = row[offset:offset + 3]
+        name_key = text(macro) + '!' + text(label)
         issue = ''
         if required and required not in taught['command'].get(name, set()):
             issue = f'add {name} to the {required} lesson in tour!'
         add('command', name, COMMANDS, row[0], issue, coverage=mode, lesson=required, menu=name in visible,
-            binding=bindings(name, keys), labels=messages[text(label)], action=''.join(map(text, row[offset + 2:])))
+            binding=bindings(name, keys), label=message(name_key), action=''.join(map(text, row[offset + 3:])))
     for name, row in terms.items():
         issue = '' if name in taught['term'] else f'link {name} to a guided lesson in tour!'
-        add('term', name, TERMS, row[0], issue, identity=''.join(text(t) for t in row[1:-4]), translations=phrases(row, 4))
+        macro, label, definition = row[-3:]
+        add('term', name, TERMS, row[0], issue, identity=''.join(text(t) for t in row[1:-3]),
+            label=message(text(macro) + '!' + text(label)), definition=message(f'tr_tutorial!({text(definition)})'))
 
     producers = {}
     for path in ['app.rs', 'views/sidebar.rs', 'views/workbench.rs', 'views/title_bar.rs', 'views/view_as.rs']:
@@ -213,17 +208,15 @@ def extract(root):
                 continue
             step = text(arm.child_by_field_name('pattern')).removeprefix('Self::')
             remaining.remove(step)
-            keys = re.findall(r'\b\w+\.(\w+)\(\)', text(arm))
-            keys = [k for k in keys if k not in ('into', 'to_owned')]
+            keys = re.findall(r'\btr(?:_\w+)?!\(\w+\)', text(arm))
             if not keys:
-                raise ValueError(f'{STEPS}: cannot resolve the localized {method} for {step}')
-            labels.update(keys)
-            entities['lesson:' + step]['data'][method] = {k: messages[k] for k in keys}
+                raise ValueError(f'{STEPS}: cannot resolve the English {method} for {step}')
+            entities['lesson:' + step]['data'][method] = {k: message(k) for k in keys}
         if remaining:
             raise ValueError(f'{STEPS}: missing {method} for {sorted(remaining)}')
-    for key in sorted(messages.keys() - labels):
-        node = literal[key][0] if key in literal else named(copy, 'function_item', key)
-        add('message', key, COPY, node, translations=messages[key])
+    for key, (value, path, node) in messages.items():
+        if key.startswith('tr_tutorial!') and key not in labels:
+            add('message', key, path, node, english=value)
     for edge in links.values():
         if edge['to'] not in entities:
             raise ValueError(f"{edge['from']}: unknown {edge['to']}")

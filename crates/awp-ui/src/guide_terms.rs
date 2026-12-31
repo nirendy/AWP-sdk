@@ -1,8 +1,8 @@
-use crate::Locale;
+use crate::{tr, tr_delivery, tr_tutorial};
 use awp_core::SymbolKind;
 
 macro_rules! concepts {
-    ($($name:ident $kind:expr, $en:literal, $definition:literal, $es:literal, $translation:literal;)+) => {
+    ($($name:ident $kind:expr, $label:expr, $definition:ident;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Concept { $($name),+ }
 
@@ -13,28 +13,23 @@ macro_rules! concepts {
                 match self { $(Self::$name => $kind),+ }
             }
 
-            pub fn text(self, locale: Locale) -> (&'static str, &'static str) {
-                match self {
-                    $(Self::$name => match locale {
-                        Locale::En => ($en, $definition),
-                        Locale::Es => ($es, $translation),
-                    }),+
-                }
+            pub fn text(self) -> (&'static str, &'static str) {
+                match self { $(Self::$name => ($label, tr_tutorial!($definition))),+ }
             }
         }
     };
 }
 
 concepts! {
-    Workspace None, "Workspace", "The modules and other sources that Studio loads and checks together.", "Espacio de trabajo", "Los módulos y las demás fuentes que Studio carga y comprueba en conjunto.";
-    Module Some(SymbolKind::Module), "Module", "A source unit whose name identifies the symbols it defines.", "Módulo", "Una unidad de código cuyo nombre identifica los símbolos que define.";
-    Profile Some(SymbolKind::Profile), "Profile", "Selects which harnesses receive a set of loadouts and sets a budget for permanent instructions.", "Perfil", "Elige qué entornos reciben los conjuntos de instrucciones y fija el presupuesto de instrucciones permanentes.";
-    Loadout Some(SymbolKind::Loadout), "Loadout", "A selection of skills and bundles that apply together.", "Conjunto", "Una selección de habilidades y paquetes que se aplican juntos.";
-    Skill Some(SymbolKind::Skill), "Skill", "An instruction unit that compiles to a SKILL.md file.", "Habilidad", "Una unidad de instrucciones que se compila en un archivo SKILL.md.";
-    Overlay Some(SymbolKind::Overlay), "Overlay", "Changes to an external skill that track the source version and intentional omissions.", "Adaptación", "Cambios de una habilidad externa que conservan la versión de origen y las omisiones deliberadas.";
-    Guard Some(SymbolKind::Guard), "Guard", "An automatic check linked to the principles it enforces or conflicts with.", "Control", "Una comprobación automática que indica qué principios aplica o contradice.";
-    Premise Some(SymbolKind::Premise), "Premise", "A claim that can be disproved. It explains why a principle applies.", "Premisa", "Una afirmación que se puede refutar. Explica por qué se aplica un principio.";
-    Principle Some(SymbolKind::Principle), "Principle", "A rule for choosing between alternatives, based on one or more premises.", "Principio", "Una regla para elegir entre alternativas a partir de una o varias premisas.";
-    Outcome Some(SymbolKind::Outcome), "Outcome", "An observable result that shows whether a skill or workflow succeeded.", "Resultado", "Un efecto observable que indica si una habilidad o un flujo de trabajo tuvo éxito.";
-    Bundle Some(SymbolKind::Bundle), "Bundle", "A named set of principles and outcomes that skills and loadouts can share.", "Paquete", "Un grupo de principios y resultados que se puede reutilizar por nombre.";
+    Workspace None, tr_delivery!(workspace), define_workspace;
+    Module Some(SymbolKind::Module), tr!(kind_module), define_module;
+    Profile Some(SymbolKind::Profile), tr!(kind_profile), define_profile;
+    Loadout Some(SymbolKind::Loadout), tr!(kind_loadout), define_loadout;
+    Skill Some(SymbolKind::Skill), tr!(kind_skill), define_skill;
+    Overlay Some(SymbolKind::Overlay), tr!(kind_overlay), define_overlay;
+    Guard Some(SymbolKind::Guard), tr!(kind_guard), define_guard;
+    Premise Some(SymbolKind::Premise), tr!(kind_premise), define_premise;
+    Principle Some(SymbolKind::Principle), tr!(kind_principle), define_principle;
+    Outcome Some(SymbolKind::Outcome), tr!(kind_outcome), define_outcome;
+    Bundle Some(SymbolKind::Bundle), tr!(kind_bundle), define_bundle;
 }

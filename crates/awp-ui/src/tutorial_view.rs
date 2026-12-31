@@ -2,7 +2,7 @@ use crate::icons::{IconKind, icon_button, paint_icon};
 use crate::theme::{Theme, cr, lerp_color, with_alpha};
 use crate::tutorial_steps::{Keys, TutorialStep};
 use crate::widgets::{badge, meta, paint_left, pill_button};
-use crate::{Concept, HelpEntry, Locale, guide_lookup};
+use crate::{Concept, HelpEntry, guide_lookup, tr_tutorial};
 use awp_spotlight::{CardResponse, Fit, Site, Spotlight};
 use egui::{
     Align, Color32, Context, CursorIcon, FontId, Frame, Galley, Id, Key, KeyboardShortcut, Label,
@@ -19,7 +19,6 @@ const CAP: f32 = 20.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TutorialAction {
     Toggle,
-    Language(Locale),
     Lookup,
     Start,
     Restart,
@@ -33,7 +32,6 @@ pub struct TutorialPage<'a> {
     pub step: TutorialStep,
     pub done: &'a std::collections::HashSet<TutorialStep>,
     pub tour: &'a [TutorialStep],
-    pub locale: Locale,
     pub keys: &'a [Keys],
     pub concepts: fn(TutorialStep) -> &'static [Concept],
     pub workspace: &'a [awp_core::Term],
@@ -80,7 +78,6 @@ pub fn tutorial_view(
     };
     let content_key = (
         page.step,
-        page.locale,
         page.lookup,
         page.is_scarce,
         page.done.contains(&page.step),
@@ -97,11 +94,10 @@ fn contents(
     ui.style_mut().interaction.selectable_labels = false;
     ui.spacing_mut().item_spacing = Vec2::splat(6.0);
     let action = header(ui, page, fit, theme);
-    let locale = page.locale;
     if page.lookup {
-        let query = guide_lookup::search(ui, locale, theme);
+        let query = guide_lookup::search(ui, theme);
         let shown = ScrollArea::vertical()
-            .id_salt((page.step, locale, page.lookup))
+            .id_salt((page.step, page.lookup))
             .max_height(fit.max_body_height)
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
@@ -112,7 +108,7 @@ fn contents(
             visible_body_height: shown.inner_rect.height(),
         };
     }
-    let lesson = page.step.lesson(locale);
+    let lesson = page.step.lesson();
     let title = |ui: &mut Ui| {
         let title = RichText::new(lesson.title.as_ref()).size(15.0).strong();
         ui.add(Label::new(title.color(theme.text)).wrap());
@@ -128,17 +124,17 @@ fn contents(
     let practice = |ui: &mut Ui| {
         let without = lesson.without.filter(|_| page.is_scarce);
         let text = without.unwrap_or(&lesson.attempt);
-        attempt(ui, text, page.done.contains(&page.step), locale, theme);
+        attempt(ui, text, page.done.contains(&page.step), theme);
     };
     let guide = |ui: &mut Ui| {
         if fit.is_clipped {
             practice(ui);
         }
-        caption(ui, locale.click(), theme);
+        caption(ui, tr_tutorial!(click), theme);
         let click = RichText::new(lesson.click.as_ref()).color(theme.text);
         ui.add(Label::new(click).wrap());
         if !page.keys.is_empty() {
-            caption(ui, locale.press(), theme);
+            caption(ui, tr_tutorial!(press), theme);
             keycaps(ui, page.keys, theme);
         }
         if !fit.is_clipped {
@@ -146,7 +142,7 @@ fn contents(
         }
     };
     let shown = ScrollArea::vertical()
-        .id_salt((page.step, page.lookup, locale))
+        .id_salt((page.step, page.lookup))
         .max_height(fit.max_body_height)
         .min_scrolled_height(0.0)
         .auto_shrink([false, true])
@@ -187,14 +183,13 @@ fn header(
     fit: &Fit,
     theme: &Theme,
 ) -> Option<TutorialAction> {
-    let locale = page.locale;
     let total = page.tour.len();
     let step = page.index() + 1;
     let mut action = None;
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
         paint_icon(ui.painter(), rect, IconKind::Help, theme.accent, 1.5);
-        let count = locale.count(step, total);
+        let count = format!(tr_tutorial!(count_fmt), step = step, total = total);
         ui.label(meta(count, theme).strong());
         if fit.width >= TWO_COLUMNS {
             let width = ((ui.available_width() - 95.0) / total as f32 - 3.0).min(30.0);
@@ -203,7 +198,7 @@ fn header(
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let close = locale.close();
+            let close = tr_tutorial!(close);
             if icon_button(ui, IconKind::Close, 22.0, false, close, theme).clicked() {
                 action = Some(TutorialAction::Close);
             }
@@ -212,23 +207,12 @@ fn header(
                 IconKind::Search,
                 22.0,
                 page.lookup,
-                locale.lookup(),
+                tr_tutorial!(lookup),
                 theme,
             )
             .clicked()
             {
                 action = Some(TutorialAction::Lookup);
-            }
-            let other = match locale {
-                Locale::En => Locale::Es,
-                Locale::Es => Locale::En,
-            };
-            if ui
-                .small_button(other.code().to_uppercase())
-                .on_hover_text(locale.language())
-                .clicked()
-            {
-                action = Some(TutorialAction::Language(other));
             }
         });
     });
@@ -261,7 +245,7 @@ fn pills(
             let is_here = step == page.step;
             let size = Vec2::new(width, 22.0);
             let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-            let name = page.locale.jump(number, &step.title(page.locale));
+            let name = format!(tr_tutorial!(jump_fmt), step = number, title = step.title());
             response.widget_info(|| WidgetInfo::selected(Role::Button, true, is_here, &name));
             let tone = if is_done { theme.ok } else { theme.text_dim };
             let (fill, border, color) = match is_here {
@@ -363,7 +347,7 @@ fn keycap(ui: &Ui, rect: Rect, text: Arc<Galley>, theme: &Theme) {
     painter.galley(face.center() - text.size() * 0.5, text, theme.text);
 }
 
-fn attempt(ui: &mut Ui, text: &str, is_done: bool, locale: Locale, theme: &Theme) {
+fn attempt(ui: &mut Ui, text: &str, is_done: bool, theme: &Theme) {
     let color = if is_done { theme.ok } else { theme.accent };
     ui.add_space(2.0);
     Frame::new()
@@ -381,10 +365,10 @@ fn attempt(ui: &mut Ui, text: &str, is_done: bool, locale: Locale, theme: &Theme
                     IconKind::Route
                 };
                 paint_icon(ui.painter(), rect, icon, color, 1.6);
-                let title = RichText::new(locale.try_now()).size(11.5).strong();
+                let title = RichText::new(tr_tutorial!(try_now)).size(11.5).strong();
                 ui.label(title.color(theme.text));
                 if is_done {
-                    badge(ui, locale.done(), theme.ok, theme);
+                    badge(ui, tr_tutorial!(done), theme.ok, theme);
                 }
             });
             ui.add(Label::new(RichText::new(text).color(theme.text)).wrap());
@@ -414,7 +398,6 @@ impl TutorialPage<'_> {
 }
 
 fn footer(ui: &mut Ui, page: &TutorialPage<'_>, theme: &Theme) -> Option<TutorialAction> {
-    let locale = page.locale;
     let index = page.index();
     let mut action = None;
     let width = ui.available_width();
@@ -422,20 +405,26 @@ fn footer(ui: &mut Ui, page: &TutorialPage<'_>, theme: &Theme) -> Option<Tutoria
     ui.horizontal(|ui| {
         let previous = index.checked_sub(1).map(|i| page.tour[i]);
         ui.add_enabled_ui(previous.is_some(), |ui| {
-            let face = (IconKind::Back, locale.back());
+            let face = (IconKind::Back, tr_tutorial!(back));
             if step_button(ui, face, (width, false), theme).clicked() {
                 action = previous.map(TutorialAction::Go);
             }
         });
-        let face = (IconKind::Vision, locale.show());
+        let face = (IconKind::Vision, tr_tutorial!(show));
         let show = step_button(ui, face, (width, false), theme);
-        if show.on_hover_text(locale.show_hint()).clicked() {
+        if show.on_hover_text(tr_tutorial!(show_hint)).clicked() {
             action = Some(TutorialAction::Show);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (face, next) = match page.tour.get(index + 1).copied() {
-                Some(next) => ((IconKind::Forward, locale.next()), TutorialAction::Go(next)),
-                None => ((IconKind::Check, locale.finish()), TutorialAction::Finish),
+                Some(next) => (
+                    (IconKind::Forward, tr_tutorial!(next)),
+                    TutorialAction::Go(next),
+                ),
+                None => (
+                    (IconKind::Check, tr_tutorial!(finish)),
+                    TutorialAction::Finish,
+                ),
             };
             if step_button(ui, face, (width, true), theme).clicked() {
                 action = Some(next);

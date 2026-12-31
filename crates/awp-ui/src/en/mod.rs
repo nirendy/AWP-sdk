@@ -1,3 +1,10 @@
+mod delivery;
+mod relations;
+mod remote;
+mod studio;
+mod tutorial;
+mod views;
+
 #[macro_export]
 macro_rules! tr {
     (app_title) => {
@@ -11,6 +18,15 @@ macro_rules! tr {
     };
     (open_workspace) => {
         "Open workspace"
+    };
+    (compile) => {
+        "Compile"
+    };
+    (save) => {
+        "Save"
+    };
+    (save_all) => {
+        "Save all"
     };
     (skills) => {
         "Skills"
@@ -45,14 +61,8 @@ macro_rules! tr {
     (profiles) => {
         "Profiles"
     };
-    (loadouts_profiles) => {
-        "Loadouts and profiles"
-    };
     (overlays) => {
         "Overlays"
-    };
-    (mode_visual) => {
-        "Visual"
     };
     (mode_split) => {
         "Split"
@@ -63,32 +73,8 @@ macro_rules! tr {
     (mode_compiled) => {
         "Compiled"
     };
-    (dock_problems) => {
-        "Problems"
-    };
-    (dock_references) => {
-        "References"
-    };
     (dock_what_if) => {
         "What if"
-    };
-    (no_problems) => {
-        "No problems found"
-    };
-    (no_problems_hint) => {
-        "Every symbol resolves and every rule passes."
-    };
-    (no_references) => {
-        "No references"
-    };
-    (no_references_hint) => {
-        "Nothing in this workspace uses the selected symbol."
-    };
-    (select_symbol) => {
-        "Select a symbol"
-    };
-    (select_symbol_hint) => {
-        "Choose an item in the sidebar to see its lineage and source."
     };
     (select_premise) => {
         "Select a premise"
@@ -143,9 +129,6 @@ macro_rules! tr {
     };
     (apply_fix) => {
         "Apply fix"
-    };
-    (command_palette) => {
-        "Command palette"
     };
     (command_palette_hint) => {
         "Search symbols and commands"
@@ -242,15 +225,6 @@ macro_rules! tr {
     };
     (trace_hint) => {
         "Click to trace its lineage."
-    };
-    (supporting_premises_fmt) => {
-        "Premises: {count}"
-    };
-    (supported_principles_fmt) => {
-        "Principles: {count}"
-    };
-    (verified_outcomes_fmt) => {
-        "Outcomes: {count}"
     };
     (shared_principles) => {
         "Shared principles"
@@ -608,21 +582,6 @@ macro_rules! tr {
     };
     (no_items_hint) => {
         "This workspace does not declare any of these."
-    };
-    (trigger_tokens_fmt) => {
-        "Trigger tokens: {count}"
-    };
-    (show_workspace) => {
-        "Show the whole workspace"
-    };
-    (toggle_dock) => {
-        "Show or hide this panel"
-    };
-    (select_skill) => {
-        "Select a skill"
-    };
-    (select_skill_hint) => {
-        "Choose a skill to see its compiled SKILL.md."
     };
     (compile_blocked_fmt) => {
         "Fix the errors before you compile. Errors: {count}"

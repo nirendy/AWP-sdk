@@ -7,7 +7,7 @@ use awp_ui::{
     Anchor, IconKind, NavKey, PaletteEntry, PaletteState, SettingsAction, Theme, ThemeKind,
     TutorialAction, TutorialAnchors, UiEvent, apply_theme, command_palette_modal, configure_fonts,
     document_entries, empty_state, import_modal, import_targets, paint_backdrop, publish_modal,
-    symbol_entries, tr, tr_delivery, tr_studio, with_alpha,
+    symbol_entries, tr, tr_delivery, tr_studio, tr_tutorial, with_alpha,
 };
 use egui::{
     Area, Color32, Frame, Id, LayerId, Margin, Order, Panel, Popup, Pos2, Rect, Sense, Stroke, Ui,
@@ -509,15 +509,12 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
             icon: entry.icon,
         });
     let is_remote = session.manifest().is_some();
-    let language = studio.shown.preferences.guide_locale;
     let commands =
-        crate::commands::workspace_commands(is_remote, language).map(|(icon, title, value)| {
-            PaletteEntry {
-                value,
-                title: title.to_owned(),
-                detail: String::new(),
-                icon,
-            }
+        crate::commands::workspace_commands(is_remote).map(|(icon, title, value)| PaletteEntry {
+            value,
+            title: title.to_owned(),
+            detail: String::new(),
+            icon,
         });
     let places = Place::ALL.map(|place| PaletteEntry {
         value: Action::Place(place),
@@ -542,13 +539,13 @@ fn palette_entries(studio: &Studio) -> Vec<PaletteEntry<Action>> {
     let tutorial = [
         (
             TutorialAction::Start,
-            language.start(),
-            language.palette_hint(),
+            tr_tutorial!(start),
+            tr_tutorial!(palette_hint),
         ),
         (
             TutorialAction::Restart,
-            language.restart(),
-            language.restart_hint(),
+            tr_tutorial!(restart),
+            tr_tutorial!(restart_hint),
         ),
     ];
     let tutorial = tutorial.map(|(action, title, detail)| PaletteEntry {

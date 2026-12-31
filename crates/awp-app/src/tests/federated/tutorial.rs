@@ -4,8 +4,8 @@ use crate::guidance::TOUR;
 use crate::layout::Showing;
 use crate::tabs::Page;
 use awp_ui::{
-    Anchor, Locale, Setting, SettingsAction, TutorialAction, TutorialStep, tr_relations,
-    tutorial_card_id,
+    Anchor, Setting, SettingsAction, TutorialAction, TutorialStep, tr_delivery, tr_relations,
+    tr_tutorial, tutorial_card_id,
 };
 use egui::StrokeKind;
 
@@ -123,13 +123,13 @@ fn every_entry_point_opens_the_tour_and_none_opens_it_unasked() {
     assert!(!stage.tour().is_open);
 
     stage.click(more.unwrap().center());
-    stage.press_text(Locale::En.menu());
+    stage.press_text(tr_tutorial!(menu));
     assert!(stage.tour().is_open);
     stage.guide(TutorialAction::Go(TutorialStep::Tabs));
     stage.guide(TutorialAction::Close);
     for (name, step) in [
-        (Locale::En.start(), TutorialStep::Tabs),
-        (Locale::En.restart(), TutorialStep::Places),
+        (tr_tutorial!(start), TutorialStep::Tabs),
+        (tr_tutorial!(restart), TutorialStep::Places),
     ] {
         stage.chord(Modifiers::COMMAND, Key::P);
         stage.frame(vec![Event::Text(name.to_owned())]);
@@ -139,7 +139,7 @@ fn every_entry_point_opens_the_tour_and_none_opens_it_unasked() {
         stage.guide(TutorialAction::Close);
     }
     stage.chord(Modifiers::COMMAND, Key::Comma);
-    stage.press_text(Locale::En.setting_start());
+    stage.press_text(tr_tutorial!(setting_start));
     assert!(stage.tour().is_open);
 }
 
@@ -176,11 +176,11 @@ fn the_card_never_covers_its_target_in_any_step_or_window() {
 fn next_back_and_the_numbers_move_through_the_steps() {
     let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, FULL);
     for step in &TOUR[1..] {
-        stage.press_text(Locale::En.next());
+        stage.press_text(tr_tutorial!(next));
         assert_eq!(stage.tour().step, *step);
-        assert!(stage.shows(&step.title(Locale::En)));
+        assert!(stage.shows(&step.title()));
     }
-    stage.press_text(Locale::En.back());
+    stage.press_text(tr_tutorial!(back));
     assert_eq!(stage.tour().step, TutorialStep::Search);
     stage.press_text("4");
     assert_eq!(stage.tour().step, TutorialStep::ViewAs);
@@ -214,7 +214,7 @@ fn a_real_action_completes_each_step_and_a_demonstration_does_not() {
             TutorialStep::Tabs => stage.chord(Modifiers::CTRL, Key::Tab),
             TutorialStep::Search => {
                 stage.chord(Modifiers::COMMAND, Key::P);
-                assert!(!stage.shows(Locale::En.try_now()));
+                assert!(!stage.shows(tr_tutorial!(try_now)));
                 stage.keys(&[Key::Escape]);
                 assert!(stage.tour().is_open);
             }
@@ -222,7 +222,7 @@ fn a_real_action_completes_each_step_and_a_demonstration_does_not() {
         }
         stage.frame(Vec::new());
         assert!(stage.is_done(), "{step:?}");
-        assert!(stage.shows(Locale::En.done()));
+        assert!(stage.shows(tr_tutorial!(done)));
         assert_eq!(stage.tour().step, step);
     }
 }
@@ -232,7 +232,7 @@ fn show_me_clears_a_filter_only_when_it_hides_the_page() {
     for size in [FULL, NARROW] {
         let (_scratch, mut stage) = Stage::at_step(TutorialStep::Places, size);
         let first = stage.app.studio.section.place();
-        stage.press_text(Locale::En.show());
+        stage.press_text(tr_tutorial!(show));
         assert_ne!(stage.app.studio.section.place(), first);
         let mut cleared = Vec::new();
         for step in &TOUR[1..] {
@@ -245,7 +245,7 @@ fn show_me_clears_a_filter_only_when_it_hides_the_page() {
             let filter = Filter::new([archive], Default::default(), &snapshot);
             stage.act(Action::Filter(filter.clone()));
             stage.guide(TutorialAction::Go(*step));
-            stage.press_text(Locale::En.show());
+            stage.press_text(tr_tutorial!(show));
             stage.frame(Vec::new());
             let studio = &stage.app.studio;
             assert!(studio.tutorial.is_on_page(studio), "{step:?}");
@@ -390,10 +390,10 @@ fn only_finish_records_completion_and_an_older_file_still_loads() {
     assert!(!is_completed());
     stage.guide(TutorialAction::Start);
     assert_eq!(stage.tour().step, TutorialStep::Workspace);
-    stage.press_text(Locale::En.finish());
+    stage.press_text(tr_tutorial!(finish));
     assert!(!stage.tour().is_open && is_completed());
     stage.act(Action::Section(Section::Settings));
-    assert!(stage.shows(Locale::En.completed()));
+    assert!(stage.shows(tr_tutorial!(completed)));
     stage.act(Action::Settings(SettingsAction::Reset(Setting::Tutorial)));
     assert!(!is_completed());
     stage.guide(TutorialAction::Start);

@@ -179,7 +179,7 @@ pub fn tree_lines(studio: &Studio, session: &Session, hits: &Hits) -> Vec<Line> 
                 is_open: None,
             },
             icon: IconKind::Filter,
-            label: studio.shown.preferences.guide_locale.hidden(hidden),
+            label: labels::hidden(hidden),
             trailing: None,
             hint: String::new(),
             is_active: false,

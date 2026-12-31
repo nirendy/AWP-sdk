@@ -1,6 +1,6 @@
 use crate::lineage_select::LaneKey;
 use crate::view_filter::slug;
-use crate::{tr, tr_relations, tr_remote, tr_views};
+use crate::{tr, tr_delivery, tr_relations, tr_remote, tr_views};
 use awp_core::{
     AddOnKind, ApprovalGroup, DecisionStatus, Diagnostic, DiagnosticCode, DiagnosticSeverity,
     DocumentKind, EvidenceKind, GuardMode, ImpactSeverity, LoadTrigger, OverlapDecision,
@@ -285,7 +285,7 @@ pub fn guard_mode(mode: &GuardMode) -> &str {
         GuardMode::Block => tr!(guard_block),
         GuardMode::Warn => tr!(guard_warn),
         GuardMode::Audit => tr!(guard_audit),
-        GuardMode::Ratchet => "Ratchet",
+        GuardMode::Ratchet => tr_delivery!(ratchet),
         GuardMode::Unspecified => tenet_status(PremiseStatus::Unspecified),
         GuardMode::Custom(mode) => mode,
     }
@@ -498,5 +498,24 @@ pub fn overlap_decision(decision: &OverlapDecision) -> String {
         OverlapDecision::IntendedCopy => tr_relations!(intended_copy).to_owned(),
         OverlapDecision::NotTheSame => tr_relations!(not_same).to_owned(),
         OverlapDecision::Later => tr_relations!(later).to_owned(),
+    }
+}
+
+pub fn hidden(count: usize) -> String {
+    let view = tr_delivery!(view_as);
+    let show = tr_delivery!(show_all);
+    match count {
+        1 => format!(
+            tr_delivery!(hidden_one_fmt),
+            count = count,
+            view = view,
+            show = show
+        ),
+        _ => format!(
+            tr_delivery!(hidden_many_fmt),
+            count = count,
+            view = view,
+            show = show
+        ),
     }
 }

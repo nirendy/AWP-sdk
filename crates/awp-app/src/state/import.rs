@@ -35,7 +35,7 @@ impl Studio {
         let edits = match stage_external_skill(&session.snapshot, &request) {
             Ok(edits) => edits,
             Err(error) => {
-                self.import.problem = Some(format!("{error:#}"));
+                self.import.problem = Some(format!(tr_views!(import_failed_fmt), detail = error));
                 return;
             }
         };

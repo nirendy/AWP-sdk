@@ -57,6 +57,57 @@ macro_rules! tr_delivery {
     (view_overview) => {
         "Overview"
     };
+    (view_as) => {
+        "View as"
+    };
+    (view_as_fmt) => {
+        "{view}: {name}"
+    };
+    (view_whole) => {
+        "Whole workspace"
+    };
+    (view_count_fmt) => {
+        "{count} chosen"
+    };
+    (view_search) => {
+        "Find a receiver"
+    };
+    (view_add) => {
+        "Add to the view"
+    };
+    (view_remove) => {
+        "Remove from the view"
+    };
+    (view_keys_fmt) => {
+        "Use {add} to add or remove a name."
+    };
+    (receives) => {
+        "Receives"
+    };
+    (receives_hint) => {
+        "Show everything that reaches this receiver"
+    };
+    (owns) => {
+        "Owns"
+    };
+    (owns_hint) => {
+        "Show only what this owner defines"
+    };
+    (hidden_one_fmt) => {
+        "{count} item hidden by {view} · {show}"
+    };
+    (hidden_many_fmt) => {
+        "{count} items hidden by {view} · {show}"
+    };
+    (hidden_all_fmt) => {
+        "Everything here is hidden by {view}"
+    };
+    (hidden_all_hint) => {
+        "Show the whole workspace to see these items."
+    };
+    (show_all) => {
+        "Show"
+    };
     (outside_view) => {
         "Outside this view"
     };
@@ -65,6 +116,9 @@ macro_rules! tr_delivery {
     };
     (more_actions) => {
         "More actions"
+    };
+    (sync) => {
+        "Sync"
     };
     (sync_hint) => {
         "Fetch the newest files from every source"

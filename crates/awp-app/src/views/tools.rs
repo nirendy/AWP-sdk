@@ -120,7 +120,6 @@ fn settings(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Actio
     let targets = session.outputs().iter();
     let manifest = session.manifest().map(|_| session.location().to_owned());
     let page = SettingsPage {
-        locale: user.guide_locale,
         theme: effective(&entry(defaults.theme, &user.theme)),
         text_size: effective(&text_size),
         vim: (keymap == crate::keyboard::VIM, keymap_source),

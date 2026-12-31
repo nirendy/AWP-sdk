@@ -32,6 +32,7 @@ ROOT = {
     'tools/policy/requirements.txt',
     'tools/projections/boundaries.py',
     'tools/analysis/guidance.py',
+    'tools/analysis/display_text.py',
     'tools/projections/guidance.py',
     *(str(GUIDANCE / name) for name in ('projection.json', 'rules.yaml', 'rules.test.yaml')),
     *(str(PROJECTION / name) for name in ('projection.json', 'rules.yaml', 'rules.test.yaml')),
@@ -50,11 +51,6 @@ ID_FIELDS = {
         'module file source project adviser'
     ).split()
 }
-UI_COPY = {Path(f'crates/awp-ui/src/{name}.rs') for name in ('en', 'en_delivery', 'en_relations', 'en_remote', 'en_studio', 'guide_copy', 'guide_terms', 'en_views')}
-DISPLAY_CALL = re.compile(
-    rb'(?:\b(?:label|button|small_button|link|hint_text|on_hover_text|heading|checkbox|selectable_label|'
-    rb'collapsing|menu_button|radio|radio_value|run_native)|(?:RichText|Label|Button|Window)::new)$'
-)
 
 
 def valid_id_type(declaration, required):
@@ -64,26 +60,10 @@ def valid_id_type(declaration, required):
     return rust_type in {required, f'awp_core::{required}', f'::awp_core::{required}', f'crate::{required}'}
 
 
-def display_copy(node):
-    literal = node.text.decode()
-    content = literal[literal.find('"') + 1:literal.rfind('"')]
-    text = re.sub(r'\{[^{}]*\}', '{}', content)
-    if not re.search(r'[^\W\d_]', text):
-        return False
-    if re.search(r'[^\W\d_][ ,:!?…\n]+(?:[^\W\d_]|\{)|\}[ ,:!?…\n]+[^\W\d_]|[^\W\d_]…', text):
-        return True
-    parent = node.parent
-    if parent.type == 'arguments' and parent.parent.type == 'call_expression':
-        function = parent.parent.child_by_field_name('function')
-        return DISPLAY_CALL.search(function.text) is not None
-    return False
-
-
 def check_source(path, crate, bodies):
     root = PARSER.parse(path.read_bytes()).root_node
     if root.has_error:
         yield f'{path}: cannot parse Rust'
-    check_copy = crate in {'awp-ui', 'awp-app', 'awp-spotlight'} and path not in UI_COPY
     for node in nodes(root):
         at = f'{path}:{node.start_point.row + 1}'
         if node.type in {'line_comment', 'block_comment'}:
@@ -107,8 +87,6 @@ def check_source(path, crate, bodies):
                 if body in bodies:
                     yield f'{at}: same implementation as {bodies[body]}'
                 bodies[body] = at
-        if check_copy and node.type in {'string_literal', 'raw_string_literal'} and display_copy(node):
-            yield f'{at}: use the matching awp-ui catalog for display text'
 
 
 def check_manifest(path, crate, workspace, allowed):
@@ -149,11 +127,13 @@ def check(paths):
         if manifest not in paths:
             yield f'{manifest}: missing crate manifest'
     try:
-        entities, _ = extract(Path.cwd())
+        entities, _ = extract(Path.cwd(), paths)
         for item in entities.values():
             if issue := item['data']['issue']:
                 evidence = item['evidence'][0]
-                yield f"{evidence['source']}:{evidence['location']['line']}: {item['label']}: {issue}"
+                location = f"{evidence['source']}:{evidence['location']['line']}"
+                label = item['label']
+                yield f'{label}: {issue}' if label.startswith(location) else f'{location}: {label}: {issue}'
     except (ValueError, KeyError, OSError) as error:
         yield f'Cannot extract Studio guidance: {error}'
     bodies = {}

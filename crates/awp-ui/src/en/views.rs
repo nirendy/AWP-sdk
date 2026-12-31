@@ -1,5 +1,8 @@
 #[macro_export]
 macro_rules! tr_views {
+    (import_failed_fmt) => {
+        "Could not stage the import: {detail:#}"
+    };
     (import_adds_errors) => {
         "The import adds errors. No file changed."
     };
@@ -77,18 +80,6 @@ macro_rules! tr_views {
     };
     (omitted_not_approved) => {
         "Left out: not approved"
-    };
-    (no_artifact) => {
-        "No compiled SKILL.md"
-    };
-    (no_artifact_hint) => {
-        "Select a valid skill declared in or included by an .awp file."
-    };
-    (hidden_by_filter) => {
-        "Hidden by filter"
-    };
-    (clear_filter_hint) => {
-        "Clear the scope filter to show these items."
     };
     (status_accepted) => {
         "Accepted"
@@ -310,7 +301,7 @@ macro_rules! tr_views {
         "Import a skill from a Git repository to track it here."
     };
     (import_skill) => {
-        $crate::Locale::En.key_import()
+        "Import external skill"
     };
     (import_name) => {
         "Name"
@@ -431,24 +422,6 @@ macro_rules! tr_views {
     };
     (other_files) => {
         "Other files"
-    };
-    (pick_scopes) => {
-        "Choose projects, advisers or loadouts"
-    };
-    (picked_fmt) => {
-        "Chosen: {count}"
-    };
-    (search_scopes) => {
-        "Find a project, adviser or loadout"
-    };
-    (include_global) => {
-        "Include Global"
-    };
-    (clear_filter) => {
-        "Clear"
-    };
-    (remove_filter) => {
-        "Remove this filter"
     };
     (open_scope) => {
         "Open this scope"

@@ -32,9 +32,8 @@ pub fn tutorial(ctx: &Context, studio: &Studio, theme: &Theme) -> Option<Tutoria
     let menu = bar.map(|bar| shown.unwrap_or(Rect::from_min_size(bar.left_bottom(), MENU)));
     let page = anchors.get(Anchor::WorkbenchMain);
     let is_in_page = page.is_some() && page == spots.first().copied();
-    let locale = studio.shown.preferences.guide_locale;
     let bindings = Bindings::active(ctx, studio);
-    let keys = guidance::keys(step, &bindings, locale);
+    let keys = guidance::keys(step, &bindings);
     let terms = studio
         .session
         .as_ref()
@@ -43,9 +42,8 @@ pub fn tutorial(ctx: &Context, studio: &Studio, theme: &Theme) -> Option<Tutoria
         awp_core::AnyEntityId::Term(id) => terms.iter().find(|term| &term.id == id),
         _ => None,
     });
-    let entries = || guidance::entries(ctx, &Bindings::reference(bindings.vim), locale);
+    let entries = || guidance::entries(ctx, &Bindings::reference(bindings.vim));
     let page = TutorialPage {
-        locale,
         tour: TOUR,
         keys: &keys,
         concepts: |step| route(step).terms,

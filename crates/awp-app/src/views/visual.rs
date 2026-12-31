@@ -89,7 +89,7 @@ fn overview((section, _): (Section, &Filter)) -> View {
 pub fn visual(
     ui: &mut Ui,
     session: &mut Session,
-    (section, filter, locale): (Section, &Filter, awp_ui::Locale),
+    (section, filter): (Section, &Filter),
     (keys, is_focused, today): (&[NavKey], bool, &str),
     theme: &Theme,
     actions: &mut Vec<Action>,
@@ -112,13 +112,13 @@ pub fn visual(
         empty_state(
             ui,
             IconKind::Filter,
-            &locale.hidden_all(),
-            locale.hidden_all_hint(),
+            &format!(tr_delivery!(hidden_all_fmt), view = tr_delivery!(view_as)),
+            tr_delivery!(hidden_all_hint),
             theme,
         );
         ui.vertical_centered(|ui| {
             let icon = Some(IconKind::Vision);
-            if pill_button(ui, icon, locale.show_all(), false, theme).clicked() {
+            if pill_button(ui, icon, tr_delivery!(show_all), false, theme).clicked() {
                 actions.push(Action::Filter(Filter::default()));
             }
         });

@@ -4,7 +4,7 @@ use crate::commands::{Bindings, Command, workspace_commands};
 use crate::state::{Action, Notice, Pane, Section, Studio, Tone};
 use awp_ui::{
     Anchor, IconKind, Theme, ThemeKind, TutorialAction, chrome_button, icon_button, paint_icon,
-    pill_button, remote_status_pill, tr, tr_delivery, tr_remote, tr_studio,
+    pill_button, remote_status_pill, tr, tr_delivery, tr_remote, tr_studio, tr_tutorial,
 };
 use egui::{Align, Key, Label, Layout, Popup, PopupCloseBehavior, RichText, Sense, TextEdit};
 use egui::{Id, Rect, Ui, Vec2};
@@ -53,11 +53,8 @@ pub fn title_bar(ui: &mut Ui, studio: &mut Studio, theme: &Theme, actions: &mut 
 fn help(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) {
     ui.add_enabled_ui(studio.session.is_some(), |ui| {
         let is_open = studio.tutorial.is_open;
-        let locale = studio.shown.preferences.guide_locale;
-        let caps = Bindings::active(ui.ctx(), studio)
-            .keys(Command::Tour, locale)
-            .caps;
-        let mut label = locale.help_hint().to_owned();
+        let caps = Bindings::active(ui.ctx(), studio).keys(Command::Tour).caps;
+        let mut label = tr_tutorial!(help_hint).to_owned();
         if let Some(key) = caps.first() {
             label.push_str(&format!(" ({})", ui.ctx().format_shortcut(key)));
         }
@@ -181,19 +178,16 @@ fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) 
                 entries.push(Entry::Choice(icon, label.to_owned(), action));
             };
             if let Some(session) = &studio.session {
-                let locale = studio.shown.preferences.guide_locale;
                 let source = session.active_source();
                 if source.is_some_and(awp_workspace::is_editable) {
                     let is_remote = source.is_some_and(|file| !file.origin.is_local());
                     let save = match is_remote {
                         true => tr_remote!(publish),
-                        false => Command::Save.label(locale),
+                        false => Command::Save.label(),
                     };
                     add(IconKind::Save, save, Action::Save);
                 }
-                for (icon, label, action) in
-                    workspace_commands(session.manifest().is_some(), locale)
-                {
+                for (icon, label, action) in workspace_commands(session.manifest().is_some()) {
                     add(icon, label, action);
                 }
                 let output = session.output().map(|item| item.label.as_str());
@@ -216,7 +210,7 @@ fn more(ui: &mut Ui, studio: &Studio, theme: &Theme, actions: &mut Vec<Action>) 
                 ));
             }
             if studio.session.is_some() {
-                let label = studio.shown.preferences.guide_locale.menu().to_owned();
+                let label = tr_tutorial!(menu).to_owned();
                 let start = Action::Tutorial(TutorialAction::Start);
                 entries.push(Entry::Choice(IconKind::Help, label, start));
             }

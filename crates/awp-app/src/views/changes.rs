@@ -68,19 +68,18 @@ pub fn changes(
     let Some(session) = &studio.session else {
         return;
     };
-    let locale = studio.shown.preferences.guide_locale;
     ui.horizontal(|ui| {
         let has_edits = !session.dirty().is_empty();
         ui.add_enabled_ui(has_edits, |ui| {
             let icon = Some(IconKind::Save);
-            if pill_button(ui, icon, locale.key_save_all(), has_edits, theme).clicked() {
+            if pill_button(ui, icon, tr!(save_all), has_edits, theme).clicked() {
                 actions.push(Action::SaveAll);
             }
         });
         let can_sync = session.manifest().is_some() && !studio.is_syncing();
         ui.add_enabled_ui(can_sync, |ui| {
             let icon = Some(IconKind::Refresh);
-            if pill_button(ui, icon, locale.key_refresh(), false, theme)
+            if pill_button(ui, icon, tr_delivery!(sync), false, theme)
                 .on_hover_text(tr_delivery!(sync_hint))
                 .clicked()
             {

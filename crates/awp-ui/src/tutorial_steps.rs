@@ -1,4 +1,4 @@
-use crate::Locale;
+use crate::{tr, tr_delivery, tr_remote, tr_studio, tr_tutorial, tr_views};
 use egui::{KeyboardShortcut, LayerId, Rect};
 use std::borrow::Cow;
 
@@ -78,158 +78,186 @@ pub struct Lesson {
 }
 
 impl TutorialStep {
-    pub fn title(self, locale: Locale) -> Cow<'static, str> {
+    pub fn title(self) -> Cow<'static, str> {
         match self {
-            Self::Places => locale.places_title().into(),
-            Self::Delivery => locale.delivery_title().into(),
-            Self::Details => locale.details_title().into(),
-            Self::ViewAs => locale.view_title().into(),
-            Self::Surfaces => locale.surfaces_title().into(),
-            Self::Patches => locale.patches_title().into(),
-            Self::Policies => locale.policies_title().into(),
-            Self::Reasons => locale.reasons_title().into(),
-            Self::Projects => locale.projects_title().into(),
-            Self::Tabs => locale.tabs_title().into(),
-            Self::Search => locale.search_title().into(),
-            Self::Workspace => locale.workspace_title().into(),
+            Self::Places => tr_tutorial!(places_title).into(),
+            Self::Delivery => tr_tutorial!(delivery_title).into(),
+            Self::Details => tr_tutorial!(details_title).into(),
+            Self::ViewAs => {
+                format!(tr_tutorial!(view_title_fmt), view = tr_delivery!(view_as)).into()
+            }
+            Self::Surfaces => tr_tutorial!(surfaces_title).into(),
+            Self::Patches => tr_tutorial!(patches_title).into(),
+            Self::Policies => tr_tutorial!(policies_title).into(),
+            Self::Reasons => tr_tutorial!(reasons_title).into(),
+            Self::Projects => tr_tutorial!(projects_title).into(),
+            Self::Tabs => tr_tutorial!(tabs_title).into(),
+            Self::Search => tr_tutorial!(search_title).into(),
+            Self::Workspace => tr_tutorial!(workspace_title).into(),
         }
     }
 
-    pub fn lesson(self, locale: Locale) -> Lesson {
-        let title = self.title(locale);
+    pub fn lesson(self) -> Lesson {
+        let title = self.title();
         match self {
             Self::Places => Lesson {
                 title,
-                what: locale.places_what().into(),
-                notes: vec![locale.places_note_1().into(), locale.places_note_2().into()],
-                click: locale.places_click().into(),
-                attempt: locale.places_try().into(),
+                what: tr_tutorial!(places_what).into(),
+                notes: vec![
+                    tr_tutorial!(places_note_1).into(),
+                    tr_tutorial!(places_note_2).into(),
+                ],
+                click: tr_tutorial!(places_click).into(),
+                attempt: tr_tutorial!(places_try).into(),
                 without: None,
             },
             Self::Delivery => Lesson {
                 title,
-                what: locale.delivery_what().into(),
+                what: tr_tutorial!(delivery_what).into(),
                 notes: vec![
-                    locale.delivery_note_1().into(),
-                    locale.delivery_note_2().into(),
-                    locale.delivery_note_3().into(),
+                    tr_tutorial!(delivery_note_1).into(),
+                    tr_tutorial!(delivery_note_2).into(),
+                    tr_tutorial!(delivery_note_3).into(),
                 ],
-                click: locale.delivery_click().into(),
-                attempt: locale.delivery_try().into(),
-                without: Some(locale.delivery_without()),
+                click: tr_tutorial!(delivery_click).into(),
+                attempt: tr_tutorial!(delivery_try).into(),
+                without: Some(tr_tutorial!(delivery_without)),
             },
             Self::Details => Lesson {
                 title,
-                what: locale.details_what().into(),
+                what: tr_tutorial!(details_what).into(),
                 notes: vec![
-                    locale.details_note_1().into(),
-                    locale.details_note_2().into(),
-                    locale.details_note_3().into(),
+                    tr_tutorial!(details_note_1).into(),
+                    tr_tutorial!(details_note_2).into(),
+                    tr_tutorial!(details_note_3).into(),
                 ],
-                click: locale.details_click().into(),
-                attempt: locale.details_try().into(),
+                click: tr_tutorial!(details_click).into(),
+                attempt: tr_tutorial!(details_try).into(),
                 without: None,
             },
             Self::ViewAs => Lesson {
                 title,
-                what: locale.view_what().into(),
-                notes: vec![locale.view_note_1().into(), locale.view_note_2().into()],
-                click: locale.view_click().into(),
-                attempt: locale.view_try().into(),
+                what: format!(tr_tutorial!(view_what_fmt), view = tr_delivery!(view_as)).into(),
+                notes: vec![
+                    tr_tutorial!(view_note_1).into(),
+                    tr_tutorial!(view_note_2).into(),
+                ],
+                click: format!(tr_tutorial!(view_click_fmt), view = tr_delivery!(view_as)).into(),
+                attempt: format!(tr_tutorial!(view_try_fmt), view = tr_delivery!(view_as)).into(),
                 without: None,
             },
             Self::Surfaces => Lesson {
                 title,
-                what: locale.surfaces_what().into(),
+                what: tr_tutorial!(surfaces_what).into(),
                 notes: vec![
-                    locale.surfaces_note_1().into(),
-                    locale.surfaces_note_2().into(),
-                    locale.surfaces_note_3().into(),
+                    tr_tutorial!(surfaces_note_1).into(),
+                    tr_tutorial!(surfaces_note_2).into(),
+                    tr_tutorial!(surfaces_note_3).into(),
                 ],
-                click: locale.surfaces_click().into(),
-                attempt: locale.surfaces_try().into(),
-                without: Some(locale.surfaces_without()),
+                click: tr_tutorial!(surfaces_click).into(),
+                attempt: tr_tutorial!(surfaces_try).into(),
+                without: Some(tr_tutorial!(surfaces_without)),
             },
             Self::Patches => Lesson {
                 title,
-                what: locale.patches_what().into(),
+                what: tr_tutorial!(patches_what).into(),
                 notes: vec![
-                    locale.patches_note_1().into(),
-                    locale.patches_note_2().into(),
-                    locale.patches_note_3().into(),
-                    locale.patches_note_4().into(),
+                    tr_tutorial!(patches_note_1).into(),
+                    tr_tutorial!(patches_note_2).into(),
+                    tr_tutorial!(patches_note_3).into(),
+                    format!(
+                        tr_tutorial!(patches_note_4_fmt),
+                        menu = tr_delivery!(more_actions),
+                        import = tr_views!(import_skill)
+                    )
+                    .into(),
                 ],
-                click: locale.patches_click().into(),
-                attempt: locale.patches_try().into(),
+                click: tr_tutorial!(patches_click).into(),
+                attempt: tr_tutorial!(patches_try).into(),
                 without: None,
             },
             Self::Policies => Lesson {
                 title,
-                what: locale.policies_what().into(),
+                what: tr_tutorial!(policies_what).into(),
                 notes: vec![
-                    locale.policies_note_1().into(),
-                    locale.policies_note_2().into(),
+                    tr_tutorial!(policies_note_1).into(),
+                    tr_tutorial!(policies_note_2).into(),
                 ],
-                click: locale.policies_click().into(),
-                attempt: locale.policies_try().into(),
-                without: Some(locale.policies_without()),
+                click: tr_tutorial!(policies_click).into(),
+                attempt: tr_tutorial!(policies_try).into(),
+                without: Some(tr_tutorial!(policies_without)),
             },
             Self::Reasons => Lesson {
                 title,
-                what: locale.reasons_what().into(),
+                what: tr_tutorial!(reasons_what).into(),
                 notes: vec![
-                    locale.reasons_note_1().into(),
-                    locale.reasons_note_2().into(),
-                    locale.reasons_note_3().into(),
+                    tr_tutorial!(reasons_note_1).into(),
+                    tr_tutorial!(reasons_note_2).into(),
+                    tr_tutorial!(reasons_note_3).into(),
                 ],
-                click: locale.reasons_click().into(),
-                attempt: locale.reasons_try().into(),
+                click: tr_tutorial!(reasons_click).into(),
+                attempt: tr_tutorial!(reasons_try).into(),
                 without: None,
             },
             Self::Projects => Lesson {
                 title,
-                what: locale.projects_what().into(),
+                what: tr_tutorial!(projects_what).into(),
                 notes: vec![
-                    locale.projects_note_1().into(),
-                    locale.projects_note_2().into(),
-                    locale.projects_note_3().into(),
+                    tr_tutorial!(projects_note_1).into(),
+                    tr_tutorial!(projects_note_2).into(),
+                    tr_tutorial!(projects_note_3).into(),
                 ],
-                click: locale.projects_click().into(),
-                attempt: locale.projects_try().into(),
-                without: Some(locale.projects_without()),
+                click: tr_tutorial!(projects_click).into(),
+                attempt: tr_tutorial!(projects_try).into(),
+                without: Some(tr_tutorial!(projects_without)),
             },
             Self::Tabs => Lesson {
                 title,
-                what: locale.tabs_what().into(),
+                what: tr_tutorial!(tabs_what).into(),
                 notes: vec![
-                    locale.tabs_note_1().into(),
-                    locale.tabs_note_2().into(),
-                    locale.tabs_note_3().into(),
-                    locale.tabs_note_4().into(),
-                    locale.tabs_note_5().into(),
+                    tr_tutorial!(tabs_note_1).into(),
+                    tr_tutorial!(tabs_note_2).into(),
+                    tr_tutorial!(tabs_note_3).into(),
+                    tr_tutorial!(tabs_note_4).into(),
+                    format!(
+                        tr_tutorial!(tabs_note_5_fmt),
+                        save = tr!(save),
+                        all = tr!(save_all),
+                        publish = tr_remote!(publish)
+                    )
+                    .into(),
                 ],
-                click: locale.tabs_click().into(),
-                attempt: locale.tabs_try().into(),
+                click: tr_tutorial!(tabs_click).into(),
+                attempt: tr_tutorial!(tabs_try).into(),
                 without: None,
             },
             Self::Search => Lesson {
                 title,
-                what: locale.search_what().into(),
-                notes: vec![locale.search_note_1().into(), locale.search_note_2().into()],
-                click: locale.search_click().into(),
-                attempt: locale.search_try().into(),
+                what: tr_tutorial!(search_what).into(),
+                notes: vec![
+                    tr_tutorial!(search_note_1).into(),
+                    tr_tutorial!(search_note_2).into(),
+                ],
+                click: tr_tutorial!(search_click).into(),
+                attempt: tr_tutorial!(search_try).into(),
                 without: None,
             },
             Self::Workspace => Lesson {
                 title,
-                what: locale.workspace_what().into(),
+                what: tr_tutorial!(workspace_what).into(),
                 notes: vec![
-                    locale.workspace_note_1().into(),
-                    locale.workspace_note_2().into(),
-                    locale.workspace_note_3().into(),
+                    tr_tutorial!(workspace_note_1).into(),
+                    tr_tutorial!(workspace_note_2).into(),
+                    format!(
+                        tr_tutorial!(workspace_note_3_fmt),
+                        sources = tr_studio!(sources_page),
+                        compile = tr!(compile),
+                        menu = tr_delivery!(more_actions)
+                    )
+                    .into(),
                 ],
-                click: locale.workspace_click().into(),
-                attempt: locale.workspace_try().into(),
+                click: tr_tutorial!(workspace_click).into(),
+                attempt: tr_tutorial!(workspace_try).into(),
                 without: None,
             },
         }

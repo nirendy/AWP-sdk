@@ -1,0 +1,5 @@
+{
+  "id": "shared-rules",
+  "title": "Shared repository rules",
+  "native_checker": "awp"
+}

@@ -31,15 +31,23 @@ fn kind(s: &WorkspaceSnapshot, item: &DeliveryItem) -> &'static str {
 }
 
 fn supports(h: &HarnessRecord, kind: &str) -> bool {
-    h.supported_kinds
-        .iter()
-        .any(|k| k == kind || kind == "guard" && k == "hook")
+    let mut declared = h.supported_kinds.iter().flatten();
+    declared.any(|k| k == kind || kind == "guard" && k == "hook")
 }
 
 fn received(mut finding: AuditFinding, report: &DeliveryReport) -> AuditFinding {
     finding.receiver = Some(report.receiver.id().to_owned());
     finding.harness = report.harness.clone();
     finding
+}
+
+fn as_declared(rule: &PolicyRule) -> PolicyRule {
+    PolicyRule {
+        origin: None,
+        overrides: Vec::new(),
+        resolved_tenets: Vec::new(),
+        ..rule.clone()
+    }
 }
 
 struct Comparison<'a> {
@@ -176,10 +184,17 @@ impl Comparison<'_> {
                     let Some((previous, original)) = rules.insert(&rule.id, (policy, rule)) else {
                         continue;
                     };
+                    let same = as_declared(rule) == as_declared(original);
+                    let origin = |policy, rule| {
+                        &crate::position::declaring_policy(self.snapshot, policy, rule).id
+                    };
+                    if same && origin(policy, rule) == origin(previous, original) {
+                        continue;
+                    }
                     (
                         policy::rule_subject(self.snapshot, policy, rule),
                         format!("{}/{}", previous.id, original.id),
-                        rule == original,
+                        same,
                     )
                 }
                 DeliveryKind::Guard => {
@@ -336,7 +351,10 @@ impl Comparison<'_> {
             for item in &report.items {
                 if item.kind == DeliveryKind::IndependentRole
                     || (item.kind == DeliveryKind::Instruction
-                        && h.instruction_files.contains(&item.id))
+                        && h.instruction_files
+                            .iter()
+                            .flatten()
+                            .any(|file| *file == item.id))
                 {
                     continue;
                 }
@@ -349,7 +367,7 @@ impl Comparison<'_> {
             let mut emit = |finding| findings.push(received(finding, report));
             for (&key, &item) in &items {
                 let label = kind(self.snapshot, item);
-                if !h.supported_kinds.is_empty()
+                if h.supported_kinds.iter().flatten().next().is_some()
                     && !supports(h, label)
                     && reports.iter().any(|(other, _)| supports(other, label))
                 {
@@ -373,7 +391,8 @@ impl Comparison<'_> {
                     .map(str::trim)
                     .filter(|event| !event.is_empty())
                 {
-                    let handles = |h: &HarnessRecord| h.hook_events.iter().any(|e| e == event);
+                    let handles =
+                        |h: &HarnessRecord| h.hook_events.iter().flatten().any(|e| e == event);
                     if !handles(h)
                         && let Some((other, _)) = reports.iter().find(|(h, _)| handles(h))
                     {

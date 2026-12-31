@@ -88,7 +88,7 @@ fn discover<'a>(
     }
     for h in &snapshot.harnesses {
         let order = report.load_orders.entry(h.id.clone()).or_default();
-        for (index, path) in h.instruction_files.iter().enumerate() {
+        for (index, path) in h.instruction_files.iter().flatten().enumerate() {
             if !surfaces.iter().any(|s| matches_file(s, path)) {
                 surfaces.push(InstructionSurface {
                     id: path.clone(),

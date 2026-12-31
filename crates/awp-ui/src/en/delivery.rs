@@ -378,6 +378,9 @@ macro_rules! tr_delivery {
     (used_by_profiles) => {
         "Used by profiles"
     };
+    (declared_empty) => {
+        "None"
+    };
     (not_declared) => {
         "Not declared"
     };

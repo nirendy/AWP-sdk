@@ -68,9 +68,14 @@ fn a_policy_case_reads_as_an_expectation_and_never_as_a_result() {
         name: name.into(),
         rule_id: "cite".into(),
         expected_outcome,
+        case: None,
     };
     let snapshot = WorkspaceSnapshot {
         policies: vec![PolicyProjection {
+            extends: Vec::new(),
+            exclude_rules: Vec::new(),
+            override_rules: Vec::new(),
+            inherited: Vec::new(),
             id: id.clone(),
             title: "Review".into(),
             scope: Scope::Global,

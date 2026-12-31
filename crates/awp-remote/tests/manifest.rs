@@ -426,3 +426,20 @@ software_patches:
     let refused = format!("{:#}", rated(101).unwrap_err());
     assert!(refused.contains("Invalid confidence"), "{refused}");
 }
+
+#[test]
+fn a_harness_cycle_or_unknown_base_rejects_the_manifest() {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("workspace.yml");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/composition.yaml");
+    let phone = load_manifest(&example).unwrap().harnesses.pop().unwrap();
+    assert_eq!(phone.extends.as_deref(), Some("desktop"));
+    for (base, expected) in [("one", "cycle"), ("lost", "No declaration for lost")] {
+        let text = format!(
+            "version: 1\nname: Example\ncache_dir: cache\nsources:\n  - {{kind: local, id: a, label: A, path: a}}\nharnesses:\n  - {{id: one, name: One, extends: {base}}}\n"
+        );
+        fs::write(&path, text).unwrap();
+        let error = format!("{:#}", load_manifest(&path).unwrap_err());
+        assert!(error.contains(expected), "{error}");
+    }
+}

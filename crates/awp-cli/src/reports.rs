@@ -130,31 +130,3 @@ pub(crate) fn search(
     )?;
     Ok(())
 }
-
-pub(crate) fn policies(input: Input, json: bool, out: &mut impl Write) -> Result<()> {
-    let snapshot = input.load()?;
-    if json {
-        return print_json(out, &json!(snapshot.policies));
-    }
-    for p in &snapshot.policies {
-        writeln!(
-            out,
-            "{}  {}  {}  {} expected outcomes (not executed here)",
-            p.id,
-            p.title,
-            p.native_checker,
-            p.test_cases.len()
-        )?;
-        for loadout in &p.shared_in_loadouts {
-            writeln!(out, "  {loadout}")?;
-        }
-        for rule in &p.rules {
-            writeln!(
-                out,
-                "  {}  {:?}  {:?}  {}",
-                rule.id, rule.enforcement, rule.status, rule.description
-            )?;
-        }
-    }
-    Ok(())
-}

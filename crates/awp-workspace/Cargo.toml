@@ -11,11 +11,13 @@ workspace = true
 awp-core.workspace = true
 awp-lang.workspace = true
 anyhow.workspace = true
+globset.workspace = true
 hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
 sha2.workspace = true
+toml_edit.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]

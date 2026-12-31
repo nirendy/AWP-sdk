@@ -92,12 +92,17 @@ struct Coverage<'a> {
 impl<'a> Coverage<'a> {
     fn defaults(bundles: &BundleIndex<'a>, loadout: &'a Loadout) -> Self {
         let mut coverage = Self::default();
-        coverage.include(bundles, &loadout.use_bundles, &loadout.use_principles);
+        coverage.include(
+            bundles,
+            &loadout.use_bundles,
+            &loadout.use_principles,
+            &loadout.exclude,
+        );
         coverage
     }
 
     fn with_skill(mut self, bundles: &BundleIndex<'a>, skill: &'a Skill) -> Self {
-        self.include(bundles, &skill.use_bundles, &skill.use_principles);
+        self.include(bundles, &skill.use_bundles, &skill.use_principles, &[]);
         self.states.extend(
             skill
                 .drop_principles
@@ -119,15 +124,18 @@ impl<'a> Coverage<'a> {
         bundles: &BundleIndex<'a>,
         roots: &'a [BundleId],
         direct: &'a [PrincipleId],
+        exclude: &[String],
     ) {
+        let is_kept = |id: &str| !exclude.iter().any(|excluded| excluded == id);
         let mut pending: Vec<_> = roots.iter().collect();
         let mut visited = HashSet::new();
         while let Some(id) = pending.pop() {
-            if visited.insert(id)
+            if is_kept(id.as_str())
+                && visited.insert(id)
                 && let Some(bundle) = bundles.get(id)
             {
                 pending.extend(&bundle.bundles);
-                for principle in &bundle.principles {
+                for principle in bundle.principles.iter().filter(|id| is_kept(id.as_str())) {
                     self.states
                         .entry(principle)
                         .or_insert(PrincipleCoverage::Bundle);

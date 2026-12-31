@@ -272,7 +272,11 @@ impl Builder<'_> {
         let harnesses = self.session.snapshot.harnesses.iter();
         let kept = harnesses.filter(|item| self.filter.holds(&item.id, &Scope::Workspace));
         kept.map(|item| {
-            let files = item.instruction_files.join(", ");
+            let files = item
+                .instruction_files
+                .as_deref()
+                .unwrap_or_default()
+                .join(", ");
             Line::Row(Row {
                 stop: Stop {
                     key: ["harness", &item.id].join("/"),

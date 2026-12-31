@@ -1,6 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSnapshot {
@@ -144,24 +144,40 @@ impl WorkspaceSnapshot {
         &'a self,
         roots: impl IntoIterator<Item = &'a Loadout>,
     ) -> Vec<(&'a Loadout, &'a SkillId)> {
-        let mut pending: VecDeque<_> = roots.into_iter().collect();
+        self.composed_skills(roots, &[])
+    }
+
+    fn composed_skills<'a>(
+        &'a self,
+        roots: impl IntoIterator<Item = &'a Loadout>,
+        exclude: &'a [String],
+    ) -> Vec<(&'a Loadout, &'a SkillId)> {
+        let outer: BTreeSet<&str> = exclude.iter().map(String::as_str).collect();
+        let mut pending: VecDeque<_> = roots
+            .into_iter()
+            .map(|loadout| (loadout, outer.clone()))
+            .collect();
         let mut visited = HashSet::new();
         let mut seen = HashSet::new();
         let mut skills = Vec::new();
-        while let Some(loadout) = pending.pop_front() {
-            if !visited.insert(&loadout.id) {
+        while let Some((loadout, mut excluded)) = pending.pop_front() {
+            if excluded.contains(loadout.id.as_str()) {
+                continue;
+            }
+            excluded.extend(loadout.exclude.iter().map(String::as_str));
+            if !visited.insert((&loadout.id, excluded.clone())) {
                 continue;
             }
             for id in &loadout.skills {
-                if seen.insert(id) {
+                if !excluded.contains(id.as_str()) && seen.insert(id) {
                     skills.push((loadout, id));
                 }
             }
+            let nested = loadout.nested_loadouts.iter();
             pending.extend(
-                loadout
-                    .nested_loadouts
-                    .iter()
-                    .filter_map(|id| self.loadout(id)),
+                nested
+                    .filter_map(|id| self.loadout(id))
+                    .map(|nested| (nested, excluded.clone())),
             );
         }
         skills
@@ -169,7 +185,7 @@ impl WorkspaceSnapshot {
 
     pub fn profile_tokens(&self, profile: &Profile) -> usize {
         let roots = profile.loadouts.iter().filter_map(|id| self.loadout(id));
-        self.loadout_skills(roots)
+        self.composed_skills(roots, &profile.exclude)
             .into_iter()
             .filter_map(|(_, id)| self.compiled_skill(id))
             .map(|skill| skill.budget.trigger_tokens)

@@ -1,6 +1,6 @@
 use crate::{
-    AttachmentResolver, check, compile, glossary::Prose, graph::Lineage, parser::parse_file,
-    resolve::Resolver,
+    AttachmentResolver, check, compile, compose, glossary::Prose, graph::Lineage,
+    parser::parse_file, resolve::Resolver,
 };
 use awp_core::*;
 
@@ -26,6 +26,7 @@ pub fn analyze(
                 .filter(|item| resolver.declare(item, &source.scope)),
         );
     }
+    compose::policy_tenets(&mut seed, &resolver.symbols);
     check::imports(&mut seed, &resolver.symbols);
     declarations.sort_by(|a, b| a.id.cmp(&b.id));
     for mut item in declarations {
@@ -37,6 +38,8 @@ pub fn analyze(
     seed.references
         .sort_by(|a, b| position(&a.span).cmp(&position(&b.span)));
     seed.diagnostics.extend(resolver.diagnostics);
+    compose::inheritance(&mut seed);
+    compose::exclusions(&mut seed);
     let approved = check::approved(&seed);
     check::validate(&mut seed, &approved);
     let references = check::companions(&mut seed, attachments);

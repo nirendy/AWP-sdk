@@ -28,6 +28,21 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum PolicyAction {
+    #[command(about = "Check a repository against the policy packs and verify their fixtures")]
+    Run {
+        #[command(flatten)]
+        workspace: Workspace,
+        #[arg(long, help = "Repository to check")]
+        repo: Option<PathBuf>,
+        #[arg(long, help = "Policy name or canonical ID")]
+        policy: Vec<String>,
+        #[arg(long, help = "Print JSON")]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum Command {
     #[command(about = "Audit lineage, policies, unused items, conflicts, reviews and delivery")]
     Audit(audit::Audit),
@@ -48,12 +63,17 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    #[command(about = "List policy rules, checkers and loadouts")]
+    #[command(
+        about = "List policy rules, or run their repository checks",
+        args_conflicts_with_subcommands = true
+    )]
     Policies {
         #[command(flatten)]
         workspace: Workspace,
         #[arg(long)]
         json: bool,
+        #[command(subcommand)]
+        action: Option<PolicyAction>,
     },
     #[command(about = "Trace direct relationships and glossary usages")]
     Relations {
@@ -279,9 +299,19 @@ fn run(args: &[String], out: &mut impl Write) -> Result<()> {
             json,
             out,
         ),
-        Command::Policies { workspace, json } => {
-            crate::reports::policies(workspace.input(), json, out)
-        }
+        Command::Policies {
+            action:
+                Some(PolicyAction::Run {
+                    workspace,
+                    repo,
+                    policy,
+                    json,
+                }),
+            ..
+        } => crate::policies::run(workspace.input(), repo.as_deref(), &policy, json, out),
+        Command::Policies {
+            workspace, json, ..
+        } => crate::policies::list(workspace.input(), json, out),
         Command::Relations {
             workspace,
             target,

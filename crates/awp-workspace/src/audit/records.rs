@@ -50,7 +50,8 @@ impl Audit<'_> {
                 if matches!(
                     edge.kind,
                     RelationKind::Drops | RelationKind::Tensions | RelationKind::DecisionTensions
-                ) {
+                ) || matches!(edge.from, AnyEntityId::Policy(_))
+                {
                     return false;
                 }
                 let group = match &edge.from {

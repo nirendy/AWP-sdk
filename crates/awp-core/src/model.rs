@@ -1,7 +1,7 @@
 use crate::{
-    AdviserId, AnyEntityId, BundleId, DecisionId, FileId, GuardId, LoadoutId, ModuleId, OutcomeId,
-    OverlayId, PolicyId, PremiseId, PrincipleId, ProfileId, ProjectId, Scope, SkillId, Span,
-    TermId, VisionId, WorkflowId,
+    AdviserId, AnyEntityId, BundleId, DecisionId, FileId, GuardId, InheritedItem, LoadoutId,
+    ModuleId, OutcomeId, OverlayId, PolicyId, PremiseId, PrincipleId, ProfileId, ProjectId, Scope,
+    SkillId, Span, TermId, VisionId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -181,140 +181,13 @@ impl From<String> for GuardMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Skill {
-    pub id: SkillId,
-    pub symbol: String,
-    pub module: ModuleId,
-    pub kind: SkillKind,
-    pub title: String,
-    pub trigger: String,
-    pub description: Option<String>,
-    pub goal: Option<String>,
-    pub use_principles: Vec<PrincipleId>,
-    pub use_bundles: Vec<BundleId>,
-    pub drop_principles: Vec<PrincipleId>,
-    pub outcomes: Vec<OutcomeId>,
-    pub phases: Vec<Phase>,
-    pub routes: Vec<Route>,
-    pub escalations: Vec<String>,
-    pub attachments: Vec<Attachment>,
-    pub notes: Vec<SkillNote>,
-    pub body: Option<String>,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SkillKind {
-    Rule,
-    Workflow,
-    Prompt,
-    Router,
-    Reference,
-    Template,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Phase {
-    pub order: usize,
-    pub symbol: String,
-    pub instruction: String,
-    pub exit_gate: Option<String>,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Route {
-    pub when: String,
-    pub action: RouteAction,
-    pub target: SkillId,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RouteAction {
-    Invoke,
-    Consult,
-    TellUser,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillNote {
-    pub title: String,
-    pub lines: Vec<String>,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Attachment {
-    pub path: String,
-    pub sha256: Option<String>,
-    pub exists: bool,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Workflow {
-    #[serde(default)]
-    pub group: Option<String>,
-    #[serde(default)]
-    pub kind: Option<String>,
-    #[serde(default)]
-    pub backing_doc: Option<FileId>,
-    #[serde(default)]
-    pub triggers: Vec<String>,
-    #[serde(default)]
-    pub loadout: Option<LoadoutId>,
-    #[serde(default)]
-    pub edges: Vec<WorkflowEdge>,
-    pub id: WorkflowId,
-    pub symbol: String,
-    pub module: ModuleId,
-    pub title: String,
-    pub goal: Option<String>,
-    pub steps: Vec<WorkflowStep>,
-    pub principles: Vec<PrincipleId>,
-    pub premises: Vec<PremiseId>,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkflowStep {
-    #[serde(default)]
-    pub note: Option<String>,
-    #[serde(default)]
-    pub tenets: Vec<AnyEntityId>,
-    #[serde(default)]
-    pub entry: bool,
-    #[serde(default)]
-    pub loadout: Option<LoadoutId>,
-    #[serde(default)]
-    pub triggers: Vec<String>,
-    #[serde(default)]
-    pub skill_ref: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overlay: Option<OverlayId>,
-    pub order: usize,
-    pub symbol: String,
-    pub title: String,
-    pub skill: Option<SkillId>,
-    pub manual_gate: bool,
-    pub next: Vec<String>,
-    pub span: Span,
-}
-
-impl WorkflowStep {
-    pub fn invocation(&self) -> Option<AnyEntityId> {
-        self.skill
-            .clone()
-            .map(Into::into)
-            .or_else(|| self.overlay.clone().map(Into::into))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Loadout {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<LoadoutId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherited: Vec<InheritedItem>,
     #[serde(default)]
     pub policies: Vec<PolicyId>,
     pub id: LoadoutId,
@@ -332,6 +205,12 @@ pub struct Loadout {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<ProfileId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherited: Vec<InheritedItem>,
     pub id: ProfileId,
     pub symbol: String,
     pub module: ModuleId,
@@ -541,12 +420,4 @@ pub struct ProjectAdapterSummary {
     pub dispatcher: Option<String>,
     pub markers: Vec<String>,
     pub modules: Vec<AdapterModuleSummary>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkflowEdge {
-    pub from: String,
-    pub to: String,
-    pub kind: String,
-    pub label: Option<String>,
 }

@@ -1,4 +1,5 @@
 mod manifest;
+mod policies;
 mod scopes;
 
 use super::*;

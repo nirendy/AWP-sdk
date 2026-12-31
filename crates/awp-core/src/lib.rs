@@ -1,6 +1,7 @@
 mod analysis;
 mod audit;
 mod catalog;
+mod composition;
 mod coverage;
 mod delivery;
 mod diagnostics;
@@ -10,17 +11,22 @@ mod model;
 mod navigation;
 mod patch;
 mod policy;
+mod policy_composition;
+mod policy_run;
 mod relations;
 mod remote;
 mod review;
+mod skill;
 mod snapshot;
 mod software;
 mod span;
 mod surfaces;
+mod workflow;
 
 pub use analysis::*;
 pub use audit::*;
 pub use catalog::*;
+pub use composition::*;
 pub use delivery::*;
 pub use diagnostics::*;
 pub use ide::*;
@@ -29,13 +35,17 @@ pub use model::*;
 pub use navigation::*;
 pub use patch::*;
 pub use policy::*;
+pub use policy_composition::*;
+pub use policy_run::*;
 pub use relations::*;
 pub use remote::*;
 pub use review::*;
+pub use skill::*;
 pub use snapshot::WorkspaceSnapshot;
 pub use software::*;
 pub use span::*;
 pub use surfaces::*;
+pub use workflow::*;
 
 #[cfg(test)]
 mod tests;

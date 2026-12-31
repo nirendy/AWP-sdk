@@ -1,6 +1,6 @@
 use crate::{
     AttachmentResolver,
-    diagnostics::{error, syntax},
+    diagnostics::{error, syntax, warning},
     graph::dependencies,
 };
 use awp_core::*;
@@ -33,26 +33,32 @@ pub(crate) fn imports(
         if imported.contains(&skill.span.file) {
             continue;
         }
-        skill_fields(
-            skill.kind,
-            &skill.span,
-            |field| match field {
-                "trigger" => !skill.trigger.trim().is_empty(),
-                "body" => skill.body.as_ref().is_some_and(|s| !s.trim().is_empty()),
-                "phase" => !skill.phases.is_empty(),
-                "route" => !skill.routes.is_empty(),
-                "goal" => skill.goal.is_some(),
-                "use" => !skill.use_principles.is_empty() || !skill.use_bundles.is_empty(),
-                "drop" => !skill.drop_principles.is_empty(),
-                "prove" => !skill.outcomes.is_empty(),
-                "attach" => !skill.attachments.is_empty(),
-                "escalate" => !skill.escalations.is_empty(),
-                "note" => !skill.notes.is_empty(),
-                _ => unreachable!(),
-            },
-            &mut snapshot.diagnostics,
-        );
+        resolved_fields(skill, &mut snapshot.diagnostics);
     }
+}
+
+pub(crate) fn inherited_fields(snapshot: &mut WorkspaceSnapshot) {
+    for skill in snapshot.skills.iter().filter(|item| item.extends.is_some()) {
+        resolved_fields(skill, &mut snapshot.diagnostics);
+    }
+}
+
+fn resolved_fields(skill: &Skill, diagnostics: &mut Vec<Diagnostic>) {
+    let present = |field: &str| match field {
+        "trigger" => !skill.trigger.trim().is_empty(),
+        "body" => skill.body.as_ref().is_some_and(|s| !s.trim().is_empty()),
+        "phase" => !skill.phases.is_empty(),
+        "route" => !skill.routes.is_empty(),
+        "goal" => skill.goal.is_some(),
+        "use" => !skill.use_principles.is_empty() || !skill.use_bundles.is_empty(),
+        "drop" => !skill.drop_principles.is_empty(),
+        "prove" => !skill.outcomes.is_empty(),
+        "attach" => !skill.attachments.is_empty(),
+        "escalate" => !skill.escalations.is_empty(),
+        "note" => !skill.notes.is_empty(),
+        _ => unreachable!(),
+    };
+    skill_fields(skill.kind, &skill.span, present, diagnostics);
 }
 
 pub(crate) fn skill_fields(
@@ -112,12 +118,14 @@ pub(crate) fn companions(
 ) -> BTreeMap<PrincipleId, Attachment> {
     let diagnostics = &mut snapshot.diagnostics;
     let files: BTreeMap<_, _> = snapshot.files.iter().map(|file| (&file.id, file)).collect();
+    let mut missing = BTreeSet::new();
     let mut verify = |path: &str, span: &Span| {
         let digest = files
             .get(&span.file)
             .filter(|_| safe_path(path))
             .and_then(|owner| resolver.resolve(owner, path));
-        if digest.is_none() {
+        if digest.is_none() && missing.insert((path.to_owned(), span.start_byte, span.file.clone()))
+        {
             diagnostics.push(error(
                 span,
                 DiagnosticCode::MissingAttachment { path: path.into() },
@@ -224,13 +232,6 @@ pub fn approved_with(
         if approved.len() == before {
             return approved;
         }
-    }
-}
-
-fn warning(span: &Span, code: DiagnosticCode) -> Diagnostic {
-    Diagnostic {
-        severity: DiagnosticSeverity::Warning,
-        ..error(span, code)
     }
 }
 
@@ -370,12 +371,18 @@ pub(crate) fn validate(snapshot: &mut WorkspaceSnapshot, approved: &BTreeSet<Any
         .map(|b| (&b.id, (b.symbol.as_str(), &b.span, b.bundles.as_slice())))
         .collect();
     diagnostics.extend(cycles(bundles));
+    let mut repeated = Vec::new();
     for skill in &mut snapshot.skills {
         skill.phases.sort_by_key(|phase| phase.order);
         check_order(
             skill.phases.iter().map(|p| (p.order, &p.symbol, &p.span)),
-            diagnostics,
+            &mut repeated,
         );
+    }
+    for diagnostic in repeated {
+        if !diagnostics.contains(&diagnostic) {
+            diagnostics.push(diagnostic);
+        }
     }
     for flow in &mut snapshot.workflows {
         flow.steps.sort_by_key(|step| step.order);

@@ -429,6 +429,9 @@ fn project_loadouts_limit_overlay_tabs_and_contract_interactions() {
     snapshot.projects = super::remote::federated().projects;
     snapshot.projects[0].bound_loadouts = vec![loadout.clone()];
     snapshot.loadouts.push(Loadout {
+        extends: None,
+        exclude: Vec::new(),
+        inherited: Vec::new(),
         policies: Vec::new(),
         id: loadout,
         symbol: "tools".into(),

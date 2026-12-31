@@ -63,6 +63,8 @@ fn missing_workflow_phases_reject_awp_skills_but_not_markdown_imports() {
     let scope = Scope::Adviser(AdviserId::new("demo#adviser:editor"));
     let markdown = source("edit/SKILL.md", &scope, "Edit a draft.");
     let skill = Skill {
+        extends: None,
+        inherited: Vec::new(),
         id: SkillId::new("catalog#skill:edit"),
         symbol: "Edit".into(),
         module: ModuleId::new("catalog"),

@@ -226,6 +226,7 @@ impl Audit<'_> {
                 .index
                 .uses(id)
                 .iter()
+                .filter(|edge| !matches!(edge.from, AnyEntityId::Policy(_)))
                 .filter(|edge| {
                     matches!(
                         edge.kind,

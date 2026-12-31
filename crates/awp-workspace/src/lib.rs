@@ -13,6 +13,7 @@ mod load;
 mod lock;
 mod measure;
 mod navigate;
+mod policy_run;
 mod position;
 mod projects;
 mod relations;
@@ -32,7 +33,7 @@ pub use emit::{
     CompileReport, DriftEntry, DriftReport, DriftState, check_drift, compile_to_dir, output_paths,
 };
 pub use federated::{
-    SkipReason, SkippedPath, inspect_sources, load_configured, load_federated,
+    SkipReason, SkippedPath, inherited_harnesses, inspect_sources, load_configured, load_federated,
     load_federated_with_delivery,
 };
 pub use groups::*;
@@ -41,6 +42,7 @@ pub use load::{LoadOptions, digest, is_compiled, load_workspace, reanalyze};
 pub use lock::is_editable;
 pub use measure::{MeasureReport, ProfileMeasure, SkillMeasure, measure};
 pub use navigate::{find_references, goto_definition, hover, resolve_symbol, symbol_at};
+pub use policy_run::{run_policies, run_selected_policies};
 pub use projects::{ProjectGraph, ProjectLinks, project_graph};
 pub use relations::relation_index;
 pub use rename::plan_rename;

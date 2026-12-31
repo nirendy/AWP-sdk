@@ -1,4 +1,5 @@
 mod composition;
+mod lineage;
 pub(crate) use composition::{bound_profile, mounted_skill};
 
 use crate::{load::digest, position::span};
@@ -77,6 +78,7 @@ pub fn resolve_delivery(
         harness,
         evidence: BTreeMap::new(),
         positions: BTreeMap::new(),
+        excluders: lineage::excluders(snapshot),
         report: DeliveryReport {
             receiver: receiver.clone(),
             harness: selected.map(str::to_owned),
@@ -87,6 +89,7 @@ pub fn resolve_delivery(
             has_unknown_sizes: false,
             items: Vec::new(),
             left_out_not_approved: Vec::new(),
+            excluded: Vec::new(),
         },
     };
     for observation in &snapshot.delivery_observations {
@@ -124,11 +127,13 @@ pub fn resolve_delivery(
         if !matches!(receiver, Harness(_)) {
             path.push(h.id.clone());
         }
-        for file in &h.instruction_files {
-            resolver.instruction(file, &path);
+        let files = resolver.harness_path(h, "instruction_files", &path);
+        for file in h.instruction_files.iter().flatten() {
+            resolver.instruction(file, &files);
         }
-        for role in &h.independent_roles {
-            resolver.add(Item::new(role, DeliveryKind::IndependentRole, None), &path);
+        let roles = resolver.harness_path(h, "independent_roles", &path);
+        for role in h.independent_roles.iter().flatten() {
+            resolver.add(Item::new(role, DeliveryKind::IndependentRole, None), &roles);
         }
     }
     match receiver {
@@ -140,7 +145,7 @@ pub fn resolve_delivery(
         Project(id) => {
             let project = snapshot.project(id).context("Unknown project")?;
             resolver.guards(&project.scope, &root);
-            resolver.add_ons(&project.bound_add_ons, &root);
+            resolver.add_ons(&project.bound_add_ons, None, &root);
             for name in &project.bound_profiles {
                 let profile = composition::bound_profile(snapshot, id, name)?;
                 resolver.profile(profile, &branch(&root, profile.id.as_str()));
@@ -176,6 +181,7 @@ struct Resolver<'a> {
     harness: Option<&'a HarnessRecord>,
     evidence: BTreeMap<&'a str, &'a DeliveryEvidence>,
     positions: BTreeMap<String, usize>,
+    excluders: BTreeMap<&'a str, &'a [String]>,
     report: DeliveryReport,
 }
 
@@ -222,6 +228,9 @@ impl Resolver<'_> {
     }
 
     fn omit(&mut self, id: &str, reason: &str, span: Option<&Span>, path: &[String]) {
+        if self.withhold(id, span, path) {
+            return;
+        }
         let omitted = &mut self.report.left_out_not_approved;
         let path = branch(path, id);
         if let Some(existing) = omitted.iter_mut().find(|o| o.id == id) {
@@ -239,6 +248,9 @@ impl Resolver<'_> {
     }
 
     fn add(&mut self, item: Item<'_>, parent: &[String]) {
+        if self.withhold(item.id, item.span.as_ref(), parent) {
+            return;
+        }
         let path = branch(parent, item.id);
         let report = &mut self.report;
         if let Some(&index) = self.positions.get(item.id) {

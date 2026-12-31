@@ -63,7 +63,23 @@ pub fn dependency_edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<RelationEdge> 
         links!(guard, Tensions, guard.tensions_tenets);
         links!(guard, Tensions, guard.tensions);
     }
+    for policy in &snapshot.policies {
+        links!(policy, Extends, policy.extends);
+        for rule in &policy.rules {
+            links!(policy, Serves, rule.resolved_tenets);
+        }
+    }
+    macro_rules! excluded {
+        ($owner:expr) => {
+            for id in &$owner.exclude {
+                if let Ok(target) = id.parse::<AnyEntityId>() {
+                    link!($owner, Drops, target);
+                }
+            }
+        };
+    }
     for skill in &snapshot.skills {
+        links!(skill, Extends, skill.extends);
         links!(skill, Uses, skill.use_principles);
         links!(skill, Uses, skill.use_bundles);
         links!(skill, Drops, skill.drop_principles);
@@ -82,12 +98,16 @@ pub fn dependency_edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<RelationEdge> 
         }
     }
     for loadout in &snapshot.loadouts {
+        links!(loadout, Extends, loadout.extends);
+        excluded!(loadout);
         links!(loadout, Uses, loadout.use_principles);
         links!(loadout, Uses, loadout.use_bundles);
         links!(loadout, Includes, loadout.skills);
         links!(loadout, Includes, loadout.policies);
     }
     for profile in &snapshot.profiles {
+        links!(profile, Extends, profile.extends);
+        excluded!(profile);
         links!(profile, Includes, profile.loadouts);
     }
     for overlay in &snapshot.overlays {
@@ -106,8 +126,12 @@ pub fn dependency_edges(snapshot: &WorkspaceSnapshot) -> BTreeSet<RelationEdge> 
 pub(crate) fn dependencies(
     snapshot: &WorkspaceSnapshot,
 ) -> impl Iterator<Item = (AnyEntityId, AnyEntityId)> + use<> {
+    let is_exclusion = |edge: &RelationEdge| {
+        edge.kind == RelationKind::Drops && edge.from.kind() != SymbolKind::Skill
+    };
     dependency_edges(snapshot)
         .into_iter()
+        .filter(move |edge| !is_exclusion(edge))
         .map(|edge| (edge.from, edge.to))
 }
 
@@ -175,6 +199,15 @@ pub fn compile_graph_json(snapshot: &WorkspaceSnapshot) -> Value {
         visions, decisions, premises, principles, outcomes, bundles, terms, guards, skills,
         workflows, loadouts, profiles, overlays
     );
+    let reached = reachable(nodes.keys().cloned().collect(), &edges);
+    for policy in &snapshot.policies {
+        let id = AnyEntityId::from(policy.id.clone());
+        if local.is_empty() || reached.contains(&id) {
+            let mut node = json!(policy);
+            node["kind"] = json!(SymbolKind::Policy);
+            nodes.insert(id, node);
+        }
+    }
     let edges: Vec<_> = edges
         .into_iter()
         .filter(|edge| nodes.contains_key(&edge.from) && nodes.contains_key(&edge.to))
@@ -197,6 +230,38 @@ pub(crate) struct Lineage {
     labels: BTreeMap<AnyEntityId, String>,
     alternatives: BTreeMap<PrincipleId, Vec<AnyEntityId>>,
     drops: BTreeSet<(SkillId, PrincipleId)>,
+    defaults: BTreeMap<LoadoutId, BTreeMap<PrincipleId, Vec<AnyEntityId>>>,
+}
+
+fn bundled(
+    snapshot: &WorkspaceSnapshot,
+    loadout: &Loadout,
+) -> BTreeMap<PrincipleId, Vec<AnyEntityId>> {
+    let is_kept = |id: &str| !loadout.exclude.iter().any(|excluded| excluded == id);
+    let mut pending: VecDeque<_> = loadout
+        .use_bundles
+        .iter()
+        .map(|id| (id, Vec::new()))
+        .collect();
+    let mut visited = BTreeSet::new();
+    let mut found = BTreeMap::new();
+    while let Some((id, outer)) = pending.pop_front() {
+        let Some(bundle) = snapshot.bundle(id).filter(|_| is_kept(id.as_str())) else {
+            continue;
+        };
+        if !visited.insert(id) {
+            continue;
+        }
+        let mut chain = vec![AnyEntityId::from(id.clone())];
+        chain.extend(outer);
+        for principle in bundle.principles.iter().filter(|id| is_kept(id.as_str())) {
+            found
+                .entry(principle.clone())
+                .or_insert_with(|| chain.clone());
+        }
+        pending.extend(bundle.bundles.iter().map(|id| (id, chain.clone())));
+    }
+    found
 }
 
 impl Lineage {
@@ -217,6 +282,11 @@ impl Lineage {
                 .labels
                 .insert(decision.id.clone().into(), decision.title.clone());
         }
+        for policy in &snapshot.policies {
+            graph
+                .labels
+                .insert(policy.id.clone().into(), policy.title.clone());
+        }
         for patch in &snapshot.software_patches {
             if patch.status.approval_group() != ApprovalGroup::Retired {
                 graph
@@ -229,6 +299,10 @@ impl Lineage {
                 graph.alternatives.insert(principle.id.clone(), Vec::new());
             }
         }
+        for loadout in &snapshot.loadouts {
+            let kept = bundled(snapshot, loadout);
+            graph.defaults.insert(loadout.id.clone(), kept);
+        }
         for edge in dependency_edges(snapshot) {
             if edge.kind == RelationKind::Drops {
                 if let (AnyEntityId::Skill(skill), AnyEntityId::Principle(principle)) =
@@ -236,7 +310,7 @@ impl Lineage {
                 {
                     graph.drops.insert((skill, principle));
                 }
-            } else if graph.labels.contains_key(&edge.from) {
+            } else if edge.kind != RelationKind::Extends && graph.labels.contains_key(&edge.from) {
                 if let AnyEntityId::Principle(id) = &edge.from
                     && let Some(parents) = graph.alternatives.get_mut(id)
                 {
@@ -246,6 +320,28 @@ impl Lineage {
             }
         }
         graph
+    }
+
+    fn route(
+        &self,
+        path: &[AnyEntityId],
+        origin: Option<&PrincipleId>,
+        next: &AnyEntityId,
+    ) -> Option<Vec<AnyEntityId>> {
+        if let AnyEntityId::Loadout(loadout) = next
+            && let Some(AnyEntityId::Bundle(_)) = path.last()
+        {
+            let principle = origin?;
+            let bundles = self.defaults.get(loadout)?.get(principle)?;
+            let start = AnyEntityId::from(principle.clone());
+            let kept = path.iter().take_while(|id| **id != start).cloned();
+            return Some(
+                kept.chain([start.clone()])
+                    .chain(bundles.iter().cloned())
+                    .collect(),
+            );
+        }
+        Some(path.to_vec())
     }
 
     pub fn report(&self, premise: &PremiseId) -> FalsificationReport {
@@ -262,6 +358,9 @@ impl Lineage {
                 continue;
             };
             for id in next {
+                let Some(mut chain) = self.route(&path, origin.as_ref(), id) else {
+                    continue;
+                };
                 let (origin, severity) = match id {
                     AnyEntityId::Principle(principle) => {
                         let standing = |parent: &AnyEntityId| {
@@ -298,7 +397,6 @@ impl Lineage {
                 )) {
                     continue;
                 }
-                let mut chain = path.clone();
                 chain.push(id.clone());
                 if affected.get(id).is_none_or(|item| {
                     severity == ImpactSeverity::Falls && item.severity == ImpactSeverity::Weakened

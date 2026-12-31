@@ -111,6 +111,10 @@ fn targets(kind: SymbolKind, field: &str) -> &'static [SymbolKind] {
         (_, "use") => &[Principle, Bundle],
         (_, "prove") => &[Outcome],
         (_, "from") => &[Premise],
+        (Skill, "extends") => &[Skill],
+        (Loadout, "extends") => &[Loadout],
+        (Profile, "extends") => &[Profile],
+        (_, "exclude") => &[Skill, Loadout, Policy, Principle, Bundle, Overlay, Guard],
         (Profile, "include") => &[Loadout],
         (_, "include" | "compiles_to") => &[Skill],
         _ => &[],
@@ -262,7 +266,11 @@ impl<'a> Context<'a> {
         if self.values == 0 && field != "standalone" {
             return (symbols, choices(owner, field).to_vec());
         }
-        let symbols = if field == "compiles_to" { &[] } else { symbols };
+        let symbols = if matches!(field, "compiles_to" | "extends") {
+            &[]
+        } else {
+            symbols
+        };
         (symbols, fields(owner))
     }
 }

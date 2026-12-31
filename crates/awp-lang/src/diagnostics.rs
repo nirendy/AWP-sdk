@@ -9,6 +9,13 @@ pub(crate) fn error(span: &Span, code: DiagnosticCode) -> Diagnostic {
     }
 }
 
+pub(crate) fn warning(span: &Span, code: DiagnosticCode) -> Diagnostic {
+    Diagnostic {
+        severity: DiagnosticSeverity::Warning,
+        ..error(span, code)
+    }
+}
+
 pub(crate) fn syntax(span: &Span, detail: impl Into<String>) -> Diagnostic {
     error(
         span,

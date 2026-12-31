@@ -292,9 +292,10 @@ pub fn harness_card(
         ui.set_width(ui.available_width());
         section_header(ui, IconKind::Bolt, &harness.name, None, theme);
         let unknown = tr_delivery!(not_declared);
-        let listed = |items: &[String]| match items.is_empty() {
-            true => unknown.to_owned(),
-            false => items.join(", "),
+        let listed = |items: &Option<Vec<String>>| match items.as_deref() {
+            None => unknown.to_owned(),
+            Some([]) => tr_delivery!(declared_empty).to_owned(),
+            Some(items) => items.join(", "),
         };
         let limit = harness
             .file_char_limit

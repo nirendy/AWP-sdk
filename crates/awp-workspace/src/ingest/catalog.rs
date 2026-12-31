@@ -14,16 +14,17 @@ use std::collections::BTreeMap;
 struct Selection {
     loadouts: Vec<LoadoutId>,
     add_ons: Vec<String>,
+    exclude: Vec<String>,
 }
 
-struct Manifest<'a> {
-    source: &'a SourceFile,
-    module: ModuleId,
-    value: Value,
+pub(super) struct Manifest<'a> {
+    pub source: &'a SourceFile,
+    pub module: ModuleId,
+    pub value: Value,
 }
 
 pub(super) struct Catalog<'a> {
-    folders: BTreeMap<&'a str, BTreeMap<&'a str, Manifest<'a>>>,
+    pub folders: BTreeMap<&'a str, BTreeMap<&'a str, Manifest<'a>>>,
 }
 
 impl<'a> Catalog<'a> {
@@ -203,8 +204,46 @@ impl Manifest<'_> {
             always_on_budget: None,
             add_ons: Vec::new(),
             loadouts: Vec::new(),
+            extends: None,
+            exclude: Vec::new(),
+            inherited: Vec::new(),
             span: span(self.source, range),
         })
+    }
+
+    fn excluded(&self, value: &Value, shelf: &mut Shelf<'_>) -> Vec<String> {
+        let names = read::strings(value, "exclude");
+        let names = names.iter();
+        names
+            .flat_map(|name| shelf.excluded(self.source, &self.module, name))
+            .collect()
+    }
+
+    fn base(&self, entry: &Value, from: usize, shelf: &mut Shelf<'_>) -> Option<ProfileId> {
+        let name = read::text(entry, &["extends"])?;
+        let known = read::items(&self.value, "profiles")
+            .iter()
+            .filter_map(|entry| read::text(entry, &["id", "name"]))
+            .filter_map(|symbol| {
+                let id = ProfileId::from_symbol(&self.module, symbol).ok()?;
+                (symbol == name || id.as_str() == name).then_some(id)
+            })
+            .next();
+        let from = self.position(from, "extends");
+        let range = read::quoted(&self.source.content, from, name).unwrap_or_default();
+        match &known {
+            Some(id) => shelf.references.push(SymbolReference {
+                symbol_id: id.clone().into(),
+                span: span(self.source, range),
+            }),
+            None => {
+                let symbol = name.to_owned();
+                let code = DiagnosticCode::UnresolvedSymbol { symbol };
+                let warning = read::warning(self.source, range, code);
+                shelf.diagnostics.push(warning);
+            }
+        }
+        known
     }
 
     fn profiles(&self, shelf: &mut Shelf<'_>) -> Vec<Profile> {
@@ -221,6 +260,8 @@ impl Manifest<'_> {
             profile.loadouts = self.bind(from, &members(entry), shelf);
             profile.add_ons = add_ons(entry);
             profile.harnesses = read::strings(entry, "harnesses");
+            profile.extends = self.base(entry, from, shelf);
+            profile.exclude = self.excluded(entry, shelf);
             profile.loadouts.retain(|id| shelf.holds(id));
             profiles.push(profile);
         }
@@ -232,6 +273,7 @@ impl Manifest<'_> {
                 profiles.push(profile);
             }
         }
+        compose_profiles(&mut profiles);
         profiles
     }
 
@@ -251,6 +293,7 @@ impl Manifest<'_> {
         {
             extend(&mut selected.loadouts, profile.loadouts.iter().cloned());
             extend(&mut selected.add_ons, profile.add_ons.iter().cloned());
+            extend(&mut selected.exclude, profile.exclude.iter().cloned());
         }
         if let Some(shared) = self.value.get("hostGlobalProject") {
             let from = self.position(0, "hostGlobalProject");
@@ -259,6 +302,7 @@ impl Manifest<'_> {
                 self.bind(from, &members(shared), shelf),
             );
             extend(&mut selected.add_ons, add_ons(shared));
+            extend(&mut selected.exclude, self.excluded(shared, shelf));
         }
         selected
     }
@@ -292,8 +336,17 @@ impl Manifest<'_> {
             extend(&mut profile.add_ons, add_ons(host));
             if let Some(policy) = policy {
                 let selected = policy.host(symbol, shelf);
+                let holds = |id: &String| {
+                    let loadouts = profile.loadouts.iter().chain(&selected.loadouts);
+                    let mut add_ons = profile.add_ons.iter().chain(&selected.add_ons);
+                    add_ons.any(|known| known == id)
+                        || loadouts.map(LoadoutId::as_str).any(|known| known == id)
+                };
+                let shared = always_on.exclude.iter().filter(|id| !holds(id));
+                profile.exclude = shared.cloned().collect();
                 extend(&mut profile.loadouts, selected.loadouts);
                 extend(&mut profile.add_ons, selected.add_ons);
+                extend(&mut profile.exclude, selected.exclude);
             }
             profile.loadouts.retain(|id| shelf.holds(id));
             profiles.push(profile);
@@ -313,173 +366,7 @@ impl Manifest<'_> {
         Selection {
             loadouts: self.bind(self.position(shared, symbol), &members(host), shelf),
             add_ons: add_ons(host),
+            exclude: self.excluded(host, shelf),
         }
     }
-}
-
-impl Catalog<'_> {
-    pub fn assets(
-        &self,
-        loadouts: &[Loadout],
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> Vec<CatalogAddOn> {
-        let mut assets = Vec::new();
-        for index in self
-            .folders
-            .values()
-            .filter_map(|folder| folder.get(CATALOG_INDEX))
-        {
-            let mut from = 0;
-            for asset in read::items(&index.value, "assets") {
-                let Some(id) = read::text(asset, &["id"]) else {
-                    continue;
-                };
-                let range = read::quoted(&index.source.content, from, id).unwrap_or_default();
-                from = range.end;
-                let parsed = serde_yaml_ng::from_value::<Asset>(asset.clone());
-                let mut fields = match parsed {
-                    Ok(asset) => asset,
-                    Err(error) => {
-                        diagnostics.push(read::warning(
-                            index.source,
-                            range,
-                            DiagnosticCode::SyntaxError {
-                                detail: format!("Invalid add-on {id}: {error}"),
-                            },
-                        ));
-                        continue;
-                    }
-                };
-                let mut patches = asset
-                    .get("config")
-                    .and_then(|config| read::text(config, &["indexPath"]));
-                if let AddOnSource::Repository {
-                    revision,
-                    patches_index,
-                    ..
-                } = &mut fields.source
-                {
-                    if revision.is_none()
-                        && let Some(policy) = asset.get("versionPolicy")
-                    {
-                        *revision = read::text(policy, &["value"]).map(Into::into);
-                    }
-                    patches = patches_index.as_deref().or(patches);
-                }
-                let root = index
-                    .source
-                    .id
-                    .as_str()
-                    .strip_suffix("catalog/catalog.json")
-                    .unwrap_or_default();
-                let patch_series =
-                    patches.and_then(|path| FileId::try_from(format!("{root}{path}")).ok());
-                let bound = loadouts
-                    .iter()
-                    .filter(|loadout| {
-                        loadout.module == index.module
-                            && loadout.add_ons.iter().any(|key| key == id)
-                    })
-                    .map(|item| item.id.clone())
-                    .collect();
-                let slug = id.split_once(':').map_or(id, |(_, name)| name);
-                let text = |key: &str| read::text(asset, &[key]).unwrap_or_default().to_owned();
-                assets.push(CatalogAddOn {
-                    id: id.to_owned(),
-                    kind: fields.kind,
-                    name: read::text(asset, &["name"]).unwrap_or(slug).into(),
-                    install_name: read::text(asset, &["installName"]).unwrap_or(slug).into(),
-                    description: text("description"),
-                    reason: text("reason"),
-                    ownership: text("ownership"),
-                    status: text("status"),
-                    triage: read::text(asset, &["triage"]).map(Into::into),
-                    compatibility: read::strings(asset, "compatibility"),
-                    source: fields.source,
-                    requires: read::strings(asset, "requires"),
-                    loadouts: bound,
-                    patch_series,
-                    span: span(index.source, range),
-                });
-            }
-        }
-        assets
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct Asset {
-    kind: AddOnKind,
-    #[serde(default = "local")]
-    source: AddOnSource,
-}
-
-fn local() -> AddOnSource {
-    AddOnSource::Local {
-        path: String::new(),
-    }
-}
-
-pub(super) fn overlay(asset: &CatalogAddOn, module: ModuleId, skills: &[Skill]) -> Option<Overlay> {
-    if asset.kind != AddOnKind::Skill {
-        return None;
-    }
-    let (upstream, path, pin, mode) = match &asset.source {
-        AddOnSource::Local { .. } => return None,
-        AddOnSource::Repository {
-            url,
-            path,
-            revision,
-            patches_index,
-        } => (
-            url.clone(),
-            path.clone(),
-            revision.clone().unwrap_or_default(),
-            if patches_index.is_some() {
-                OverlayMode::Patched
-            } else {
-                OverlayMode::AsIs
-            },
-        ),
-        AddOnSource::Npx { spec } => (
-            spec.clone(),
-            String::new(),
-            spec.rsplit_once('@')
-                .filter(|(name, _)| !name.is_empty())
-                .map(|(_, pin)| pin.to_owned())
-                .unwrap_or_default(),
-            OverlayMode::AsIs,
-        ),
-    };
-    let symbol = asset.id.strip_prefix("skill:").unwrap_or(&asset.id);
-    let installed = skills
-        .iter()
-        .filter(|skill| {
-            read::source_of(&skill.module) == module.as_str()
-                && skill.module.as_str().contains(".loadouts.")
-                && [skill.symbol.as_str(), read::folder_name(&skill.span.file)]
-                    .iter()
-                    .any(|name| *name == asset.install_name || *name == symbol)
-        })
-        .find(|skill| {
-            asset.loadouts.is_empty()
-                || asset.loadouts.iter().any(|id| {
-                    read::module(&Scope::Loadout(id.clone())).as_ref() == Some(&skill.module)
-                })
-        });
-    let target = installed
-        .map(|skill| skill.id.clone())
-        .or_else(|| SkillId::from_symbol(&module, symbol).ok())?;
-    Some(Overlay {
-        id: OverlayId::from_symbol(&module, symbol).ok()?,
-        symbol: symbol.into(),
-        module,
-        upstream,
-        path,
-        pin,
-        mode,
-        drops: Vec::new(),
-        target,
-        span: asset.span.clone(),
-    })
 }

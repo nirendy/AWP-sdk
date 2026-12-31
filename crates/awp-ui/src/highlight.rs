@@ -25,7 +25,7 @@ const DECLARATIONS: [&str; 15] = [
     "overlay",
 ];
 
-const FIELDS: [&str; 68] = [
+const FIELDS: [&str; 70] = [
     "target_software",
     "why",
     "until",
@@ -88,6 +88,8 @@ const FIELDS: [&str; 68] = [
     "include",
     "harness",
     "always_on_budget",
+    "extends",
+    "exclude",
     "upstream",
     "pin",
     "path",

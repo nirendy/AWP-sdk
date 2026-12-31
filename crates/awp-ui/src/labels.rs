@@ -460,6 +460,7 @@ pub fn relation_kind(kind: RelationKind) -> &'static str {
         RelationKind::Imports => tr_relations!(relation_imports),
         RelationKind::Glossary => tr_relations!(relation_term),
         RelationKind::BelongsTo => tr_relations!(relation_belongs),
+        RelationKind::Extends => tr_relations!(relation_extends),
     }
 }
 

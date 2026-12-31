@@ -1,0 +1,50 @@
+format: projections.rules
+version: 0
+tables:
+  crates:
+    description: Workspace crates and the crates that each one can use.
+    key: data.name
+    columns: [imports]
+    rows:
+      - {key: press-model, imports: []}
+      - {key: press-app, imports: [press-model]}
+rules:
+  - id: keep-known-files
+    description: Keep only known file types in the repository.
+    enforcement: required
+    status: accepted
+    check:
+      kind: allowed_files
+      required: ["*.awp"]
+      allowed: ["*.md", ".github/projections/*/*", "Cargo.toml", "crates/**"]
+  - id: respect-crate-boundaries
+    description: Use only the crates that the table permits.
+    enforcement: required
+    status: accepted
+    check:
+      kind: crate_dependencies
+      complete_table: true
+      workspace_dependencies: true
+  - id: name-terms-in-code
+    description: Give each glossary term one public type.
+    enforcement: required
+    status: accepted
+    tenets: [CiteSources]
+    check:
+      kind: glossary_terms
+      bindings:
+        Draft: ["press_model::Draft"]
+  - id: write-plain-rust
+    description: Use names instead of comments and lint overrides.
+    enforcement: required
+    status: accepted
+    check:
+      kind: rust_source_style
+      forbid: [comments, lint_overrides]
+  - id: keep-a-changelog
+    description: Keep a changelog in the repository root.
+    enforcement: required
+    status: accepted
+    check:
+      kind: allowed_files
+      required: ["CHANGELOG.md"]

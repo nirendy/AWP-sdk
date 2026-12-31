@@ -1,4 +1,4 @@
-use awp_core::{SourceFile, Span};
+use awp_core::{PolicyProjection, PolicyRule, SourceFile, Span, WorkspaceSnapshot, rule_offset};
 use std::ops::Range;
 
 pub(crate) fn byte_at(content: &str, line: usize, col: usize) -> Option<usize> {
@@ -33,35 +33,23 @@ pub(crate) fn span(file: &SourceFile, range: Range<usize>) -> Span {
     }
 }
 
-pub(crate) fn policy_rule_span(file: &SourceFile, id: &str) -> Span {
-    let mut offset = 0;
-    let mut rules = false;
-    for line in file.content.split_inclusive('\n') {
-        let text = line.trim_start();
-        if text.starts_with("rules:") {
-            rules = true;
-        }
-        if rules && !text.starts_with('#') {
-            for (pos, _) in line.match_indices("id:") {
-                let before = line[..pos].trim();
-                if !matches!(before, "" | "-") && !before.ends_with(['{', ',']) {
-                    continue;
-                }
-                let raw = line[pos + 3..].trim_start();
-                let quote = raw.chars().next().filter(|c| matches!(c, '\'' | '"'));
-                let value = quote.map_or(raw, |_| &raw[1..]);
-                if value.strip_prefix(id).is_some_and(|tail| match quote {
-                    Some(q) => tail.starts_with(q),
-                    None => {
-                        tail.trim().is_empty() || tail.trim_start().starts_with([',', '}', '#'])
-                    }
-                }) {
-                    let start = offset + line.len() - value.len();
-                    return span(file, start..start + id.len());
-                }
-            }
-        }
-        offset += line.len();
-    }
-    span(file, 0..0)
+pub(crate) fn policy_rule_span(
+    snapshot: &WorkspaceSnapshot,
+    policy: &PolicyProjection,
+    rule: &PolicyRule,
+) -> Option<Span> {
+    let owner = declaring_policy(snapshot, policy, rule);
+    let file = snapshot.file(&owner.rules_file)?;
+    let range =
+        rule_offset(&file.content, &rule.id).map_or(0..0, |start| start..start + rule.id.len());
+    Some(span(file, range))
+}
+
+pub(crate) fn declaring_policy<'a>(
+    snapshot: &'a WorkspaceSnapshot,
+    policy: &'a PolicyProjection,
+    rule: &PolicyRule,
+) -> &'a PolicyProjection {
+    let origin = rule.origin.as_ref().and_then(|id| snapshot.policy(id));
+    origin.unwrap_or(policy)
 }

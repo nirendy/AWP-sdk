@@ -20,3 +20,16 @@ def tokens(node):
     else:
         for child in node.children:
             yield from tokens(child)
+
+
+def exports(node, prefix=''):
+    group = node.child_by_field_name('list')
+    if group:
+        module = node.child_by_field_name('path')
+        yield from exports(group, prefix + (module.text.decode() + '::' if module else ''))
+    elif node.type == 'use_list':
+        for child in node.named_children:
+            yield from exports(child, prefix)
+    else:
+        path, _, alias = node.text.decode().partition(' as ')
+        yield alias or path.split('::')[-1], prefix + path

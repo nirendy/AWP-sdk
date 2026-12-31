@@ -1,0 +1,47 @@
+[Premise]
+public = ["awp_core::Premise"]
+
+[Principle]
+public = ["awp_core::Principle"]
+
+[Vision]
+public = ["awp_core::Vision"]
+
+[Decision]
+public = ["awp_core::Decision"]
+
+[Guard]
+public = ["awp_core::Guard"]
+
+[Skill]
+public = ["awp_core::Skill"]
+
+[Workflow]
+public = ["awp_core::Workflow"]
+
+[Loadout]
+public = ["awp_core::Loadout"]
+
+[Profile]
+public = ["awp_core::Profile"]
+
+[PolicyProjection]
+public = ["awp_core::PolicyProjection"]
+
+[Overlay]
+public = ["awp_core::Overlay"]
+
+[Term]
+public = ["awp_core::Term"]
+
+[HarnessRecord]
+public = ["awp_core::HarnessRecord"]
+
+[Spotlight]
+public = ["awp_spotlight::Spotlight"]
+
+[Outcome]
+public = ["awp_core::Outcome"]
+
+[Bundle]
+public = ["awp_core::Bundle"]

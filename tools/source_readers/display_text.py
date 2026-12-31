@@ -1,7 +1,8 @@
 import re
 
-from tools.analysis.rust import nodes
+from tools.source_readers.rust_syntax import nodes
 
+DISPLAY_ISSUE = 'put display text in awp-ui/src/en/ and use tr!(key) or its feature macro'
 EN = 'crates/awp-ui/src/en/'
 SOURCES = ('crates/awp-app/src/', 'crates/awp-ui/src/', 'crates/awp-spotlight/src/')
 

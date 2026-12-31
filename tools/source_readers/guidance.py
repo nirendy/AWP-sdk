@@ -1,8 +1,8 @@
 import re
 from pathlib import Path
 
-from tools.analysis.display_text import catalog, violations
-from tools.analysis.rust import PARSER, nodes
+from tools.source_readers.display_text import DISPLAY_ISSUE, catalog, violations
+from tools.source_readers.rust_syntax import PARSER, nodes
 
 APP = 'crates/awp-app/src/'
 UI = 'crates/awp-ui/src/'
@@ -171,22 +171,31 @@ def extract(root, paths):
             raise ValueError(f'{path}: cannot parse Rust')
         return tree
 
+    messages = catalog(parse)
+    entities, links = guidance(parse, messages)
+    for path, node in violations(parse, paths, messages):
+        at = f'{path}:{node.start_point.row + 1}:{node.start_point.column + 1}'
+        entities[f'display-text:{at}'] = entity('display-text', at, path, node, DISPLAY_ISSUE)
+    return entities, links
+
+
+def entity(kind, name, path, node, issue='', **data):
+    location = {'kind': 'file', 'source': path, 'location': {'line': node.start_point.row + 1}}
+    return dict(kind=kind, label=name, evidence=[location], data=dict(name=name, issue=issue, **data))
+
+
+def guidance(parse, messages):
     entities, links = {}, {}
 
     def add(kind, name, path, node, issue='', **data):
         key = f'{kind}:{name}'
-        location = {'kind': 'file', 'source': path, 'location': {'line': node.start_point.row + 1}}
-        entities[key] = dict(kind=kind, label=name, evidence=[location], data=dict(name=name, issue=issue, **data))
+        entities[key] = entity(kind, name, path, node, issue, **data)
         return key
 
     def link(source, kind, target):
         links[f'{source}:{kind}:{target}'] = {'kind': kind, 'from': source, 'to': target}
 
     labels = set()
-    messages = catalog(parse)
-    for path, node in violations(parse, paths, messages):
-        at = f'{path}:{node.start_point.row + 1}:{node.start_point.column + 1}'
-        add('display-text', at, path, node, 'put display text in awp-ui/src/en/ and use tr!(key) or its feature macro')
 
     def message(name):
         if name not in messages:

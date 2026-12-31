@@ -1,5 +1,5 @@
 from projections import fail, request, result
-from tools.analysis.guidance import extract
+from tools.source_readers.guidance import extract
 
 if not request.subject_exists('crates/awp-app/src/guidance.rs') and not request.subject_exists('crates/awp-app/src/commands.rs'):
     result(schema='architecture/v0')

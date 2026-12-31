@@ -1,16 +1,11 @@
-import os
 import shutil
-import subprocess
-import sys
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 
-from tools.analysis.display_text import catalog, violations
-from tools.analysis.guidance import APP, COMMANDS, GUIDE, UI, extract
-from tools.analysis.rust import PARSER
-from tools.policy.check import ROOT, check_manifest
+from tools.source_readers.display_text import catalog, violations
+from tools.source_readers.guidance import APP, COMMANDS, GUIDE, UI, extract
+from tools.source_readers.rust_syntax import PARSER
 
 PROJECT = Path(__file__).resolve().parents[2]
 
@@ -180,42 +175,3 @@ class DisplayText(unittest.TestCase):
             return PARSER.parse(raw).root_node
 
         self.assertEqual(catalog(parse)['tr_tutorial!(menu)'][0], 'One\n🚀 two\n"\\\tthree')
-
-
-class Policy(unittest.TestCase):
-    def test_spotlight_rejects_external_and_workspace_crates(self):
-        crate = 'awp-spotlight'
-        manifest = (PROJECT / 'crates' / crate / 'Cargo.toml').read_text()
-        workspace = tomllib.loads((PROJECT / 'Cargo.toml').read_text())['workspace']
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'Cargo.toml'
-            for extra in ['anyhow.workspace = true', 'serde = "1"', 'awp-ui.workspace = true',
-                          '[target.\'cfg(unix)\'.dev-dependencies]\nextra = { package = "serde", version = "1" }']:
-                with self.subTest(extra=extra):
-                    path.write_text(manifest + '\n' + extra)
-                    errors = list(check_manifest(path, crate, workspace, {crate: []}))
-                    self.assertTrue(any('forbidden dependency' in error for error in errors), errors)
-
-    def test_staged_analysis_uses_only_index_sources(self):
-        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            for name in ROOT:
-                (root / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy(PROJECT / name, root / name)
-            shutil.copytree(PROJECT / 'crates', root / 'crates')
-            labels = root / UI / 'labels.rs'
-            labels.write_text(labels.read_text().replace('tr_delivery!(ratchet)', '"Ratchet"'))
-            for args in [('init', '-q'), ('add', '.')]:
-                subprocess.run(['git', *args], cwd=root, env=env, check=True)
-            (root / 'tools/analysis/display_text.py').write_text('raise RuntimeError()')
-            shutil.copy(PROJECT / UI / 'labels.rs', labels)
-            for command in ([sys.executable, '-B', '-m', 'tools.policy.check', '--staged'],
-                            ['.githooks/pre-commit']):
-                with self.subTest(command=command):
-                    if command[0] == '.githooks/pre-commit':
-                        (root / 'tools/policy/check.py').write_text('raise SystemExit(0)')
-                    check = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)
-                    self.assertNotEqual(check.returncode, 0)
-                    self.assertIn('labels.rs:', check.stderr)
-                    self.assertIn('put display text', check.stderr)

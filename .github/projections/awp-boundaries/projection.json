@@ -10,7 +10,7 @@
     ],
     "sources": [
       "tools/projections/boundaries.py",
-      "tools/analysis/cargo.py"
+      "tools/source_readers/cargo_dependencies.py"
     ],
     "access": "files"
   },
